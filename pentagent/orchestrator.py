@@ -535,7 +535,12 @@ class Orchestrator:
                          f"SAIDA: {call.command}", result.output[:8000])
 
         status = "ok"
-        if result.timed_out:
+        if getattr(result, "killed", False):
+            # Fase 14 / P1.2: o kill switch matou um comando em voo.
+            status = "morto (kill switch)"
+            self.audit.lifecycle("kill switch em comando em voo",
+                                 step=step_no, command=call.command)
+        elif result.timed_out:
             status = "timeout"
         elif result.exit_code not in (0, None):
             status = "falha"

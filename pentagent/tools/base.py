@@ -40,6 +40,13 @@ NATIVE_TOOLS = {"http_probe", "dirfuzz", "http_request", "search_exploit",
 TYPED_TOOLS = set(TOOL_SPECS)
 MAX_OUTPUT_CHARS = 100_000
 DEFAULT_TIMEOUT = 90
+# Fase 14 / P1.2: intervalo de polling do kill switch enquanto um subprocess
+# de shell esta vivo. Pequeno o bastante para reagir rapido, grande o bastante
+# para nao consumir CPU. Configuravel por PENTAGENT_KILL_POLL_S.
+KILL_POLL_INTERVAL = float(os.getenv("PENTAGENT_KILL_POLL_S", "0.5") or 0.5)
+# Codigo de saida convencionado quando o kill switch mata um comando em voo
+# (130 == 128 + SIGINT, o mesmo de um Ctrl+C).
+KILL_EXIT_CODE = 130
 
 
 @dataclass
@@ -48,6 +55,7 @@ class ExecResult:
     output: str
     duration_s: float
     timed_out: bool = False
+    killed: bool = False
 
 
 # --------------------------------------------------------------------------- #
@@ -173,28 +181,108 @@ def _run_http_request(args: str, timeout: float = 30) -> str:
                         timeout=timeout)
 
 
+def _global_kill_flag() -> Optional[Path]:
+    """Flag de kill switch global (fora do run), se configurada no ambiente."""
+    p = os.getenv("PENTAGENT_KILL_FLAG")
+    return Path(p) if p else None
+
+
+def _kill_requested(run_dir: Optional[Path]) -> bool:
+    """True se o operador acionou o kill switch (flag do run ou global).
+
+    Delega a ``Guard.check_kill_switch`` para manter UMA unica fonte de verdade
+    sobre onde a flag vive. Import local evita ciclo de importacao em tempo de
+    modulo (orchestrator importa ambos).
+    """
+    if not run_dir:
+        return False
+    from pentagent.safety.guard import Guard
+    return Guard.check_kill_switch(Path(run_dir), _global_kill_flag())
+
+
+def _terminate_tree(proc: subprocess.Popen) -> None:
+    """Encerra o subprocess e sua arvore de filhos (best-effort).
+
+    Em Windows usamos ``taskkill /T /F`` porque ``terminate`` de um ``shell=True``
+    mata apenas o cmd.exe intermediario, deixando nmap/sqlmap orfaos rodando.
+    """
+    if os.name == "nt":
+        # Em Windows, matar apenas o cmd.exe (shell=True) deixaria o filho real
+        # (nmap/sqlmap/python) vivo segurando os pipes -> communicate() travaria.
+        # taskkill /T derruba a arvore inteira.
+        try:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                           capture_output=True, timeout=10)
+        except Exception:
+            pass
+    try:
+        proc.terminate()
+        proc.wait(timeout=3)
+        return
+    except Exception:
+        pass
+    try:
+        proc.kill()
+    except Exception:
+        pass
+    try:
+        proc.wait(timeout=3)
+    except Exception:
+        pass
+
+
 def run_shell(command: str, run_dir: Optional[Path] = None,
               timeout: float = DEFAULT_TIMEOUT) -> ExecResult:
-    """Executa comando no host via shell, capturando saida com timeout."""
+    """Executa comando no host via shell, capturando saida com timeout.
+
+    Fase 14 / P1.2: enquanto o subprocess roda, o kill switch e verificado a
+    cada ``KILL_POLL_INTERVAL`` segundos. Se ``run_dir/kill.flag`` (ou a flag
+    global) aparecer, a ARVORE do processo e terminada (taskkill /T no Windows)
+    e o resultado sai com ``killed=True`` e codigo 130. Sem isso, o kill switch
+    so era visto ENTRE passos, deixando scans longos rodando por minutos.
+    """
     t0 = time.time()
     env = os.environ.copy()
     env.setdefault("PYTHONIOENCODING", "utf-8")
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             command,
             shell=True,
-            capture_output=True,
-            timeout=timeout,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             env=env,
             cwd=str(run_dir) if run_dir else None,
         )
-        raw = proc.stdout + (b"\n--- stderr ---\n" + proc.stderr if proc.stderr else b"")
-        out = _decode(raw)
-        return ExecResult(proc.returncode or 0, out, time.time() - t0)
-    except subprocess.TimeoutExpired:
-        return ExecResult(124, f"[timeout] comando excedeu {timeout}s", time.time() - t0, True)
     except OSError as e:
         return ExecResult(127, f"[erro shell] {e}", time.time() - t0)
+
+    deadline = (t0 + timeout) if timeout and timeout > 0 else None
+    timed_out = killed = False
+    while True:
+        try:
+            out_b, err_b = proc.communicate(timeout=KILL_POLL_INTERVAL)
+            break
+        except subprocess.TimeoutExpired:
+            if _kill_requested(run_dir):
+                killed = True
+                _terminate_tree(proc)
+                out_b, err_b = proc.communicate()
+                break
+            if deadline and time.time() > deadline:
+                timed_out = True
+                _terminate_tree(proc)
+                out_b, err_b = proc.communicate()
+                break
+
+    raw = out_b + (b"\n--- stderr ---\n" + err_b if err_b else b"")
+    out = _decode(raw)
+    dur = time.time() - t0
+    if killed:
+        return ExecResult(KILL_EXIT_CODE, f"[kill] comando abortado pelo kill switch\n{out}",
+                          dur, False, True)
+    if timed_out:
+        return ExecResult(124, f"[timeout] comando excedeu {timeout}s", dur, True)
+    return ExecResult(proc.returncode or 0, out, dur)
 
 
 def _decode(raw: bytes) -> str:
