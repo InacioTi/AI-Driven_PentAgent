@@ -14,7 +14,7 @@ Regra de ouro: **não avance de fase sem a anterior verde nos testes.**
 
 | # | Fase | Valor | Esforço | Depende de |
 |---|---|---|---|---|
-| 0 | Preparar base para VPS + PR/CI | alto | baixo | — |
+| 0 | Preparar base para VPS + PR/CI ✅ | alto | baixo | — |
 | 1 | Roteamento de modelo por papel | alto | baixo | 0 |
 | 2 | Validador independente (Verifier) | **máximo** | médio | 1 |
 | 3 | Ferramentas tipadas (Tool & Skill Layer) | **máximo** | alto | 0 |
@@ -32,20 +32,29 @@ Ordem recomendada de execução: **0 → 1 → 2 → 3 → 4 → 5 → 7 → 6 �
 
 ---
 
-## Fase 0 — Base para VPS + CI
+## Fase 0 — Base para VPS + CI  ✅ CONCLUÍDA
 
 **Objetivo:** garantir que o projeto roda reproduzível no VPS e que toda
 mudança passa pelos testes antes de ir para produção.
 
 Passos:
-1. Criar `config/roles.yaml` (ver Fase 1) e ler via `pentagent/config.py`.
-2. Adicionar `Makefile` ou `scripts/` com: `install`, `test`, `run`, `deploy`.
-3. Criar `.github/workflows/ci.yml` (ou GitLab CI) rodando `pytest -q`.
-4. Fixar versões em `requirements.txt` (hoje usa `>=`; use `==` no lock).
-5. `DEPLOY_VPS.md` já existe — adicionar seção "atualizar deploy" (`git pull` + restart systemd).
-6. Secrets do VPS via `systemd EnvironmentFile` (não `.env` solto em serviço).
+1. Criar `config/roles.yaml` (ver Fase 1) e ler via `pentagent/config.py`. ✅
+2. Adicionar `Makefile` ou `scripts/` com: `install`, `test`, `run`, `deploy`. ✅
+   (`Makefile` com `install/test/lint/cov/demo/lab/verify/clean` + `scripts/install.sh`)
+3. Criar `.github/workflows/ci.yml` (ou GitLab CI) rodando `pytest -q`. ✅
+4. Fixar versões em `requirements.txt` (hoje usa `>=`; use `==` no lock). ✅
+   (`requirements.txt` fixado em `==` + `requirements-dev.txt` para teste/lint)
+5. `DEPLOY_VPS.md` já existe — adicionar seção "atualizar deploy" (`git pull` + restart systemd). ✅
+   (ver `docs/DEPLOY.md`)
+6. Secrets do VPS via `systemd EnvironmentFile` (não `.env` solto em serviço). ✅
+
+**Entregas de apoio** (além dos passos): `pyproject.toml` (ruff/pytest/coverage),
+`Dockerfile` + `.dockerignore` (imagem sem privilégios, sem segredos) e
+`docs/MODELOS.md` (provedores/modelos).
 
 Critério de aceite: `pytest -q` verde no CI; deploy repetível só com `git pull`.
+Status: **246 testes verdes**, lint (ruff `E9`,`F`) limpo, cobertura 77%
+(branch, piso do CI em 75%) e matriz Python 3.10–3.13 no GitHub Actions.
 VPS: usar usuário `pentest`, `.env` `chmod 600`; nada além do SSH exposto.
 
 ---

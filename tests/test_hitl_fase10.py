@@ -6,9 +6,7 @@ Tudo offline (provedor mock), sem rede externa.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
-import pytest
 
 from pentagent.cli import build_parser, main
 from pentagent.llm import MockClient

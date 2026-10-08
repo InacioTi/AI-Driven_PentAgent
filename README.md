@@ -1,5 +1,12 @@
 # AI-Driven PentAgent
 
+![Python](https://img.shields.io/badge/python-3.10%2B-blue)
+![Testes](https://img.shields.io/badge/testes-246%20passando-brightgreen)
+![Cobertura](https://img.shields.io/badge/cobertura-77%25%20(branch)-yellowgreen)
+![Lint](https://img.shields.io/badge/lint-ruff-261230)
+![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
+![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT-green)
+
 **Agente de pentest orientado por IA com controle determinístico, guardrails, escopo obrigatório, aprovação humana (HITL) e trilha de auditoria.**
 
 Projeto de estudo inspirado no curso [*AI-Driven Pentest* (AulasHack / Iran Macedo, CC BY 4.0)](https://github.com/ifmacedo/AI-Driven_Pentest) — o curso define a filosofia e a metodologia; este repositório **implementa o código** que operacionaliza essa filosofia. Licença do código: MIT (ver `LICENSE`).
@@ -20,6 +27,10 @@ Projeto de estudo inspirado no curso [*AI-Driven Pentest* (AulasHack / Iran Mace
 | [config/roles.example.yaml](config/roles.example.yaml) | roteamento de modelo por papel (Fase 1) |
 | [config/scope.example.yaml](config/scope.example.yaml) | escopo estruturado: alvos autorizados/negados (Fase 10) |
 | [config/pentest-types/](config/pentest-types/) | tipos de pentest e checklists customizados (Fase 10) |
+| [docs/MODELOS.md](docs/MODELOS.md) | **provedores e modelos** suportados, roteamento por papel e custo |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | como contribuir: ambiente, testes, lint, Docker e PR |
+| [SECURITY.md](SECURITY.md) | uso autorizado, gestão de segredos e reporte de falhas |
+| [CHANGELOG.md](CHANGELOG.md) | histórico de mudanças por versão |
 
 ---
 
@@ -262,11 +273,39 @@ Os três papéis carregam `prompts/*.md` se existirem (senão usam os defaults e
 
 Edite-os para adaptar metodologia, idioma ou rigor dos parsers de JSON.
 
-## Testes
+## Testes, lint e CI
 
 ```bash
-python -m pytest tests/ -v
+python -m pytest tests/ -v                  # detalhado
+python -m pytest -q                         # 246 testes (modo CI)
+python -m ruff check .                      # lint (E9/F) - precisa passar limpo
+python -m pytest -q --cov=pentagent --cov-report=term-missing
 ```
+
+Atalhos com `make` (Linux/macOS/Git Bash):
+
+```bash
+make install   # deps de runtime + dev (requirements-dev.txt)
+make verify    # lint + testes + demo (recomendado antes de subir)
+make cov       # cobertura com linhas faltantes
+make demo      # E2E determinístico com provider `mock` (offline)
+```
+
+**CI** (`.github/workflows/ci.yml`): a cada push/PR para `main` roda o lint
+(ruff) e a suíte completa em **Python 3.10, 3.11, 3.12 e 3.13**, exigindo
+cobertura â‰¥ 75% (`--cov-fail-under=75`). O CI usa apenas o provider `mock`, ou
+seja, **não precisa de chave de API nem de rede externa**.
+
+**Docker**:
+
+```bash
+docker build -t pentagent:local .
+docker run --rm -it --network host -v "$PWD/runs:/app/runs" \
+  pentagent:local run --target http://127.0.0.1:8008 --provider mock
+```
+
+A imagem roda como usuário sem privilégios e não embute `.env`, bancos ou
+`runs/` (ver `.dockerignore`).
 
 - `tests/test_guardrails.py` — escopo (allowlist/CIDR/domínio), vereditos do guard, kill switch, roteamento de comandos, parsers tolerantes de JSON.
 - `tests/test_e2e.py` — sobe o lab em thread (porta efemera), roda o pipeline completo com `MockClient`, e afirma: comandos SAFE executados, comando fora do escopo **bloqueado**, ≥4 achados com IDs únicos (`F-01`..`F-N`), `report.md` + `audit.jsonl` gerados; em modo `dry`, **nenhuma** execução real; e o **stall guard** — um supervisor que só emite `update_findings` faz o controller assumir e executar (`controller_fallback`).
@@ -285,6 +324,7 @@ python -m pytest -q          # 246 testes
 O plano de evolução por fases (com critérios de aceite e nota de VPS) está em
 **[docs/ROADMAP.md](docs/ROADMAP.md)**. Resumo:
 
+- [x] Fase 0 — base para VPS + CI (CI no GitHub Actions, `Makefile`, deps fixadas, Docker)
 - [x] Fase 1 — roteamento de modelo por papel (`config/roles.yaml` + `pentagent/config.py`)
 - [x] Fase 2 — validador independente (Verifier) + evidência pareada — **prioridade máxima**
 - [x] Fase 3 — ferramentas tipadas (Tool & Skill Layer) — **prioridade máxima**

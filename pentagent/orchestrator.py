@@ -22,7 +22,6 @@ repeticoes e stop conditions a cada passo.
 from __future__ import annotations
 
 import datetime
-import sys
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,22 +30,21 @@ from typing import List, Optional
 from rich.console import Console
 
 from pentagent import config as role_config
-from pentagent.llm import LLMClient, MockClient
-from pentagent.memory import PHASES, Finding, RunState, digest, now_iso
+from pentagent.memory import PHASES, Finding, RunState, now_iso
 from pentagent.safety.audit import AuditLog, write_transcript
 from pentagent.safety.guard import BLOCKED, CAUTION, SAFE, Guard
 from pentagent.safety.scope import Scope
-from pentagent.supervisor import SUPERVISOR_SYSTEM, SupervisorDecision, parse_decision
+from pentagent.supervisor import SUPERVISOR_SYSTEM, parse_decision
 from pentagent.verifier import VERIFIER_SYSTEM, evidence_differs, parse_verification
 from pentagent.executor import (
-    EXECUTOR_SYSTEM, SYNTH_SYSTEM, ExecutorCall, parse_call, parse_findings,
+    EXECUTOR_SYSTEM, SYNTH_SYSTEM, parse_call, parse_findings,
 )
 from pentagent.tools import catalog_text, dispatch
 from pentagent.tools.base import TYPED_TOOLS, parse_output
 from pentagent.tools.spec import ToolValidationError, build_command, noise_of
 from pentagent.tools.session import SESSION
 from pentagent.knowledge import mitre
-from pentagent.engagements.profiles import Engagement, load_type, normalize_type
+from pentagent.engagements.profiles import Engagement, load_type
 
 console = Console()
 

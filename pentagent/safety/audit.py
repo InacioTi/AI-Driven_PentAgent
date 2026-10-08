@@ -11,7 +11,6 @@ import datetime
 import json
 import threading
 from pathlib import Path
-from typing import Optional
 
 
 class AuditLog:

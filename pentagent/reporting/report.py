@@ -32,7 +32,7 @@ _STATUS_PT = {
 def generate_report(state: RunState, run_dir: Path,
                     audit: Optional[AuditLog] = None) -> Path:
     md = []
-    md.append(f"# Relatorio de Teste de Intrusao Orientado por IA")
+    md.append("# Relatorio de Teste de Intrusao Orientado por IA")
     md.append("")
     md.append(f"**Run:** `{state.run_id}`  ")
     md.append(f"**Data:** {datetime.datetime.now().strftime('%d/%m/%Y %H:%M')}  ")

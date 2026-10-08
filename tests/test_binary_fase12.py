@@ -9,7 +9,6 @@ nomes como `app.exe`) e os parsers de saida.
 """
 from __future__ import annotations
 
-import os
 
 import pytest
 

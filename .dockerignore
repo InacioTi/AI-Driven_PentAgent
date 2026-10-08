@@ -1,0 +1,25 @@
+# Nunca copiar para a imagem: segredos, dados de execucao e artefatos locais.
+.env
+runs/
+artifacts/*
+!artifacts/.gitkeep
+engagements/*.db
+engagements/*.db-*
+engagements/**/handoff.md
+engagements/*.export.json
+lab/lab.db
+lab/files/
+
+# Caches e ambientes locais (padroes com ** cobrem subdiretorios)
+.git
+.github
+.venv
+venv
+**/__pycache__
+**/*.pyc
+.ruff_cache
+.pytest_cache
+.coverage
+coverage.xml
+htmlcov
+eval/results

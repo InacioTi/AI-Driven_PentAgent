@@ -9,7 +9,7 @@ import json
 import pytest
 
 from pentagent.engagements.profiles import (
-    PROFILES, ChecklistItem, Engagement, load_type, normalize_type,
+    PROFILES, ChecklistItem, load_type, normalize_type,
 )
 from pentagent.engagements.scope_file import ScopeFile, load_scope_file
 from pentagent.safety.scope import Scope

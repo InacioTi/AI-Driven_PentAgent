@@ -282,7 +282,7 @@ def build_playbook(base: str) -> list:
     return [
         {"role": "supervisor", "response":
             json.dumps({"action": "task", "phase": "recon",
-                        "objective": f"Consultar conhecimento de exploracao"})},
+                        "objective": "Consultar conhecimento de exploracao"})},
         {"role": "executor", "response":
             json.dumps({"tool": "search_exploit",
                         "command": 'search_exploit "sql injection login" --k 3',

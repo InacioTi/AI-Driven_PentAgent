@@ -261,7 +261,7 @@ def build_auth_playbook(base: str) -> list:
              "expected_evidence": "Set-Cookie de sessao e painel autenticado"})},
         {"role": "supervisor", "response": json.dumps(
             {"action": "task", "phase": "test",
-             "objective": f"Confirmar acesso autenticado reusando a sessao"})},
+             "objective": "Confirmar acesso autenticado reusando a sessao"})},
         {"role": "executor", "response": json.dumps(
             {"tool": "http_request",
              "command": f"http_request GET {base}/admin",

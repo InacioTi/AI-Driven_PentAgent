@@ -1,0 +1,37 @@
+# Configuracao de ferramentas (lint, testes, cobertura).
+#
+# As dependencias do projeto ficam em requirements.txt (runtime) e
+# requirements-dev.txt (desenvolvimento/CI) — nao ha secao [project] aqui para
+# evitar duas fontes de verdade sobre versoes.
+
+[tool.ruff]
+# Mesmo alvo minimo do projeto (Python 3.10+).
+target-version = "py310"
+# Nao linta artefatos gerados nem o laboratorio intencionalmente vulneravel.
+exclude = ["runs", ".venv", "venv", "artifacts", "lab", "*.pyc"]
+
+[tool.ruff.lint]
+# Regras conservadoras e de alto valor: erros de sintaxe/execucao (E9) e
+# pyflakes (F: imports/vars nao usados, nomes indefinidos, etc.). Sem regras de
+# estilo opinativas, para manter o CI estavel e o diff pequeno.
+select = ["E9", "F"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+# A suite nao pode depender de rede externa; o provider `mock` cobre os E2E.
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.coverage.run]
+source = ["pentagent"]
+branch = true
+omit = ["tests/*", "eval/*", "lab/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+    "raise NotImplementedError",
+]

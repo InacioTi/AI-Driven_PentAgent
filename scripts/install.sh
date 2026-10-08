@@ -19,9 +19,10 @@ echo "[2/4] criando ambiente virtual (.venv)..."
 # shellcheck disable=SC1091
 source .venv/bin/activate
 
-echo "[3/4] instalando dependencias..."
+echo "[3/4] instalando dependencias (runtime + dev: pytest, pytest-cov, ruff)..."
 python -m pip install --upgrade pip >/dev/null
-python -m pip install -r requirements.txt
+# requirements-dev.txt inclui requirements.txt (-r) + ferramentas de teste/lint.
+python -m pip install -r requirements-dev.txt
 
 echo "[4/4] validando a instalacao (demo deterministica)..."
 python -m pentagent demo

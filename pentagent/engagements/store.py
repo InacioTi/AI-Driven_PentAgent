@@ -27,7 +27,7 @@ import os
 import re
 import sqlite3
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import List, Optional
 
 from pentagent.knowledge import mitre
 

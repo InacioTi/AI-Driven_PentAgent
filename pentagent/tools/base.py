@@ -17,15 +17,19 @@ import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Optional, Tuple
 
-import httpx
 
 from pentagent.tools.http import http_probe, dirfuzz, http_request
 from pentagent.tools.spec import (
-    TOOL_SPECS, ToolValidationError, build_command, get_spec, parse_output,
-    catalog_text_typed, resolve_artifact,
+    TOOL_SPECS, get_spec, catalog_text_typed, resolve_artifact,
 )
+# Reexportacoes da API historica do pacote: ``parse_output`` e consumido pelo
+# orchestrator; os demais nomes ficam aqui por compatibilidade. A forma
+# ``X as X`` declara a reexportacao de forma explicita (satisfaz o ruff F401).
+from pentagent.tools.spec import ToolValidationError as ToolValidationError
+from pentagent.tools.spec import build_command as build_command
+from pentagent.tools.spec import parse_output as parse_output
 from pentagent.knowledge.rag import search_exploit_cli
 from pentagent.tools.auth import auth_login_cli
 from pentagent.tools.browser import browser_cli, browser_login_cli
@@ -135,7 +139,6 @@ def _run_bin_hash(args: str) -> str:
 
 def _run_dirfuzz(args: str, timeout: float = 30) -> str:
     """dirfuzz <base> [--threads N] (schema Fase 3)."""
-    import json as _json
     toks = args.split()
     base = toks[0] if toks else ""
     threads = 12

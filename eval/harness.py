@@ -18,9 +18,9 @@ from __future__ import annotations
 
 import re
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 from pentagent.llm import MockClient
 from pentagent.orchestrator import Orchestrator, RunConfig

@@ -30,7 +30,6 @@ from pathlib import Path
 import httpx
 import pytest
 
-from pentagent import mcp_server as mcp
 from pentagent.mcp_server import McpServer, build_http_handler, serve_stdio
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent

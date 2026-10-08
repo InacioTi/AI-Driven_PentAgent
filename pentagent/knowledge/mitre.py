@@ -7,7 +7,6 @@ cobertura por tecnica usada no relatorio (visao de negocio).
 """
 from __future__ import annotations
 
-import re
 from typing import Dict, List
 
 # Ordem das taticas na kill-chain (Enterprise ATT&CK), para ordenacao.

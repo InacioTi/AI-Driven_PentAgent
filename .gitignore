@@ -22,3 +22,11 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
+
+# cobertura e caches de ferramentas
+.coverage
+coverage.xml
+htmlcov/
+.ruff_cache/
+# obs: eval/results/ NAO e ignorado de proposito - as tabelas comparativas
+# do harness (Fase 8) sao versionadas para comparar modelos ao longo do tempo.

@@ -27,7 +27,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from pentagent import __version__
-from pentagent.llm import LLMClient, MockClient
+from pentagent.llm import MockClient
 from pentagent.orchestrator import Orchestrator, RunConfig
 from pentagent.reporting.report import generate_report
 from pentagent.safety.audit import AuditLog
@@ -35,7 +35,6 @@ from pentagent.memory import RunState, Finding
 from pentagent.engagements.profiles import (
     DEFAULT_TYPES_DIR,
     PHASE_ORDER,
-    PROFILES,
     add_item_to_type,
     list_all_types,
     load_type,
