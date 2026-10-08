@@ -138,15 +138,21 @@ def _run_bin_hash(args: str) -> str:
 
 
 def _run_dirfuzz(args: str, timeout: float = 30) -> str:
-    """dirfuzz <base> [--threads N] (schema Fase 3)."""
+    """dirfuzz <base> [--threads N] [--wordlist PATH] (schema Fase 3/13)."""
     toks = args.split()
     base = toks[0] if toks else ""
     threads = 12
+    wordlist = None
     if "--threads" in toks:
         i = toks.index("--threads")
         if i + 1 < len(toks):
             threads = int(toks[i + 1])
-    return dirfuzz(base, timeout=timeout, threads=threads)
+    # a wordlist pode vir entre aspas (caminho com espacos/letra de unidade)
+    m = re.search(r'--wordlist\s+"([^"]+)"', args or "") or \
+        re.search(r"--wordlist\s+(\S+)", args or "")
+    if m:
+        wordlist = m.group(1)
+    return dirfuzz(base, timeout=timeout, threads=threads, wordlist=wordlist)
 
 
 def _run_http_request(args: str, timeout: float = 30) -> str:

@@ -244,6 +244,8 @@ def _b_dir_fuzz(p: Dict[str, Any]) -> str:
     cmd = f"dirfuzz {p['base']}"
     if p.get("threads"):
         cmd += f" --threads {p['threads']}"
+    if p.get("wordlist"):
+        cmd += f' --wordlist "{resolve_wordlist(p["wordlist"])}"'
     return cmd
 
 
@@ -346,6 +348,87 @@ def _b_sqlmap_run(p: Dict[str, Any]) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# Fase 13: enumeracao de conteudo com ferramentas de MERCADO (dirsearch,
+# feroxbuster) + wordlists externas (SecLists). Ambas sao executadas no host via
+# shell (como o nmap): o build monta o comando canonico, o Guard avalia e o
+# dispatch cai em run_shell porque o primeiro token nao e um ToolSpec nativo.
+def _cli_quote(v: Any) -> str:
+    """Aspas duplas para argumentos de CLI (sem quebra de aspas internas)."""
+    return '"' + str(v).replace('"', "'") + '"'
+
+
+def _b_dirsearch_run(p: Dict[str, Any]) -> str:
+    """Monta 'dirsearch -u <url> --format=plain --no-color -q [-w WL] [-e EXT] [-t N]'."""
+    cmd = f"dirsearch -u {_cli_quote(p['url'])} --format=plain --no-color -q"
+    if p.get("wordlist"):
+        cmd += f" -w {_cli_quote(resolve_wordlist(p['wordlist']))}"
+    if p.get("extensions"):
+        cmd += f" -e {p['extensions']}"
+    if p.get("threads"):
+        cmd += f" -t {int(p['threads'])}"
+    return cmd
+
+
+def _b_feroxbuster_run(p: Dict[str, Any]) -> str:
+    """Monta 'feroxbuster -u <url> --no-state --quiet [-w WL] [-x EXT] [-t N]'."""
+    cmd = f"feroxbuster -u {_cli_quote(p['url'])} --no-state --quiet"
+    if p.get("wordlist"):
+        cmd += f" -w {_cli_quote(resolve_wordlist(p['wordlist']))}"
+    if p.get("extensions"):
+        cmd += f" -x {p['extensions']}"
+    if p.get("threads"):
+        cmd += f" -t {int(p['threads'])}"
+    return cmd
+
+
+_DIRSEARCH_LINE_RE = re.compile(
+    r"^\s*(?:\[[^\]]*\]\s*)?(\d{3})\s+-\s+(\S+)\s+-\s+(\S+)(?:\s+->\s+(\S+))?\s*$")
+
+
+def parse_dirsearch(text: str) -> Dict[str, Any]:
+    """Parser TOLERANTE do dirsearch (formato plain: '200 - 123B - /admin/').
+
+    Ignora cabecalhos/avisos e devolve os achados estruturados.
+    """
+    found: List[Dict[str, Any]] = []
+    for line in (text or "").splitlines():
+        m = _DIRSEARCH_LINE_RE.match(line)
+        if not m:
+            continue
+        item: Dict[str, Any] = {"status": int(m.group(1)), "size": m.group(2),
+                                "path": m.group(3)}
+        if m.group(4):
+            item["redirect"] = m.group(4)
+        found.append(item)
+    return {"found": found, "count": len(found), "ok": bool(found)}
+
+
+def parse_feroxbuster(text: str) -> Dict[str, Any]:
+    """Parser TOLERANTE do feroxbuster ('200 GET 12l 34w 56c http://...').
+
+    Aceita tambem a linha com redirecionamento ('... => http://...').
+    """
+    found: List[Dict[str, Any]] = []
+    for line in (text or "").splitlines():
+        m = re.match(r"^\s*(\d{3})\s+[A-Z]+\s+", line)
+        if not m:
+            continue
+        rest = line[m.end():]
+        redirect = ""
+        if "=>" in rest:
+            rest, redirect = rest.split("=>", 1)
+            redirect = redirect.strip()
+        um = re.search(r"(https?://\S+)", rest)
+        if not um:
+            continue
+        item = {"status": int(m.group(1)), "url": um.group(1)}
+        if redirect:
+            item["redirect"] = redirect
+        found.append(item)
+    return {"found": found, "count": len(found), "ok": bool(found)}
+
+
+# --------------------------------------------------------------------------- #
 # Fase 12: analise de artefatos LOCAIS (binarios).
 #
 # Alvo de um teste de binario NAO e um host de rede, e sim um ARQUIVO local
@@ -382,6 +465,96 @@ def resolve_artifact(path: str) -> str:
     if not os.path.isfile(ap):
         raise ToolValidationError(f"path: arquivo nao encontrado: '{p}'")
     return p
+
+
+# --------------------------------------------------------------------------- #
+# Fase 13: WORDLISTS externas (SecLists etc).
+#
+# As ferramentas de enumeracao de conteudo (dirsearch/feroxbuster e o dirfuzz
+# nativo) aceitam uma wordlist de arquivo, alem da lista embutida. O caminho e
+# resolvido por nome (dentro de PENTAGENT_WORDLISTS_DIR) ou por caminho direto.
+# Mesma postura do resolve_artifact: nenhuma execucao, apenas checagem de
+# arquivo + bloqueio de metacaracteres de shell + allowlist opcional por pasta.
+_WORDLISTS_ENV = "PENTAGENT_WORDLISTS_DIR"
+_WORDLIST_PATH_PATTERN = r"^[^;|&`$\n\r<>]+$"   # metacaracteres de shell proibidos
+_WORDLIST_METACHARS_RE = re.compile(r"[;|&`$\n\r<>]")
+
+
+def _check_wordlist_root(path: str) -> None:
+    """Se PENTAGENT_WORDLISTS_DIR existir, exige que `path` esteja dentro dela."""
+    import os
+    root = os.environ.get(_WORDLISTS_ENV, "").strip()
+    if not root:
+        return
+    root_abs = os.path.abspath(os.path.expanduser(root))
+    ap = os.path.abspath(os.path.expanduser(path))
+    try:
+        inside = os.path.commonpath([ap, root_abs]) == root_abs
+    except ValueError:
+        inside = False
+    if not inside:
+        raise ToolValidationError(
+            f"wordlist: '{path}' fora da pasta autorizada de wordlists "
+            f"({_WORDLISTS_ENV}={root})")
+
+
+def resolve_wordlist(name_or_path: str) -> str:
+    """Resolve o nome/caminho de uma wordlist para um arquivo existente.
+
+    Aceita tanto um nome simples (ex: ``common.txt``, procurado dentro de
+    ``PENTAGENT_WORDLISTS_DIR``) quanto um caminho. Rejeita metacaracteres de
+    shell e, se a pasta autorizada estiver definida, caminhos fora dela.
+    Nunca executa nada: apenas consulta o sistema de arquivos.
+    """
+    import os
+    raw = (name_or_path or "").strip().strip('"').strip("'")
+    if not raw:
+        raise ToolValidationError("wordlist: caminho vazio")
+    if _WORDLIST_METACHARS_RE.search(raw):
+        raise ToolValidationError(
+            f"wordlist: metacaracteres de shell proibidos em '{name_or_path}'")
+    root = os.environ.get(_WORDLISTS_ENV, "").strip()
+    candidates: List[str] = []
+    if root:
+        candidates.append(os.path.join(os.path.expanduser(root), raw))
+    if root or os.path.isabs(raw) or "/" in raw or "\\" in raw:
+        candidates.append(os.path.expanduser(raw))
+    else:
+        candidates.append(raw)
+    for cand in candidates:
+        if not os.path.isfile(cand):
+            continue
+        _check_wordlist_root(cand)
+        return os.path.abspath(cand)
+    raise ToolValidationError(f"wordlist: arquivo nao encontrado: '{name_or_path}'")
+
+
+def load_wordlist(path: str, max_lines: int = 200_000) -> List[str]:
+    """Le uma wordlist (uma entrada por linha), ignorando vazias e comentarios.
+
+    Deterministico e offline. Retorna no maximo ``max_lines`` entradas para
+    manter o consumo de memoria/rede previsivel.
+    """
+    import os
+    p = (path or "").strip().strip('"').strip("'")
+    if not p:
+        raise ToolValidationError("wordlist: caminho vazio")
+    if _WORDLIST_METACHARS_RE.search(p):
+        raise ToolValidationError(
+            f"wordlist: metacaracteres de shell proibidos em '{path}'")
+    if not os.path.isfile(p):
+        raise ToolValidationError(f"wordlist: arquivo nao encontrado: '{path}'")
+    _check_wordlist_root(p)
+    entries: List[str] = []
+    with open(p, "r", encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            v = line.strip()
+            if not v or v.startswith("#"):
+                continue
+            entries.append(v)
+            if len(entries) >= max_lines:
+                break
+    return entries
 
 
 def parse_bin_info(text: str) -> Dict[str, Any]:
@@ -507,13 +680,18 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
     ),
     "dir_fuzz": ToolSpec(
         name="dir_fuzz",
-        summary="Descoberta de diretorios/arquivos web (wordlist embutida).",
+        summary=("Descoberta de diretorios/arquivos web (wordlist embutida, "
+                 "opcionalmente somada a uma wordlist externa/SecLists via "
+                 "PENTAGENT_WORDLISTS_DIR)."),
         risk="safe",
         noise="moderate",
         params=[
             ParamSpec("base", "str", pattern=r"^https?://\S+$"),
             ParamSpec("threads", "int", required=False, default=12,
                       minimum=1, maximum=40),
+            ParamSpec("wordlist", "str", required=False,
+                      pattern=_WORDLIST_PATH_PATTERN,
+                      help="nome em PENTAGENT_WORDLISTS_DIR ou caminho (ex: common.txt)"),
         ],
         build=_b_dir_fuzz,
         parse=parse_dir_fuzz,
@@ -642,6 +820,57 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
         example='{"tool":"sqlmap_run","params":{"url":"http://ALVO/item?id=1"}}',
         preconditions="URL no escopo; alvo autorizado a teste intrusivo",
     ),
+    # -- Fase 13: enumeracao de conteudo com ferramentas de mercado ------ #
+    "dirsearch_run": ToolSpec(
+        name="dirsearch_run",
+        summary=("Enum de conteudo web com dirsearch (mercado/free), saida plain "
+                 "parseada; wordlist externa opcional (SecLists)."),
+        risk="safe",
+        noise="moderate",
+        params=[
+            ParamSpec("url", "str", pattern=r"^https?://\S+$",
+                      help="URL base no escopo"),
+            ParamSpec("wordlist", "str", required=False,
+                      pattern=_WORDLIST_PATH_PATTERN,
+                      help="nome em PENTAGENT_WORDLISTS_DIR ou caminho (ex: common.txt)"),
+            ParamSpec("extensions", "str", required=False,
+                      pattern=r"^[A-Za-z0-9,]+$",
+                      help="extensoes a testar (ex: php,html,json)"),
+            ParamSpec("threads", "int", required=False, default=20,
+                      minimum=1, maximum=50),
+        ],
+        build=_b_dirsearch_run,
+        parse=parse_dirsearch,
+        example=('{"tool":"dirsearch_run","params":{"url":"http://ALVO",'
+                 '"wordlist":"common.txt"}}'),
+        preconditions="URL no escopo; dirsearch no PATH; wordlist existente",
+        postconditions="dict {found:[{status,size,path}], count}",
+    ),
+    "feroxbuster_run": ToolSpec(
+        name="feroxbuster_run",
+        summary=("Enum de conteudo web com feroxbuster (mercado/free, rapido), "
+                 "saida parseada; wordlist externa opcional (SecLists)."),
+        risk="safe",
+        noise="moderate",
+        params=[
+            ParamSpec("url", "str", pattern=r"^https?://\S+$",
+                      help="URL base no escopo"),
+            ParamSpec("wordlist", "str", required=False,
+                      pattern=_WORDLIST_PATH_PATTERN,
+                      help="nome em PENTAGENT_WORDLISTS_DIR ou caminho (ex: common.txt)"),
+            ParamSpec("extensions", "str", required=False,
+                      pattern=r"^[A-Za-z0-9,]+$",
+                      help="extensoes a testar (ex: php,html,json)"),
+            ParamSpec("threads", "int", required=False, default=25,
+                      minimum=1, maximum=50),
+        ],
+        build=_b_feroxbuster_run,
+        parse=parse_feroxbuster,
+        example=('{"tool":"feroxbuster_run","params":{"url":"http://ALVO",'
+                 '"wordlist":"common.txt"}}'),
+        preconditions="URL no escopo; feroxbuster no PATH; wordlist existente",
+        postconditions="dict {found:[{status,url}], count}",
+    ),
     # -- Fase 12: analise de binarios/artefatos locais ------------------- #
     "bin_info": ToolSpec(
         name="bin_info",
@@ -762,6 +991,11 @@ TOOL_ALIASES = {
     "browser": "browser",
     "render": "browser",
     "browser_login": "browser_login",
+    # Fase 13: enumeracao de conteudo (nome do binario de mercado -> ToolSpec)
+    "dirsearch": "dirsearch_run",
+    "dirsearch_run": "dirsearch_run",
+    "feroxbuster": "feroxbuster_run",
+    "feroxbuster_run": "feroxbuster_run",
     # Fase 12: analise de binarios (nomes de binario -> ToolSpec canonico)
     "file": "bin_info",
     "bin_info": "bin_info",

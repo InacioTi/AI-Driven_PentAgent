@@ -30,6 +30,24 @@ LOCAL_FILE_TOOLS = frozenset({
     "exiftool", "7z", "unzip",
 })
 
+# Fase 13: ferramentas de enumeracao de conteudo que, alem do alvo, recebem uma
+# WORDLIST (arquivo local). O valor da wordlist NAO e alvo de rede, mas o nome
+# do arquivo (ex: common.txt) seria lido como dominio -> falso "fora do escopo".
+# Por isso o argumento da wordlist e removido antes da extracao de hosts; o
+# restante do comando (URL/alvo real) segue validado normalmente.
+URL_ONLY_SCOPE_TOOLS = frozenset({
+    "dirsearch", "dirsearch_run", "feroxbuster", "feroxbuster_run",
+    "dirfuzz", "dir_fuzz", "ffuf", "gobuster", "wfuzz",
+})
+
+# Combina flags de wordlist conhecidas (dirsearch -w, gobuster -w, ffuf -w/-w,
+# feroxbuster -w) com o seu valor (entre aspas ou nao).
+_WORDLIST_ARG_RE = re.compile(
+    r"(?:-w|--wordlist|--wordlists|--wordlist-path)\s+"
+    r"(?:\"[^\"]*\"|'[^']*'|\S+)",
+    re.IGNORECASE,
+)
+
 _URL_RE = re.compile(r"https?://[^\s'\"<>|]+", re.IGNORECASE)
 _IPV4_RE = re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}"
                       r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:/\d{1,2})?\b")
@@ -155,6 +173,19 @@ class Scope:
         """
         text = (command or "").strip()
         first = text.split()[0].lower() if text else ""
+        if first in URL_ONLY_SCOPE_TOOLS:
+            # remove o valor da wordlist (arquivo local) antes de extrair hosts
+            text = _WORDLIST_ARG_RE.sub(" ", text)
+            for m in _URL_RE.finditer(text):
+                host = urlparse(m.group(0)).hostname or ""
+                if not host:
+                    continue
+                if self.is_denied(host):
+                    return False, (
+                        f"alvo explicitamente NAO autorizado (denylist): '{host}'")
+                if not self.contains_host(host):
+                    return False, f"alvo fora do escopo: '{host}'"
+            return True, ""
         if first in LOCAL_FILE_TOOLS:
             for m in _URL_RE.finditer(text):
                 host = urlparse(m.group(0)).hostname or ""

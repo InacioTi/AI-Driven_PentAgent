@@ -15,6 +15,9 @@ import httpx
 
 from pentagent.tools.session import SESSION
 
+# Fase 13: teto de entradas vindas de uma wordlist externa (bounding)
+MAX_WORDLIST_PATHS = 5000
+
 TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.S)
 
 COMMON_PATHS = [
@@ -76,8 +79,15 @@ def http_probe(urls: List[str], timeout: float = 10.0,
 
 # --------------------------------------------------------------------------- #
 def dirfuzz(base_url: str, timeout: float = 8.0, threads: int = 12,
-            extra_paths: Optional[List[str]] = None) -> str:
-    """Descoberta de diretorios/arquivos com wordlist embutida (somente GET)."""
+            extra_paths: Optional[List[str]] = None,
+            wordlist: Optional[str] = None) -> str:
+    """Descoberta de diretorios/arquivos com wordlist embutida (somente GET).
+
+    Fase 13: ``wordlist`` aceita o nome/caminho de uma wordlist externa
+    (ex: SecLists ``common.txt``, resolvida por ``PENTAGENT_WORDLISTS_DIR``).
+    As entradas sao somadas a lista embutida e deduplicadas; o total e limitado
+    por ``MAX_WORDLIST_PATHS`` para manter a pegada de rede previsivel.
+    """
     base_url = base_url.strip().rstrip("/")
     if not base_url.startswith(("http://", "https://")):
         return "[erro] informe a base com esquema, ex: dirfuzz http://127.0.0.1:8008"
@@ -86,6 +96,16 @@ def dirfuzz(base_url: str, timeout: float = 8.0, threads: int = 12,
         return "[erro] URL invalida"
 
     paths = list(COMMON_PATHS) + (extra_paths or [])
+    if wordlist:
+        from pentagent.tools.spec import ToolValidationError, load_wordlist
+        try:
+            extra = load_wordlist(wordlist)
+        except ToolValidationError as e:
+            return f"[erro] wordlist: {e}"
+        paths += extra[:MAX_WORDLIST_PATHS]
+    # dedup preservando ordem (evita repetir caminhos ja presentes)
+    seen: set = set()
+    paths = [p for p in paths if not (p in seen or seen.add(p))]
     found, erro = [], 0
     # Fase 6: reusa a sessao (cookies) da base, se houver autenticacao ativa
     sess_headers = SESSION.headers_for(base_url)

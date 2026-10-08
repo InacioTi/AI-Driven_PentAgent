@@ -12,7 +12,11 @@ AI-Driven_PentAgent/
 │
 ├── docs/                     # documentação
 │   ├── COMO-FUNCIONA.md      # arquitetura, loop, guardrails e melhorias
+│   ├── COMO-USAR.md          # guia passo a passo de uso
 │   ├── DEPLOY.md             # passo a passo: VPS e qualquer máquina
+│   ├── FERRAMENTAS-MERCADO.md# dirsearch/feroxbuster + wordlists externas (Fase 13)
+│   ├── MODELOS.md            # provedores, modelos e custo
+│   ├── REVISAO-CLAUDE.md     # prompt pronto para revisão por outra IA
 │   ├── ROADMAP.md            # plano de evolução por fases
 │   └── ESTRUTURA.md          # este arquivo (mapa do projeto)
 │
@@ -67,7 +71,9 @@ AI-Driven_PentAgent/
 │
 ├── tests/                    # testes automatizados
 │   ├── test_guardrails.py    # escopo, guard, kill switch, parsers
-│   └── test_e2e.py           # pipeline completo (auto, dry, stall guard)
+│   ├── test_e2e.py           # pipeline completo (auto, dry, stall guard)
+│   ├── test_binary_fase12.py # análise de binário/artefato (Fase 12)
+│   └── test_tools_market.py  # dirsearch/feroxbuster + wordlists (Fase 13)
 │
 └── runs/                     # artefatos gerados por execução (não versionar)
     └── <run_id>/
@@ -94,6 +100,7 @@ AI-Driven_PentAgent/
 | ajustar regras de detecção (Sigma/SPL/KQL) | `pentagent/reporting/detections.py` |
 | criar/editar tipos de pentest e checklists | `config/pentest-types/` + `pentagent/engagements/profiles.py` (CLI `types new/add-item/rm-item`) |
 | adicionar ferramentas de análise de binário/artefato | `pentagent/tools/spec.py` + `pentagent/safety/scope.py` |
+| usar/ajustar ferramentas de mercado (dirsearch/feroxbuster) ou wordlists externas | `pentagent/tools/spec.py` + `pentagent/safety/scope.py` (ver `docs/FERRAMENTAS-MERCADO.md`) |
 | rotear modelo por papel (planejado) | `config/roles.example.yaml` + `pentagent/config.py` |
 
 ## Regras de organização

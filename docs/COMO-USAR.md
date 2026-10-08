@@ -222,7 +222,7 @@ visível no catálogo de tipos e nos prompts de aprovação:
 | Ferramenta | Pegada |
 |---|---|
 | `http_request`, `http_probe`, `browser`, `search_exploit` | quiet |
-| `dir_fuzz`, `auth_login`, `browser_login`, `nmap_scan` | moderate |
+| `dir_fuzz`, `dirsearch_run`, `feroxbuster_run`, `auth_login`, `browser_login`, `nmap_scan` | moderate |
 | `sqlmap_run` | loud |
 
 O prompt de aprovação HITL exibe `pegada=<nível>` para você decidir com
@@ -305,6 +305,54 @@ executar e **não** tratam nomes como `app.exe` como domínio fora do escopo):
 > Segurança: o caminho é validado (existe, dentro da raiz autorizada, sem
 > metacaracteres de shell). Um comando de artefato que embuta uma **URL fora do
 > escopo** continua sendo bloqueado.
+
+---
+
+## 4.4) Fase 13 — Ferramentas de mercado (dirsearch/feroxbuster) e wordlists externas
+
+Enumeração de conteúdo com as ferramentas livres mais usadas do mercado, com
+wordlists externas (SecLists) e validações de segurança.
+
+### Wordlists externas (`PENTAGENT_WORDLISTS_DIR`)
+
+```bash
+git clone --depth 1 https://github.com/danielmiessler/SecLists.git /opt/SecLists
+export PENTAGENT_WORDLISTS_DIR=/opt/SecLists/Discovery/Web-Content
+```
+
+No **Windows** (PowerShell):
+
+```powershell
+$env:PENTAGENT_WORDLISTS_DIR = "C:\SecLists\Discovery\Web-Content"
+```
+
+O parâmetro `wordlist` aceita **nome** (resolvido dentro dessa raiz) ou **caminho
+direto**. Sem a variável, só caminhos diretos são aceitos.
+
+### Ferramentas tipadas
+
+| Ferramenta | Aliases | Risco | Pegada | Requisito |
+|---|---|---|---|---|
+| `dirsearch_run` | `dirsearch` | SAFE | moderate | `dirsearch` no `PATH` |
+| `feroxbuster_run` | `feroxbuster` | SAFE | moderate | `feroxbuster` no `PATH` |
+| `dir_fuzz` (reforçado) | `dirfuzz` | SAFE | moderate | nativa (httpx), wordlist embutida + externa |
+
+Exemplos de chamada (metadata do Executor):
+
+```json
+{"tool":"dirsearch_run","params":{"url":"http://ALVO","wordlist":"common.txt","extensions":"php,html","threads":20}}
+{"tool":"feroxbuster_run","params":{"url":"http://ALVO","wordlist":"common.txt","threads":25}}
+{"tool":"dir_fuzz","params":{"base":"http://ALVO","wordlist":"common.txt","threads":12}}
+```
+
+Segurança embutida: nomes de wordlist com metacaracteres de shell (`;`, `|`, `&`,
+backtick, `$` etc.) são rejeitados, o caminho precisa ficar contido em
+`PENTAGENT_WORDLISTS_DIR` (sem *path traversal*) e o valor do argumento de
+wordlist é removido do texto antes da checagem de escopo (evita falso positivo em
+nomes como `common.txt`).
+
+> Detalhes completos (builders, parsers e checklist) em
+> **[FERRAMENTAS-MERCADO.md](FERRAMENTAS-MERCADO.md)**.
 
 ---
 

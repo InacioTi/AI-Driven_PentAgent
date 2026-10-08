@@ -1,7 +1,7 @@
 # AI-Driven PentAgent
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-246%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-276%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-77%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -23,11 +23,13 @@ Projeto de estudo inspirado no curso [*AI-Driven Pentest* (AulasHack / Iran Mace
 | [docs/COMO-FUNCIONA.md](docs/COMO-FUNCIONA.md) | arquitetura, loop passo a passo, guardrails e **melhorias planejadas** |
 | [docs/DEPLOY.md](docs/DEPLOY.md) | **passo a passo de deploy** em VPS, Windows, macOS e Docker |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | plano de evolução por fases (com critérios de aceite) |
+| [docs/FERRAMENTAS-MERCADO.md](docs/FERRAMENTAS-MERCADO.md) | ferramentas de mercado (dirsearch/feroxbuster) e **wordlists externas** (Fase 13) |
 | [docs/ESTRUTURA.md](docs/ESTRUTURA.md) | mapa de arquivos e "onde mexer para cada objetivo" |
 | [config/roles.example.yaml](config/roles.example.yaml) | roteamento de modelo por papel (Fase 1) |
 | [config/scope.example.yaml](config/scope.example.yaml) | escopo estruturado: alvos autorizados/negados (Fase 10) |
 | [config/pentest-types/](config/pentest-types/) | tipos de pentest e checklists customizados (Fase 10) |
 | [docs/MODELOS.md](docs/MODELOS.md) | **provedores e modelos** suportados, roteamento por papel e custo |
+| [docs/REVISAO-CLAUDE.md](docs/REVISAO-CLAUDE.md) | **prompt pronto** para pedir revisão/crítica do projeto a outra IA |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | como contribuir: ambiente, testes, lint, Docker e PR |
 | [SECURITY.md](SECURITY.md) | uso autorizado, gestão de segredos e reporte de falhas |
 | [CHANGELOG.md](CHANGELOG.md) | histórico de mudanças por versão |
@@ -216,7 +218,7 @@ Gera `report.md` com resumo executivo, achados com evidência, cobertura por fas
 
 | Veredito | Exemplos | Política default |
 |---|---|---|
-| `SAFE` | `http_probe`, `dirfuzz`, `nmap -Pn -sT` | executa automaticamente |
+| `SAFE` | `http_probe`, `dirfuzz`, `dirsearch`, `feroxbuster`, `nmap -Pn -sT` | executa automaticamente |
 | `CAUTION` | `sqlmap`, `hydra`, `nmap -sS`, `powershell`, `nikto` | pede aprovação humana |
 | `BLOCKED` | `rm -rf`, `del /s`, persistência (schtasks/reg Run), DoS, limpar logs, alvo fora do escopo | nunca executa |
 
@@ -251,12 +253,18 @@ mesclagem, garantindo unicidade mesmo com deduplicação entre lotes de síntese
 | Ferramenta | Tipo | Risco | Descrição |
 |---|---|---|---|
 | `http_probe` | nativa (httpx) | SAFE | probe de URLs: status, server, título, redirects |
-| `dirfuzz` | nativa (httpx) | SAFE | descoberta de diretórios com wordlist embutida (~70 entradas) |
+| `dirfuzz` | nativa (httpx) | SAFE | descoberta de diretórios: wordlist embutida (~70 entradas) + **wordlist externa** opcional (SecLists) |
+| `dirsearch` / `dirsearch_run` | shell | SAFE | enum de conteúdo com **dirsearch** (mercado/free), saída plain parseada (Fase 13) |
+| `feroxbuster` / `feroxbuster_run` | shell | SAFE | enum rápida de conteúdo com **feroxbuster** (mercado/free), saída parseada (Fase 13) |
 | `nmap` | shell | SAFE com `-Pn -sT`; CAUTION com scans raw | varredura de portas (instale o Nmap para habilitar) |
 | `cmd` | shell genérico | depende do comando | `curl`, `whatweb`, `nslookup`... sempre avaliado pelo guard |
 | `bin_info`/`bin_strings`/`bin_symbols`/`bin_disasm`/`bin_harden` | shell | SAFE (dyn: CAUTION) | análise de **artefato local** (`file`, `strings`, `nm`, `objdump`, `checksec`) com caminho validado |
 | `bin_hash` | nativa (hashlib) | SAFE | SHA-256 + tamanho do artefato |
 
+> `dirsearch`/`feroxbuster` exigem o binário no `PATH`; as wordlists externas são
+> resolvidas por `PENTAGENT_WORDLISTS_DIR` (nome) ou caminho direto. Detalhes em
+> [docs/FERRAMENTAS-MERCADO.md](docs/FERRAMENTAS-MERCADO.md).
+>
 > Ferramentas de binário operam sobre **arquivos locais** fornecidos pelo
 > operador (raiz padrão `artifacts/`, restrinja com `PENTAGENT_ARTIFACTS_DIR`).
 > O nome do arquivo (ex.: `app.exe`) **não** é tratado como domínio pelo escopo.
@@ -277,7 +285,7 @@ Edite-os para adaptar metodologia, idioma ou rigor dos parsers de JSON.
 
 ```bash
 python -m pytest tests/ -v                  # detalhado
-python -m pytest -q                         # 246 testes (modo CI)
+python -m pytest -q                         # 276 testes (modo CI)
 python -m ruff check .                      # lint (E9/F) - precisa passar limpo
 python -m pytest -q --cov=pentagent --cov-report=term-missing
 ```
@@ -313,10 +321,11 @@ A imagem roda como usuário sem privilégios e não embute `.env`, bancos ou
 Suíte completa (guardrails, parsers, E2E, verifier, ferramentas tipadas,
 grafo/RAG/MITRE, auth/sessão + SPA, **MCP**, **harness de avaliação** e
 **tipos customizados/binários** — `test_types_custom_fase12.py`,
-`test_binary_fase12.py`):
+`test_binary_fase12.py` — e **ferramentas de mercado + wordlists** —
+`test_tools_market.py`):
 
 ```bash
-python -m pytest -q          # 246 testes
+python -m pytest -q          # 276 testes
 ```
 
 ## Roadmap
@@ -336,6 +345,7 @@ O plano de evolução por fases (com critérios de aceite e nota de VPS) está e
 - [x] Fase 10 — tipo de pentest + checklist modelo, escopo estruturado e HITL (`types`, `scope`, `--hitl-steps`)
 - [x] Fase 11 — memória de engajamento (Findings DB), pegada (noise) e engenharia de detecção (`engagement`, `detect`)
 - [x] Fase 12 — tipos customizados + edição de checklist + análise de binário (`types new/add-item/rm-item`, `--type binary`)
+- [x] Fase 13 — ferramentas de mercado (dirsearch/feroxbuster) + wordlists externas (`PENTAGENT_WORDLISTS_DIR`, SecLists)
 
 Itens menores: SQL injection explícita no playbook de demo (via HITL de
 payload); mais ferramentas nativas (form/header probe); exportação HTML/PDF;
