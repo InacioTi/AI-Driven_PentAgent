@@ -1,0 +1,36 @@
+# ============================================================================
+# Exemplo de ESCOPO ESTRUTURADO (Fase 10)
+#
+# Uso:
+#   python -m pentagent run --target https://app.exemplo.com \
+#       --scope-file config/scope.example.yaml --hitl-steps phase
+#
+# O arquivo e a fonte de verdade do escopo: "authorized" vira a allowlist e
+# "out_of_scope" vira a denylist (a denylist TEM PRECEDENCIA sobre a allowlist).
+# Chaves em pt/en sao aceitas (alvos_autorizados, nao_autorizados, tipo, etc.).
+# Formato YAML ou JSON. Copie para o seu engajamento e ajuste.
+# ============================================================================
+
+engagement: "Cliente Exemplo - Aplicacao Web"
+pentest_type: web          # web | api | mobile | ai | infra (define o checklist)
+
+# Quem autorizou o teste (trilha de auditoria).
+authorization: "Autorizado por CISO - contrato 2026-042"
+
+# Alvos AUTORIZADOS (allowlist). Aceita host, IP, CIDR ou dominio.
+authorized:
+  - app.exemplo.com
+  - api.exemplo.com
+  - 10.20.0.0/24
+
+# Alvos NAO AUTORIZADOS (denylist). Tem precedencia sobre a allowlist.
+out_of_scope:
+  - 10.20.0.5              # servidor de producao: fora do escopo
+  - legado.exemplo.com
+
+# Janela de execucao (opcional, informativa).
+window:
+  start: "2026-01-15T08:00"
+  end: "2026-01-20T18:00"
+
+notes: "Sem testes destrutivos; janela noturna permitida apenas em homolog."

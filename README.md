@@ -1,0 +1,314 @@
+# AI-Driven PentAgent
+
+**Agente de pentest orientado por IA com controle determinístico, guardrails, escopo obrigatório, aprovação humana (HITL) e trilha de auditoria.**
+
+Projeto de estudo inspirado no curso [*AI-Driven Pentest* (AulasHack / Iran Macedo, CC BY 4.0)](https://github.com/ifmacedo/AI-Driven_Pentest) — o curso define a filosofia e a metodologia; este repositório **implementa o código** que operacionaliza essa filosofia. Licença do código: MIT (ver `LICENSE`).
+
+> ⚠️ **Uso restrito a laboratório e alvos autorizados.** Execute apenas contra o lab local embutido ou contra sistemas para os quais você tenha **autorização explícita e documentada**. O projeto foi desenhado para *impedir* que a IA saia do escopo — use-o dentro da lei e do contrato do teste.
+
+---
+
+## Documentação
+
+| Documento | Conteúdo |
+|---|---|
+| [docs/COMO-USAR.md](docs/COMO-USAR.md) | **guia passo a passo de uso** (lab, run, relatório, MCP, eval) |
+| [docs/COMO-FUNCIONA.md](docs/COMO-FUNCIONA.md) | arquitetura, loop passo a passo, guardrails e **melhorias planejadas** |
+| [docs/DEPLOY.md](docs/DEPLOY.md) | **passo a passo de deploy** em VPS, Windows, macOS e Docker |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | plano de evolução por fases (com critérios de aceite) |
+| [docs/ESTRUTURA.md](docs/ESTRUTURA.md) | mapa de arquivos e "onde mexer para cada objetivo" |
+| [config/roles.example.yaml](config/roles.example.yaml) | roteamento de modelo por papel (Fase 1) |
+| [config/scope.example.yaml](config/scope.example.yaml) | escopo estruturado: alvos autorizados/negados (Fase 10) |
+| [config/pentest-types/](config/pentest-types/) | tipos de pentest e checklists customizados (Fase 10) |
+
+---
+
+## Por que "humano no loop"?
+
+A filosofia do curso é que **a IA nunca é a autoridade**. Aqui isso vira arquitetura:
+
+1. **Escopo (allowlist)** — só o operador humano define alvos. Comandos que mencionem qualquer host fora da lista são **bloqueados** antes de executar.
+2. **Guard de risco** — todo comando gerado pela IA é classificado como `SAFE` (auto), `CAUTION` (exige aprovação humana) ou `BLOCKED` (negado). A IA propõe; o guard decide.
+3. **Kill switch** — crie o arquivo `runs/<run_id>/kill.flag` a qualquer momento e o loop para no próximo passo.
+4. **Auditoria** — cada decisão, chamada de LLM, comando, veredito e achado vai para `runs/<run_id>/audit.jsonl` + `transcript.log`.
+5. **Relatório assinado por humano** — a IA gera o rascunho; a assinatura é do(a) pentester (aula 36 do curso).
+6. **Tipo de pentest + checklist modelo (Fase 10)** — `web`/`api`/`mobile`/`ai`/`infra`
+   seguem um checklist de padrão público (OWASP/MITRE/PTES), com **escopo estruturado**
+   (allowlist + denylist) e **gates de validação humana** (`--hitl-steps off|phase|item`).
+7. **Memória de engajamento + detecção (Fase 11)** — achados/hosts/credenciais
+   persistidos por engajamento (`engagement`, SQLite, credenciais só como hash),
+   **pegada** (`quiet`/`moderate`/`loud`) visível nos gates e no relatório, e
+   **engenharia de detecção** (`detect`: Sigma/SPL/KQL por achado).
+8. **Tipos customizados + binários (Fase 12)** — crie **tipos novos** de pentest
+   (`types new`, ex.: `binary` para um binário/artefato) e **insira/edite/remova
+   itens de checklist** (`types add-item`/`rm-item`); análise de binário
+   (`bin_info`/`bin_strings`/`bin_symbols`/`bin_disasm`/`bin_harden`/`bin_hash`)
+   com validação de artefato local e sem falso positivo de escopo.
+
+## Arquitetura
+
+```
+                 ESCOPO (allowlist do operador)
+                          |
+   +----------------------v----------------------+
+   |            ORCHESTRADOR (determinístico)     |
+   |   valida JSON, escopo, risco, repetições,    |
+   |   stop conditions e kill switch a cada passo |
+   +----+------------------+------------------+--+
+        |                  |                  |
+   SUPERVISOR (LLM)   EXECUTOR (LLM)     SINTETIZADOR (LLM)
+   próxima tarefa     1 comando +        achados com
+   (fase/objetivo)    ferramenta         evidência
+        |                  |                  |
+        +--------> GUARD <-+                  |
+                 SAFE / CAUTION / BLOCKED     |
+                 HITL (aprovação humana)      |
+                     |                        |
+                 TOOLS (nativas + shell)      |
+                     |                        |
+                 AUDIT (JSONL) <--------------+
+                     |
+              STATE (JSON) -----> REPORT (Markdown)
+```
+
+- **Controller determinístico** (inspirado em PentestGPT V2 / CAI): o LLM escolhe, o código valida e executa. O plano **nunca** vem só do modelo.
+- **Fases metodológicas** (PTES simplificado): `recon → enumerate → test → exploit → verify`.
+- **Memória persistente**: `state.json` com histórico resumido (digests) — cada chamada LLM é sem estado; a memória vive no controller.
+
+## Estrutura do projeto
+
+```
+AI-Driven_PentAgent/
+├── pentagent/
+│   ├── cli.py            CLI: run | report | lab | demo
+│   ├── orchestrator.py   controller determinístico (loop principal)
+│   ├── supervisor.py     papel SUPERVISOR + parser de decisão
+│   ├── executor.py       papel EXECUTOR/SINTETIZADOR + parsers
+│   ├── llm.py            provedores (OpenAI/OpenRouter/Groq/Ollama/LM Studio/
+│   │                     Anthropic) + MockClient para testes/demo
+│   ├── memory.py         RunState, Finding, projeção de contexto
+│   ├── safety/
+│   │   ├── scope.py      allowlist de alvos (IP, CIDR, domínio, URL)
+│   │   ├── guard.py      SAFE/CAUTION/BLOCKED + HITL + kill switch
+│   │   └── audit.py      trilha JSONL + transcript
+│   ├── tools/
+│   │   ├── base.py       catálogo + despacho (nativas vs shell)
+│   │   └── http.py       http_probe e dirfuzz (httpx, somente GET)
+│   └── reporting/report.py  relatório Markdown com trilha de auditoria
+├── lab/app.py            app vulnerável embutido (stdlib puro, sem Docker)
+├── lab/docker-compose.yml  opção Juice Shop (Docker)
+├── prompts/              prompts customizáveis (supervisor/executor/synth)
+├── tests/                guardrails (unitário) + E2E com mock
+├── runs/                 artefatos de cada run (audit, state, transcript, report)
+├── requirements.txt      httpx, rich, pytest
+└── .env.example          modelo de credenciais
+```
+
+## Instalação
+
+Requisitos: **Python 3.10+** (testado no 3.13, Windows/Linux/macOS).
+Passo a passo completo (VPS, Windows, macOS, Docker) em **[docs/DEPLOY.md](docs/DEPLOY.md)**.
+Atalho em Linux/macOS: `bash scripts/install.sh`.
+
+```bash
+cd AI-Driven_PentAgent
+python -m pip install -r requirements.txt
+```
+
+Opcional — modelo local com [Ollama](https://ollama.com):
+
+```bash
+ollama pull llama3.2     # ou outro modelo compatível (qwen2.5, mistral...)
+ollama serve             # já sobe em http://localhost:11434
+```
+
+> 💡 Modelos pequenos (llama3.2 3B) servem para *smoke test* do pipeline. Para decisões de qualidade, use um modelo maior (GPT-4o, Claude, DeepSeek, Qwen-72B etc. via `--provider openrouter|openai|anthropic`).
+
+## Uso rápido
+
+### 1) Demo determinística (sem chave, sem rede externa)
+
+Sobe o lab e roda o pipeline completo com um provedor **mock** roteirizado:
+
+```bash
+python -m pentagent demo
+```
+
+Saída: `runs/demo-mock/report.md` + `runs/demo-mock/audit.jsonl`.
+
+### 2) Lab vulnerável local
+
+```bash
+python -m pentagent lab          # http://127.0.0.1:8008 (Ctrl+C encerra)
+```
+
+Vulnerabilidades incluídas (por design, apenas localhost):
+
+| Endpoint | Falha | Severidade |
+|---|---|---|
+| `/` | comentário HTML com versão interna | Info |
+| `/robots.txt` | revela `/admin` e `/backup.zip` | Low |
+| `/admin` | credenciais-padrao (`admin`/`admin`) | High |
+| `/search?q=` | SQL injection error-based/UNION (SQLite) | Critical |
+| `/download?file=` | path traversal | High |
+| `/backup.zip` | backup exposto com users.csv | High |
+| `/debug` | endpoint de debug público | Medium |
+| `/ping?host=` | injeção de comando **simulada** (não executa no host) | — |
+
+Alternativa com Docker: `cd lab && docker compose up` (Juice Shop na porta 3000).
+
+### 3) Run real com modelo
+
+```bash
+# Ollama local, interativo (comandos intrusivos pedem sua aprovação)
+python -m pentagent run --target http://127.0.0.1:8008 --provider ollama --model llama3.2
+
+# Modo auto (SAFE roda sozinho; CAUTION continua pedindo aprovação)
+python -m pentagent run --target http://127.0.0.1:8008 --mode auto
+
+# Plano seco (nada executa; útil para revisar a estratégia da IA)
+python -m pentagent run --target http://127.0.0.1:8008 --mode dry
+
+# Via OpenRouter
+python -m pentagent run --target http://127.0.0.1:8008 \
+  --provider openrouter --model deepseek/deepseek-chat --api-key sk-or-...
+
+# Pentester apressado (auto-aprova CAUTION -- use com critério!)
+python -m pentagent run --target http://127.0.0.1:8008 --mode auto --yes
+```
+
+Flags principais de `run`:
+
+| Flag | Descrição |
+|---|---|
+| `--target` | alvo autorizado (repetível). O host é adicionado ao escopo automaticamente |
+| `--scope` | allowlist extra (IP, CIDR, domínio) separada por vírgula |
+| `--mode` | `interactive` (HITL), `auto` (SAFE automático) ou `dry` (plano) |
+| `--max-steps` | limite de passos (default 25) |
+| `--yes` | auto-aprova CAUTION (equivale a `auto` + `--yes`) |
+| `--focus-phase` | restringe a fase (recon/enumerate/test/exploit/verify) |
+| `--timeout` | timeout por comando em segundos (default 90) |
+
+### 4) Relatório
+
+```bash
+python -m pentagent report --run-dir runs/demo-mock
+```
+
+Gera `report.md` com resumo executivo, achados com evidência, cobertura por fase, resumo da execução e trilha de auditoria.
+
+## Guardrails em detalhe
+
+**Escopo** (`safety/scope.py`): extrai URLs, IPs e domínios de cada comando proposto pela IA e exige que *todos* estejam na allowlist. `127.0.0.1`, `localhost` e `::1` são sempre permitidos (infraestrutura da própria máquina). Ex.: com escopo `127.0.0.1`, o comando `curl http://example.com` é **bloqueado** com motivo `alvo fora do escopo`.
+
+**Guard de risco** (`safety/guard.py`):
+
+| Veredito | Exemplos | Política default |
+|---|---|---|
+| `SAFE` | `http_probe`, `dirfuzz`, `nmap -Pn -sT` | executa automaticamente |
+| `CAUTION` | `sqlmap`, `hydra`, `nmap -sS`, `powershell`, `nikto` | pede aprovação humana |
+| `BLOCKED` | `rm -rf`, `del /s`, persistência (schtasks/reg Run), DoS, limpar logs, alvo fora do escopo | nunca executa |
+
+Padrões extras podem ser adicionados: `Guard(scope, extra_block=[...], extra_caution=[...])`.
+
+**Kill switch**: `touch runs/<run_id>/kill.flag` (ou `New-Item` no PowerShell) para o loop no próximo passo, com graça e relatório.
+
+**Auditoria** (`runs/<run_id>/audit.jsonl`): eventos `llm_call`, `supervisor_decision`, `command_generated`, `guard`, `executed`, `controller_fallback`, `finding`, `lifecycle` — cada linha com timestamp. É a base da seção "Trilha de Auditoria" do relatório.
+
+## Robustez do loop (stall guard)
+
+Modelos pequenos (ex.: `llama3.2`) às vezes insistem em `update_findings`
+indefinidamente, queimando passos sem produzir observação. O controller
+detecta esse travamento e reage de forma determinística:
+
+- a cada decisão sem progresso, injeta uma **nota corretiva** no prompt do Supervisor;
+- após **3 decisões consecutivas** sem progresso, o **controller assume** e executa
+  uma tarefa padrão `SAFE` (`http_probe` no alvo; depois `dirfuzz`), registrando
+  o evento `controller_fallback` na auditoria — sem depender do modelo;
+- o contador zera assim que há progresso (tarefa executada ou achado novo).
+
+O catálogo de ferramentas passou a acompanhar também o prompt do Supervisor, e o
+regra de uso de `update_findings` é explícita no `prompts/supervisor.md`. Nos testes
+reais com o lab, isso converteu um run que terminava com `history=[]` num run que
+executa comandos e produz achados.
+
+Os IDs de achados são reatribuídos de forma sequencial (`F-01`, `F-02`, ...) após a
+mesclagem, garantindo unicidade mesmo com deduplicação entre lotes de síntese.
+
+## Ferramentas disponíveis para o Executor
+
+| Ferramenta | Tipo | Risco | Descrição |
+|---|---|---|---|
+| `http_probe` | nativa (httpx) | SAFE | probe de URLs: status, server, título, redirects |
+| `dirfuzz` | nativa (httpx) | SAFE | descoberta de diretórios com wordlist embutida (~70 entradas) |
+| `nmap` | shell | SAFE com `-Pn -sT`; CAUTION com scans raw | varredura de portas (instale o Nmap para habilitar) |
+| `cmd` | shell genérico | depende do comando | `curl`, `whatweb`, `nslookup`... sempre avaliado pelo guard |
+| `bin_info`/`bin_strings`/`bin_symbols`/`bin_disasm`/`bin_harden` | shell | SAFE (dyn: CAUTION) | análise de **artefato local** (`file`, `strings`, `nm`, `objdump`, `checksec`) com caminho validado |
+| `bin_hash` | nativa (hashlib) | SAFE | SHA-256 + tamanho do artefato |
+
+> Ferramentas de binário operam sobre **arquivos locais** fornecidos pelo
+> operador (raiz padrão `artifacts/`, restrinja com `PENTAGENT_ARTIFACTS_DIR`).
+> O nome do arquivo (ex.: `app.exe`) **não** é tratado como domínio pelo escopo.
+
+O catálogo é injetado no prompt do Executor a cada passo — em Windows, `nmap -Pn -sT` é recomendado (SYN scan precisa de Npcap/admin).
+
+## Prompts customizáveis
+
+Os três papéis carregam `prompts/*.md` se existirem (senão usam os defaults embutidos):
+
+- `prompts/supervisor.md` — critérios de escolha da próxima tarefa
+- `prompts/executor.md` — regras de proposta de comando
+- `prompts/synth.md` — regras de extração de achados (sem inventar evidência)
+
+Edite-os para adaptar metodologia, idioma ou rigor dos parsers de JSON.
+
+## Testes
+
+```bash
+python -m pytest tests/ -v
+```
+
+- `tests/test_guardrails.py` — escopo (allowlist/CIDR/domínio), vereditos do guard, kill switch, roteamento de comandos, parsers tolerantes de JSON.
+- `tests/test_e2e.py` — sobe o lab em thread (porta efemera), roda o pipeline completo com `MockClient`, e afirma: comandos SAFE executados, comando fora do escopo **bloqueado**, ≥4 achados com IDs únicos (`F-01`..`F-N`), `report.md` + `audit.jsonl` gerados; em modo `dry`, **nenhuma** execução real; e o **stall guard** — um supervisor que só emite `update_findings` faz o controller assumir e executar (`controller_fallback`).
+
+Suíte completa (guardrails, parsers, E2E, verifier, ferramentas tipadas,
+grafo/RAG/MITRE, auth/sessão + SPA, **MCP**, **harness de avaliação** e
+**tipos customizados/binários** — `test_types_custom_fase12.py`,
+`test_binary_fase12.py`):
+
+```bash
+python -m pytest -q          # 246 testes
+```
+
+## Roadmap
+
+O plano de evolução por fases (com critérios de aceite e nota de VPS) está em
+**[docs/ROADMAP.md](docs/ROADMAP.md)**. Resumo:
+
+- [x] Fase 1 — roteamento de modelo por papel (`config/roles.yaml` + `pentagent/config.py`)
+- [x] Fase 2 — validador independente (Verifier) + evidência pareada — **prioridade máxima**
+- [x] Fase 3 — ferramentas tipadas (Tool & Skill Layer) — **prioridade máxima**
+- [x] Fase 4 — memória estruturada (grafo do alvo)
+- [x] Fase 5 — RAG de exploração + mapeamento MITRE
+- [x] Fase 6 — auth/sessão + browser (SPAs)
+- [x] Fase 7 — MCP server (`pentagent mcp`, stdio + HTTP)
+- [x] Fase 8 — harness de avaliação próprio (`python -m eval`)
+- [x] Fase 10 — tipo de pentest + checklist modelo, escopo estruturado e HITL (`types`, `scope`, `--hitl-steps`)
+- [x] Fase 11 — memória de engajamento (Findings DB), pegada (noise) e engenharia de detecção (`engagement`, `detect`)
+- [x] Fase 12 — tipos customizados + edição de checklist + análise de binário (`types new/add-item/rm-item`, `--type binary`)
+
+Itens menores: SQL injection explícita no playbook de demo (via HITL de
+payload); mais ferramentas nativas (form/header probe); exportação HTML/PDF;
+replay de run (`state.json`).
+
+## Referências
+
+- Curso **AI-Driven Pentest** — Iran Macedo (AulasHack), CC BY 4.0: <https://github.com/ifmacedo/AI-Driven_Pentest>
+- [pentest-ai-agents](https://github.com/0xSteph/pentest-ai-agents) (0xSteph) — Findings DB, consciência de pegada e detection engineering (Fase 11)
+- PentestGPT (V2: supervisor/executor + controller determinístico)
+- CAI framework — aliasrobotics (MIT)
+- OWASP Testing Guide / PTES (metodologia de fases)
+
+## Aviso legal
+
+Este software é para **uso educacional e testes autorizados**. Os autores não se responsabilizam por uso indevido. Testar sistemas sem autorização é crime na maioria das jurisdições (no Brasil: Lei nº 12.737/2012 — Lei Carolina Dieckmann; art. 154-A do Código Penal).

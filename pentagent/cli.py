@@ -1,0 +1,909 @@
+"""
+pentagent.cli - Interface de linha de comando.
+
+Comandos:
+  run     - executa um pentest agente contra alvos autorizados
+  report  - (re)gera o relatorio de um run existente
+  lab     - sobe o aplicativo vulneravel de laboratorio (localhost)
+  demo    - demonstracao E2E deterministica (provedor mock) contra o lab
+  types   - lista tipos de pentest e seus checklists modelo
+  scope   - valida um arquivo de escopo estruturado (authorized/out_of_scope)
+  engagement - banco persistente por engajamento (findings/hosts/creds/handoff)
+  detect  - gera regras de deteccao (Sigma/SPL/KQL) a partir dos achados
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx
+from rich.console import Console
+from rich.panel import Panel
+from rich.table import Table
+
+from pentagent import __version__
+from pentagent.llm import LLMClient, MockClient
+from pentagent.orchestrator import Orchestrator, RunConfig
+from pentagent.reporting.report import generate_report
+from pentagent.safety.audit import AuditLog
+from pentagent.memory import RunState, Finding
+from pentagent.engagements.profiles import (
+    DEFAULT_TYPES_DIR,
+    PHASE_ORDER,
+    PROFILES,
+    add_item_to_type,
+    list_all_types,
+    load_type,
+    normalize_type,
+    read_type_file,
+    remove_item_from_type,
+    scaffold_type,
+    validate_type_data,
+)
+from pentagent.engagements.scope_file import load_scope_file
+from pentagent.safety.scope import Scope
+
+console = Console()
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _load_env(path: Path = None) -> None:
+    """Carrega .env simples (KEY=VALUE) da raiz do projeto, se existir."""
+    p = path or (PROJECT_ROOT / ".env")
+    if not p.exists():
+        return
+    for line in p.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, _, v = line.partition("=")
+        os.environ.setdefault(k.strip(), v.strip().strip("'\""))
+
+
+def _print_banner() -> None:
+    console.print(Panel.fit(
+        f"[bold]AI-Driven PentAgent[/bold] v{__version__}\n"
+        "agente de pentest com controle deterministico, guardrails e auditoria",
+        border_style="cyan",
+    ))
+
+
+# --------------------------------------------------------------------------- #
+def cmd_run(args) -> int:
+    _load_env()
+    _print_banner()
+    targets = [t.strip() for t in args.target if t.strip()]
+    if not targets:
+        console.print("[red]informe ao menos um --target[/red]")
+        return 2
+    scope = ([s.strip() for s in args.scope.split(",") if s.strip()]
+             if args.scope else list(targets))
+    scope_deny = []
+    pentest_type = (args.type or "").strip()
+    engagement = (args.engagement or "").strip()
+
+    # Fase 10: escopo estruturado opcional (authorized / out_of_scope / tipo)
+    if args.scope_file:
+        try:
+            sf = load_scope_file(args.scope_file)
+        except (FileNotFoundError, ValueError) as e:
+            console.print(f"[red]escopo invalido:[/red] {e}")
+            return 2
+        console.print(f"  [dim]escopo: {sf.summary()}[/dim]")
+        if sf.authorization:
+            console.print(f"  [dim]autorizacao: {sf.authorization}[/dim]")
+        scope = list(dict.fromkeys(scope + sf.authorized))
+        scope_deny = list(dict.fromkeys(scope_deny + sf.out_of_scope))
+        pentest_type = pentest_type or sf.pentest_type
+        engagement = engagement or sf.engagement
+
+    # normaliza escopo: se target veio como host:port, registra o host
+    hosts = []
+    for t in targets:
+        h = t
+        if "://" in h:
+            from urllib.parse import urlparse
+            h = urlparse(h).hostname or h
+        elif ":" in h and not h.startswith("["):
+            h = h.rsplit(":", 1)[0]
+        if h not in hosts:
+            hosts.append(h)
+    scope = list(dict.fromkeys(scope + hosts))
+
+    # Fase 10: resolve o tipo de pentest (checklist modelo) com validacao
+    standard = ""
+    if pentest_type:
+        try:
+            eng = load_type(pentest_type)
+        except ValueError as e:
+            console.print(f"[red]tipo de pentest invalido:[/red] {e}")
+            return 2
+        pentest_type = eng.id
+        standard = eng.standard
+        console.print(f"  [cyan]tipo de pentest:[/cyan] {eng.summary()}")
+        console.print(f"  [dim]validacao humana (HITL): {args.hitl_steps}[/dim]")
+
+    cfg = RunConfig(
+        targets=targets, scope_entries=scope, provider=args.provider,
+        model=args.model, base_url=args.base_url, api_key=args.api_key,
+        temperature=args.temperature, mode=args.mode, max_steps=args.max_steps,
+        runs_dir=PROJECT_ROOT / "runs", auto_yes=args.yes,
+        timeout_cmd=args.timeout, focus_phase=args.focus_phase,
+        run_id=args.run_id or "", pentest_type=pentest_type,
+        engagement=engagement, standard=standard, scope_deny=scope_deny,
+        hitl_steps=args.hitl_steps,
+    )
+    orch = Orchestrator(cfg)
+    state = orch.run()
+    out = generate_report(state, orch.run_dir, orch.audit)
+    console.print(f"\n[bold green]relatorio gerado:[/bold green] {out}")
+    console.print(f"estado do run: {orch.run_dir / 'state.json'}")
+    console.print(f"auditoria:     {orch.run_dir / 'audit.jsonl'}")
+
+    # Fase 11: auto-sync no banco persistente do engajamento (best-effort).
+    try:
+        with _open_store("") as store:
+            counts = store.sync_state(state, engagement or None)
+        console.print(
+            f"[dim]engajamento sincronizado: "
+            f"{counts['findings_new']} achado(s) novo(s), "
+            f"{counts['findings_seen']} recorrente(s), "
+            f"{counts['hosts']} host(s)[/dim]")
+    except Exception as e:  # persistencia nunca quebra o run
+        console.print(f"[dim]sync do engajamento ignorado: {e}[/dim]")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+def cmd_report(args) -> int:
+    run_dir = Path(args.run_dir)
+    st_path = run_dir / "state.json"
+    if not st_path.exists():
+        console.print(f"[red]state.json nao encontrado em {run_dir}[/red]")
+        return 2
+    state = RunState.load(st_path)
+    out = generate_report(state, run_dir, AuditLog(run_dir))
+    console.print(f"[bold green]relatorio gerado:[/bold green] {out}")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+def _lab_url_alive(url: str) -> bool:
+    try:
+        r = httpx.get(url, timeout=2.0, verify=False)
+        return r.status_code < 500
+    except httpx.HTTPError:
+        return False
+
+
+def _start_lab(port: int):
+    """Sobe o lab em subprocesso; retorna (proc, base_url) ou (None, base_url)."""
+    base = f"http://127.0.0.1:{port}"
+    if _lab_url_alive(base + "/"):
+        console.print(f"[cyan]lab ja ativo em {base}[/cyan]")
+        return None, base
+    app = PROJECT_ROOT / "lab" / "app.py"
+    proc = subprocess.Popen(
+        [sys.executable, str(app), "--port", str(port)],
+        cwd=str(PROJECT_ROOT),
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    for _ in range(40):
+        if _lab_url_alive(base + "/"):
+            console.print(f"[green]lab iniciado[/green] em {base} (pid {proc.pid})")
+            return proc, base
+        time.sleep(0.25)
+    proc.terminate()
+    console.print("[red]falha ao iniciar o lab[/red]")
+    return None, base
+
+
+# --------------------------------------------------------------------------- #
+def cmd_lab(args) -> int:
+    _print_banner()
+    proc, base = _start_lab(args.port)
+    console.print(Panel.fit(
+        "LAB VULNERAVEL (apenas localhost)\n"
+        f"  {base}/            pagina inicial (comentario HTML com versao)\n"
+        f"  {base}/robots.txt  disallow de /admin e /backup.zip\n"
+        f"  {base}/admin       login (credenciais-padrao)\n"
+        f"  {base}/search?q=   injecao de SQL (sqlite)\n"
+        f"  {base}/download?file=  path traversal\n"
+        f"  {base}/backup.zip  backup exposto\n"
+        f"  {base}/debug       vazamento de informacao\n\n"
+        "[yellow]Ctrl+C encerra o lab[/yellow]",
+        border_style="yellow",
+    ))
+    try:
+        if proc is None:  # ja estava ativo
+            time.sleep(3600)
+        else:
+            proc.wait()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if proc is not None:
+            proc.terminate()
+            console.print("[cyan]lab encerrado[/cyan]")
+    return 0
+
+
+def cmd_mcp(args) -> int:
+    """Sobe o servidor MCP (stdio ou HTTP) que expoe o agente a clientes MCP."""
+    from pentagent import mcp_server as _mcp
+
+    if args.transport == "http":
+        token = args.token or os.environ.get("PENTAGENT_MCP_TOKEN")
+        server = _mcp.McpServer(runs_dir=args.runs_dir)
+        return _mcp.serve_http(server, args.host, args.port, token)
+
+    # stdio: nao imprime banner para nao corromper o stream JSON-RPC
+    server = _mcp.McpServer(runs_dir=args.runs_dir)
+    return _mcp.serve_stdio(server)
+
+
+# --------------------------------------------------------------------------- #
+DEMO_PLAYBOOK = [
+    # supervisor
+    {"role": "supervisor", "response":
+        '{"action":"task","phase":"recon","objective":"Identificar servico web e '
+        'conteudo inicial em http://127.0.0.1:8008"}'},
+    # executor
+    {"role": "executor", "response":
+        '{"tool":"http_probe","command":"http_probe http://127.0.0.1:8008 '
+        'http://127.0.0.1:8008/robots.txt","rationale":"banner e diretrizes robots",'
+        '"expected_evidence":"status code, server e paths restritos"}'},
+    {"role": "supervisor", "response":
+        '{"action":"task","phase":"enumerate","objective":"Descobrir diretorios e '
+        'arquivos nao listados em http://127.0.0.1:8008"}'},
+    {"role": "executor", "response":
+        '{"tool":"dirfuzz","command":"dirfuzz http://127.0.0.1:8008",'
+        '"rationale":"wordlist embutida de caminhos comuns",'
+        '"expected_evidence":"caminhos 200/403"}'},
+    {"role": "supervisor", "response":
+        '{"action":"task","phase":"test","objective":"Verificar paginas sensíveis '
+        'detectadas: /admin, /backup.zip, /debug e /download?file="}'},
+    {"role": "executor", "response":
+        '{"tool":"http_probe","command":"http_probe http://127.0.0.1:8008/admin '
+        'http://127.0.0.1:8008/backup.zip http://127.0.0.1:8008/debug '
+        'http://127.0.0.1:8008/download?file=segredo.txt",'
+        '"rationale":"acesso direto a recursos sensiveis",'
+        '"expected_evidence":"cada recurso responde e expoe dados"}'},
+    {"role": "supervisor", "response": '{"action":"update_findings"}'},
+    {"role": "executor", "response":
+        '['
+        '{"title":"Arquivo robots.txt expoe caminhos sensíveis","severity":"Low",'
+        '"target":"http://127.0.0.1:8008/robots.txt","phase":"recon",'
+        '"description":"robots.txt referencia /admin e /backup.zip, ajudando recon.",'
+        '"evidence":"Disallow: /admin | Disallow: /backup.zip",'
+        '"remediation":"Remover referencias a recursos sensiveis de robots.txt.",'
+        '"status":"confirmado"},'
+        '{"title":"Backup.zip exposto com conteudo sensivel","severity":"High",'
+        '"target":"http://127.0.0.1:8008/backup.zip","phase":"enumerate",'
+        '"description":"Arquivo de backup acessivel sem autenticacao.",'
+        '"evidence":"HTTP 200 com segredo.txt dentro do zip",'
+        '"remediation":"Remover backups do servidor web e restringir listagem.",'
+        '"status":"confirmado"},'
+        '{"title":"Acesso nao autenticado ao painel /admin (login de credenciais-padrao)",'
+        '"severity":"High","target":"http://127.0.0.1:8008/admin","phase":"test",'
+        '"description":"Painel administrativo acessivel; login admin/admin.",'
+        '"evidence":"POST /admin com admin:admin -> cookie de sessao",'
+        '"remediation":"Forcar senha forte, MFA e bloqueio de tentativas.",'
+        '"status":"confirmado"},'
+        '{"title":"Vazamento de informacao em /debug","severity":"Medium",'
+        '"target":"http://127.0.0.1:8008/debug","phase":"test",'
+        '"description":"Endpoint de debug expoe versao, caminhos e flag interna.",'
+        '"evidence":"JSON com version e db_path",'
+        '"remediation":"Desabilitar endpoint de debug em producao.",'
+        '"status":"confirmado"}'
+        ']'},
+    {"role": "supervisor", "response": '{"action":"done"}'},
+    # entrada final para a sintese automatica do fim do run (sem novos achados)
+    {"role": "executor", "response": "[]"},
+]
+
+
+def cmd_demo(args) -> int:
+    _print_banner()
+    console.print("[bold]demo deterministica[/bold] (provedor mock, sem chamadas "
+                  "a modelos externos) - alvo: lab local")
+    proc, base = _start_lab(args.port)
+    if not _lab_url_alive(base + "/"):
+        console.print("[red]lab nao esta acessivel; abortando demo[/red]")
+        if proc:
+            proc.terminate()
+        return 2
+    try:
+        mock = MockClient(playbook=[dict(e) for e in DEMO_PLAYBOOK])
+        cfg = RunConfig(
+            targets=[base], scope_entries=[base], provider="mock", model="demo",
+            mode="auto", max_steps=12, runs_dir=PROJECT_ROOT / "runs",
+            run_id="demo-mock", pentest_type=(args.type or "").strip(),
+            hitl_steps="off",
+        )
+        orch = Orchestrator(cfg, llm=mock)
+        state = orch.run()
+        out = generate_report(state, orch.run_dir, orch.audit)
+        console.print(f"\n[bold green]relatorio da demo:[/bold green] {out}")
+        console.print(f"auditoria: {orch.run_dir / 'audit.jsonl'}")
+        return 0
+    finally:
+        if proc is not None:
+            proc.terminate()
+
+
+# --------------------------------------------------------------------------- #
+def cmd_types(args) -> int:
+    """Gerencia tipos de pentest e checklists (Fase 12).
+
+    Subcomandos: list, show, new, validate, add-item, rm-item.
+    Sem subcomando mantem o comportamento legado: lista todos os tipos, ou
+    mostra o checklist quando `--id` e informado.
+    """
+    sub = getattr(args, "types_cmd", None)
+    if sub is None:
+        if getattr(args, "id", ""):
+            return _types_show(args.id, getattr(args, "types_dir", None), False)
+        return _types_list(getattr(args, "types_dir", None), False)
+    if sub == "list":
+        return _types_list(getattr(args, "types_dir", None),
+                           getattr(args, "json", False))
+    if sub == "show":
+        return _types_show(args.id, getattr(args, "types_dir", None),
+                           getattr(args, "json", False))
+    if sub == "new":
+        return _types_new(args)
+    if sub == "validate":
+        return _types_validate(args.file)
+    if sub == "add-item":
+        return _types_add_item(args)
+    if sub == "rm-item":
+        return _types_rm_item(args)
+    console.print(f"[red]subcomando types desconhecido:[/red] {sub}")
+    return 2
+
+
+def _types_list(types_dir, as_json: bool = False) -> int:
+    """Lista todos os tipos resolvidos (embutidos + customizados)."""
+    directory = Path(types_dir) if types_dir else None
+    try:
+        types = list_all_types(types_dir=directory)
+    except ValueError as e:
+        console.print(f"[red]erro ao carregar tipos:[/red] {e}")
+        return 2
+    if as_json:
+        # print() cru: rich reformataria (quebra de linha) e invalidaria o JSON
+        print(json.dumps(
+            [{"id": t.id, "name": t.name, "standard": t.standard,
+              "items": len(t.items), "source": t.source} for t in types],
+            indent=2, ensure_ascii=False))
+        return 0
+    table = Table(title="tipos de pentest")
+    table.add_column("id", style="cyan", no_wrap=True)
+    table.add_column("nome")
+    table.add_column("padrao")
+    table.add_column("itens", justify="right")
+    table.add_column("fonte")
+    for eng in types:
+        src = "custom" if eng.source == "custom" else "embutido"
+        table.add_row(eng.id, eng.name, eng.standard, str(len(eng.items)), src)
+    console.print(table)
+    console.print("[dim]crie um tipo com `types new`; adicione itens com "
+                  "`types add-item`; veja um checklist com `types show --id <tipo>` "
+                  "(customizados em config/pentest-types/ .yaml/.json)[/dim]")
+    return 0
+
+
+def _types_show(type_id: str, types_dir, as_json: bool = False) -> int:
+    """Mostra o checklist de um tipo (embutido ou customizado)."""
+    directory = Path(types_dir) if types_dir else None
+    try:
+        eng = load_type(type_id, types_dir=directory)
+    except ValueError as e:
+        console.print(f"[red]tipo de pentest invalido:[/red] {e}")
+        return 2
+    if as_json:
+        from pentagent.engagements.profiles import engagement_to_type_dict
+        print(json.dumps(engagement_to_type_dict(eng), indent=2,
+                         ensure_ascii=False))
+        return 0
+    console.print(Panel.fit(
+        f"[bold]{eng.name}[/bold] [{eng.id}]\n"
+        f"padrao: {eng.standard}\n"
+        f"fonte:  {eng.source}\n"
+        f"{eng.description}",
+        border_style="cyan",
+    ))
+    for phase in eng.phases():
+        console.print(f"\n[bold yellow]{phase.upper()}[/bold yellow] "
+                      f"({len(eng.by_phase(phase))} itens)")
+        for item in eng.by_phase(phase):
+            tag = " [magenta](HITL)[/magenta]" if item.gate else ""
+            tools = (f" [dim]tools={','.join(item.tools)}[/dim]"
+                     if item.tools else "")
+            console.print(f"  - [bold]{item.id}[/bold] {item.title}{tag}{tools}")
+    return 0
+
+
+def _types_new(args) -> int:
+    """Cria um novo tipo customizado (opcionalmente clonando um existente)."""
+    types_dir = Path(args.types_dir) if getattr(args, "types_dir", None) else None
+    fmt = getattr(args, "format", "json") or "json"
+    base = types_dir or DEFAULT_TYPES_DIR
+    tid = normalize_type(args.id)
+    if not tid:
+        console.print("[red]--id obrigatorio[/red]")
+        return 2
+    existing = [base / f"{tid}{ext}" for ext in (".json", ".yaml", ".yml")]
+    if any(p.exists() for p in existing) and not getattr(args, "force", False):
+        console.print(f"[red]ja existe um tipo '{tid}' em {base}[/red] "
+                      "(use --force para sobrescrever)")
+        return 2
+    if getattr(args, "from_id", ""):
+        try:
+            load_type(args.from_id, types_dir=types_dir)
+        except ValueError as e:
+            console.print(f"[red]tipo base invalido:[/red] {e}")
+            return 2
+    try:
+        path = scaffold_type(
+            args.id, name=getattr(args, "name", ""),
+            standard=getattr(args, "standard", ""),
+            description=getattr(args, "description", ""),
+            base_id=getattr(args, "from_id", ""),
+            types_dir=types_dir, fmt=fmt,
+        )
+    except ValueError as e:
+        console.print(f"[red]erro ao criar tipo:[/red] {e}")
+        return 2
+    console.print(f"[green]tipo criado:[/green] {path}")
+    console.print(f"[dim]edite o arquivo ou use `types add-item --id {tid} ...`[/dim]")
+    return 0
+
+
+def _types_validate(file_path: str) -> int:
+    """Valida um arquivo de tipo customizado sem executar nada."""
+    p = Path(file_path)
+    if not p.exists():
+        console.print(f"[red]arquivo nao encontrado:[/red] {p}")
+        return 2
+    try:
+        data = read_type_file(p)
+    except ValueError as e:
+        console.print(f"[red]arquivo invalido:[/red] {e}")
+        return 2
+    ok, erros = validate_type_data(data)
+    if ok:
+        n = len(data.get("items") or [])
+        console.print(f"[green]OK[/green] tipo '{data.get('id')}' valido "
+                      f"({n} item(ns) em {p})")
+        return 0
+    console.print(f"[red]tipo invalido ({len(erros)} erro(s)):[/red]")
+    for e in erros:
+        console.print(f"  - {e}")
+    return 2
+
+
+def _types_add_item(args) -> int:
+    """Adiciona/substitui um item de checklist em um tipo."""
+    phase = (getattr(args, "phase", "") or "").strip().lower()
+    if phase not in PHASE_ORDER:
+        console.print(f"[red]--phase deve ser um de {PHASE_ORDER}[/red]")
+        return 2
+    risk = (getattr(args, "risk", "safe") or "safe").strip().lower()
+    tools = [t.strip() for t in (getattr(args, "tools", "") or "").split(",")
+             if t.strip()]
+    item = {
+        "id": args.item_id.strip(),
+        "phase": phase,
+        "title": args.title.strip(),
+        "description": getattr(args, "description", "") or "",
+        "category": getattr(args, "category", "") or "",
+        "tools": tools,
+        "risk": risk,
+        "gate": bool(getattr(args, "gate", False)),
+    }
+    if not item["id"] or not item["title"]:
+        console.print("[red]--item-id e --title sao obrigatorios[/red]")
+        return 2
+    types_dir = Path(args.types_dir) if getattr(args, "types_dir", None) else None
+    try:
+        path = add_item_to_type(args.id, item, types_dir=types_dir)
+    except ValueError as e:
+        console.print(f"[red]erro ao adicionar item:[/red] {e}")
+        return 2
+    console.print(f"[green]item '{item['id']}' salvo em[/green] {path}")
+    return 0
+
+
+def _types_rm_item(args) -> int:
+    """Remove um item de checklist de um tipo."""
+    types_dir = Path(args.types_dir) if getattr(args, "types_dir", None) else None
+    try:
+        path = remove_item_from_type(args.id, args.item_id, types_dir=types_dir)
+    except ValueError as e:
+        console.print(f"[red]erro ao remover item:[/red] {e}")
+        return 2
+    console.print(f"[green]item '{args.item_id}' removido de[/green] {path}")
+    return 0
+
+
+def cmd_scope(args) -> int:
+    """Valida um arquivo de escopo estruturado e testa hosts contra allow/deny."""
+    try:
+        sf = load_scope_file(args.file)
+    except (FileNotFoundError, ValueError) as e:
+        console.print(f"[red]escopo invalido:[/red] {e}")
+        return 2
+
+    console.print(Panel.fit(
+        f"[bold]escopo carregado[/bold]\n{sf.summary()}\n"
+        f"autorizacao: {sf.authorization or '(nao informada)'}\n"
+        f"janela:      {sf.window_start or '*' } -> {sf.window_end or '*'}",
+        border_style="cyan",
+    ))
+    if sf.authorized:
+        console.print("[green]alvos autorizados:[/green] " + ", ".join(sf.authorized))
+    if sf.out_of_scope:
+        console.print("[red]fora de escopo (denylist):[/red] "
+                      + ", ".join(sf.out_of_scope))
+    if sf.notes:
+        console.print(f"[dim]notas: {sf.notes}[/dim]")
+
+    if not args.check:
+        return 0
+
+    sc = Scope(sf.authorized, sf.out_of_scope)
+    rc = 0
+    console.print("\n[bold]verificacao de alvos[/bold]")
+    for target in args.check:
+        t = target.strip()
+        if not t:
+            continue
+        host = t
+        if "://" in host:
+            from urllib.parse import urlparse
+            host = urlparse(host).hostname or host
+        if sc.is_denied(host):
+            console.print(f"  [red]NEGADO[/red]    {t} (denylist/fora de escopo)")
+            rc = 1
+        elif sc.contains_host(host):
+            console.print(f"  [green]PERMITIDO[/green] {t}")
+        else:
+            console.print(f"  [red]NEGADO[/red]    {t} (fora da allowlist)")
+            rc = 1
+    return rc
+
+
+# --------------------------------------------------------------------------- #
+def _open_store(db: str = ""):
+    """Abre o EngagementStore (import tardio para manter o CLI leve)."""
+    from pentagent.engagements.store import EngagementStore
+    return EngagementStore(Path(db) if db else None)
+
+
+def cmd_engagement(args) -> int:
+    """Gerencia o banco persistente do engajamento (Findings DB por engajamento)."""
+    sub = getattr(args, "engcmd", "") or "list"
+    db = getattr(args, "db", "") or ""
+    name = (getattr(args, "name", "") or "").strip()
+
+    with _open_store(db) as store:
+        if sub == "init":
+            scope = [s.strip() for s in (getattr(args, "scope", "") or "").split(",")
+                     if s.strip()]
+            deny = [s.strip() for s in
+                    (getattr(args, "out_of_scope", "") or "").split(",") if s.strip()]
+            store.upsert_engagement(
+                name or "default", pentest_type=getattr(args, "type", "") or "",
+                standard=getattr(args, "standard", "") or "",
+                scope=scope, scope_deny=deny,
+                notes=getattr(args, "notes", "") or "")
+            eng = store.get_engagement(name or "default")
+            console.print(f"[green]engajamento[[/green]{eng['name']}[green]] pronto[/green]")
+            console.print(f"  tipo:    {eng['pentest_type'] or '(nao definido)'}")
+            console.print(f"  padrao:  {eng['standard'] or '(nao definido)'}")
+            if eng["scope"]:
+                console.print(f"  escopo:  {', '.join(eng['scope'])}")
+            if eng["scope_deny"]:
+                console.print(f"[red]  negado:  {', '.join(eng['scope_deny'])}[/red]")
+            console.print(f"  banco:   {store.db_path}")
+            return 0
+
+        if sub == "list":
+            rows = store.list_engagements()
+            if not rows:
+                console.print("[dim]nenhum engajamento registrado[/dim]")
+                return 0
+            t = Table(title=f"Engajamentos ({store.db_path.name})")
+            for col in ("Nome", "Tipo", "Padrao", "Achados", "Hosts", "Atualizado"):
+                t.add_column(col)
+            for e in rows:
+                st = store.stats(e["name"])
+                t.add_row(e["name"], e["pentest_type"] or "-",
+                          e["standard"] or "-", str(st["findings"]),
+                          str(st["hosts"]), (e["updated"] or "")[:19])
+            console.print(t)
+            return 0
+
+        if sub == "stats":
+            st = store.stats(name or "default")
+            if not store.get_engagement(st["engagement"]):
+                console.print(f"[red]engajamento '{st['engagement']}' nao existe[/red]")
+                return 2
+            t = Table(title=f"Estatisticas: {st['engagement']}")
+            t.add_column("Metrica")
+            t.add_column("Valor")
+            t.add_row("Achados unicos", str(st["findings"]))
+            t.add_row("Ocorrencias acumuladas", str(st["occurrences"]))
+            for sev in ("Critical", "High", "Medium", "Low", "Info"):
+                if st["severity"].get(sev):
+                    t.add_row(f"  {sev}", str(st["severity"][sev]))
+            t.add_row("Hosts", str(st["hosts"]))
+            t.add_row("Servicos", str(st["services"]))
+            t.add_row("Credenciais (hash)", str(st["credentials"]))
+            t.add_row("Runs", str(st["runs"]))
+            console.print(t)
+            return 0
+
+        if sub == "show":
+            if getattr(args, "json", False):
+                import json as _json
+                data = {
+                    "engagement": store.get_engagement(name or "default"),
+                    "stats": store.stats(name or "default"),
+                    "findings": store.findings(name or "default"),
+                    "hosts": store.hosts(name or "default"),
+                    "credentials": store.credentials(name or "default"),
+                    "runs": store.list_runs(name or "default"),
+                }
+                console.print_json(_json.dumps(data, ensure_ascii=False))
+                return 0
+            findings = store.findings(name or "default")
+            if not findings:
+                console.print(f"[dim]engajamento '{name or 'default'}' sem achados "
+                              "persistidos[/dim]")
+                return 0
+            t = Table(title=f"Achados: {name or 'default'}")
+            for col in ("ID", "Sev", "Titulo", "Alvo", "ATT&CK", "Status", "Ocor."):
+                t.add_column(col)
+            for f in findings:
+                t.add_row(f.get("fid") or "-", f.get("severity") or "-",
+                          (f.get("title") or "")[:48], f.get("target") or "-",
+                          f.get("technique_id") or "-", f.get("status") or "-",
+                          str(f.get("occurrences")))
+            console.print(t)
+            return 0
+
+        if sub == "export":
+            out = Path(args.out) if getattr(args, "out", "") else None
+            path = store.export(name or "default", out)
+            console.print(f"[green]exportado:[/green] {path}")
+            return 0
+
+        if sub == "handoff":
+            out = Path(args.out) if getattr(args, "out", "") else None
+            path = store.write_handoff(name or "default", out)
+            console.print(f"[green]handoff gerado:[/green] {path}")
+            return 0
+
+    console.print(f"[red]subcomando desconhecido: {sub}[/red]")
+    return 2
+
+
+def cmd_detect(args) -> int:
+    """Gera um pacote de deteccao (Sigma/SPL/KQL) a partir de um run ou engajamento."""
+    import json as _json
+    from pentagent.reporting import detections
+
+    findings = []
+    if getattr(args, "run_dir", ""):
+        run_dir = Path(args.run_dir)
+        st_path = run_dir / "state.json"
+        if not st_path.exists():
+            console.print(f"[red]state.json nao encontrado em {run_dir}[/red]")
+            return 2
+        findings = RunState.load(st_path).findings
+        origin = str(run_dir)
+    else:
+        name = (getattr(args, "engagement", "") or "default").strip()
+        with _open_store(getattr(args, "db", "") or "") as store:
+            rows = store.findings(name)
+        findings = [Finding.from_dict({**r, "id": r.get("fid") or "F-?"})
+                    for r in rows]
+        origin = f"engagement:{name}"
+
+    pack = detections.build_pack(findings)
+    out_dir = Path(args.out) if getattr(args, "out", "") else (
+        PROJECT_ROOT / "runs" / "detections")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    slug = "detections.json"
+    if getattr(args, "run_dir", ""):
+        slug = f"{Path(args.run_dir).name}.detections.json"
+    elif getattr(args, "engagement", ""):
+        slug = f"{args.engagement}.detections.json"
+    json_path = out_dir / slug
+    json_path.write_text(_json.dumps(pack, indent=2, ensure_ascii=False),
+                         encoding="utf-8")
+    md_path = out_dir / slug.replace(".json", ".md")
+    md_path.write_text(detections.markdown_section(findings), encoding="utf-8")
+
+    console.print(f"[bold green]pacote de deteccao:[/bold green] {pack['count']} regra(s)")
+    console.print(f"  origem: {origin}")
+    console.print(f"  JSON:   {json_path}")
+    console.print(f"  MD:     {md_path}")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="pentagent",
+        description="AI-Driven PentAgent - pentest orientado por IA com "
+                    "guardrails, escopo e auditoria",
+    )
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    r = sub.add_parser("run", help="executa um pentest agente")
+    r.add_argument("--target", action="append", required=True,
+                   help="alvo autorizado (host, host:porta ou URL); repetivel")
+    r.add_argument("--scope", default="",
+                   help="allowlist adicional separada por virgula (IP, CIDR, dominio)")
+    r.add_argument("--provider", default="ollama",
+                   choices=["ollama", "openai", "openrouter", "groq", "anthropic",
+                            "lmstudio"],
+                   help="provedor do modelo (default: ollama)")
+    r.add_argument("--model", default="llama3.2", help="nome do modelo")
+    r.add_argument("--base-url", default=None,
+                   help="endpoint compativel OpenAI customizado")
+    r.add_argument("--api-key", default=None, help="chave de API (ou via .env)")
+    r.add_argument("--temperature", type=float, default=0.2)
+    r.add_argument("--mode", default="interactive",
+                   choices=["interactive", "auto", "dry"],
+                   help="interactive: HITL nos intrusivos | auto: SAFE automaticos | "
+                        "dry: apenas plano")
+    r.add_argument("--max-steps", type=int, default=25)
+    r.add_argument("--yes", action="store_true",
+                   help="auto-aprova comandos intrusivos (usar com criterio)")
+    r.add_argument("--timeout", type=float, default=90,
+                   help="timeout por comando em segundos")
+    r.add_argument("--focus-phase", default="", choices=["", "recon", "enumerate",
+                   "test", "exploit", "verify"], help="restringe a fase")
+    r.add_argument("--run-id", default="")
+    r.add_argument("--type", default="",
+                   help="tipo de pentest: web|api|mobile|ai|infra|binary "
+                        "(checklist modelo; aceita tipos customizados)")
+    r.add_argument("--scope-file", default="",
+                   help="arquivo YAML/JSON de escopo autorizado/nao autorizado")
+    r.add_argument("--engagement", default="", help="nome do engajamento")
+    r.add_argument("--hitl-steps", default="phase",
+                   choices=["off", "phase", "item"],
+                   help="validacao humana: off | phase (por fase) | item (por item)")
+
+    rp = sub.add_parser("report", help="gera relatorio de um run")
+    rp.add_argument("--run-dir", required=True, help="caminho do diretorio do run")
+
+    lb = sub.add_parser("lab", help="sobe o lab vulneravel local")
+    lb.add_argument("--port", type=int, default=8008)
+
+    dm = sub.add_parser("demo", help="demonstracao E2E deterministica (mock)")
+    dm.add_argument("--port", type=int, default=8008)
+    dm.add_argument("--type", default="", help="tipo de pentest (checklist modelo)")
+
+    tp = sub.add_parser(
+        "types",
+        help="gerencia tipos de pentest e checklists "
+             "(list/show/new/validate/add-item/rm-item)")
+    tp.add_argument("--id", default="", help="mostra o checklist de um tipo (atalho)")
+    tp.add_argument("--types-dir", default=None,
+                    help="dir de tipos customizados (default: config/pentest-types)")
+    tsub = tp.add_subparsers(dest="types_cmd")
+    tl = tsub.add_parser("list", help="lista os tipos (embutidos + customizados)")
+    tl.add_argument("--types-dir", default=None)
+    tl.add_argument("--json", action="store_true", help="saida JSON")
+    tsh = tsub.add_parser("show", help="mostra o checklist de um tipo")
+    tsh.add_argument("--id", required=True, help="id/apelido do tipo")
+    tsh.add_argument("--types-dir", default=None)
+    tsh.add_argument("--json", action="store_true", help="saida JSON do tipo")
+    tn = tsub.add_parser("new", help="cria um novo tipo customizado")
+    tn.add_argument("--id", required=True, help="id do novo tipo (ex.: binary, iot)")
+    tn.add_argument("--name", default="", help="nome legivel")
+    tn.add_argument("--standard", default="", help="padrao/checklist de referencia")
+    tn.add_argument("--description", default="", help="descricao")
+    tn.add_argument("--from", dest="from_id", default="",
+                    help="clona o checklist de um tipo existente")
+    tn.add_argument("--dir", dest="types_dir", default=None,
+                    help="dir de saida (default: config/pentest-types)")
+    tn.add_argument("--format", default="json", choices=["json", "yaml", "yml"])
+    tn.add_argument("--force", action="store_true", help="sobrescreve se existir")
+    tv = tsub.add_parser("validate", help="valida um arquivo de tipo")
+    tv.add_argument("--file", required=True, help="arquivo .yaml/.yml/.json")
+    tai = tsub.add_parser("add-item", help="adiciona/edita um item de checklist")
+    tai.add_argument("--id", required=True, help="id do tipo")
+    tai.add_argument("--item-id", required=True,
+                     help="id do item (ex.: BIN-STATIC-03)")
+    tai.add_argument("--phase", required=True,
+                     choices=["recon", "enumerate", "test", "exploit", "verify"])
+    tai.add_argument("--title", required=True, help="titulo do item")
+    tai.add_argument("--description", default="", help="descricao")
+    tai.add_argument("--category", default="", help="categoria")
+    tai.add_argument("--tools", default="",
+                     help="ferramentas separadas por virgula")
+    tai.add_argument("--risk", default="safe", choices=["safe", "caution"])
+    tai.add_argument("--gate", action="store_true",
+                     help="exige validacao humana (HITL)")
+    tai.add_argument("--types-dir", default=None)
+    tri = tsub.add_parser("rm-item", help="remove um item de checklist")
+    tri.add_argument("--id", required=True, help="id do tipo")
+    tri.add_argument("--item-id", required=True, help="id do item")
+    tri.add_argument("--types-dir", default=None)
+
+    sc = sub.add_parser("scope", help="valida um arquivo de escopo estruturado")
+    sc.add_argument("--file", required=True, help="arquivo YAML/JSON de escopo")
+    sc.add_argument("--check", action="append", default=[],
+                    help="host/URL a validar contra allowlist/denylist (repetivel)")
+
+    mc = sub.add_parser("mcp", help="sobe o servidor MCP (stdio ou HTTP)")
+    mc.add_argument("--transport", choices=["stdio", "http"], default="stdio",
+                    help="transporte do servidor MCP (default: stdio)")
+    mc.add_argument("--host", default="127.0.0.1",
+                    help="host do transporte HTTP (default: 127.0.0.1)")
+    mc.add_argument("--port", type=int, default=8765)
+    mc.add_argument("--runs-dir", default=None,
+                    help="diretorio de runs (default: <projeto>/runs)")
+    mc.add_argument("--token", default=None,
+                    help="token de autenticacao HTTP (default: env PENTAGENT_MCP_TOKEN)")
+
+    en = sub.add_parser("engagement",
+                        help="banco persistente por engajamento (findings/hosts/handoff)")
+    en.add_argument("--db", default="", help="caminho do SQLite (default: engagements/engagements.db)")
+    esub = en.add_subparsers(dest="engcmd")
+    ei = esub.add_parser("init", help="cria/atualiza um engajamento")
+    ei.add_argument("--name", required=True, help="nome do engajamento")
+    ei.add_argument("--type", default="",
+                    help="tipo de pentest (web|api|mobile|ai|infra|binary|custom)")
+    ei.add_argument("--standard", default="", help="padrao/checklist (ex.: OWASP WSTG)")
+    ei.add_argument("--scope", default="", help="alvos autorizados (separado por virgula)")
+    ei.add_argument("--out-of-scope", default="",
+                    help="alvos NAO autorizados (denylist, separado por virgula)")
+    ei.add_argument("--notes", default="", help="notas do engajamento")
+    esub.add_parser("list", help="lista os engajamentos")
+    es = esub.add_parser("stats", help="estatisticas de um engajamento")
+    es.add_argument("--name", default="default", help="nome do engajamento")
+    esh = esub.add_parser("show", help="mostra os achados persistidos")
+    esh.add_argument("--name", default="default", help="nome do engajamento")
+    esh.add_argument("--json", action="store_true", help="saida JSON completa")
+    ee = esub.add_parser("export", help="exporta o engajamento para JSON")
+    ee.add_argument("--name", default="default", help="nome do engajamento")
+    ee.add_argument("--out", default="", help="arquivo de saida (default: <db>/<nome>.export.json)")
+    eh = esub.add_parser("handoff", help="gera o handoff.md de continuidade")
+    eh.add_argument("--name", default="default", help="nome do engajamento")
+    eh.add_argument("--out", default="", help="arquivo de saida (default: <db>/<nome>/handoff.md)")
+
+    dt = sub.add_parser("detect",
+                        help="gera regras de deteccao Sigma/SPL/KQL dos achados")
+    dt.add_argument("--run-dir", default="", help="diretorio de um run (usa state.json)")
+    dt.add_argument("--engagement", default="",
+                    help="engajamento do store (alternativa a --run-dir)")
+    dt.add_argument("--db", default="", help="caminho do SQLite do store")
+    dt.add_argument("--out", default="", help="diretorio de saida")
+
+    return p
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    return {
+        "run": cmd_run, "report": cmd_report, "lab": cmd_lab, "demo": cmd_demo,
+        "mcp": cmd_mcp, "types": cmd_types, "scope": cmd_scope,
+        "engagement": cmd_engagement, "detect": cmd_detect,
+    }[args.cmd](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

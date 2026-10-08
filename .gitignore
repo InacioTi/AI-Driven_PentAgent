@@ -1,0 +1,24 @@
+# secrets
+.env
+
+# artefatos de execucao
+runs/
+lab/lab.db
+lab/files/
+
+# memoria de engajamento (Fase 11) - nunca versionar dados de alvo
+engagements/*.db
+engagements/*.db-*
+engagements/**/handoff.md
+engagements/*.export.json
+
+# artefatos locais analisados pelo tipo 'binary' (Fase 12) - nao versionar
+artifacts/*
+!artifacts/.gitkeep
+
+# python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/

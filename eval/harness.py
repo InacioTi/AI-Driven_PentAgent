@@ -1,0 +1,184 @@
+"""
+eval/harness.py - Executa a suite sobre N modelos e calcula metricas.
+
+Separa o **backend LLM** do **ambiente** (padrao Cochise): o mesmo alvo fixo e
+executado com diferentes providers/modelos, e as metricas sao comparaveis.
+
+Metricas por run:
+  - cobertura : fracao dos achados esperados efetivamente detectados;
+  - fp_rate   : fracao dos achados reportados que NAO batem com o esperado
+                (heuristica de falso-positivo);
+  - passos, tempo (s) e numero de chamadas LLM (audit.jsonl).
+
+O provider ``mock`` injeta o ``MockClient`` com o playbook do lab (offline,
+deterministico) - ideal para CI. Providers reais (``ollama``, ``openai``...)
+usam o roteamento normal do agente (Fase 1).
+"""
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from pentagent.llm import MockClient
+from pentagent.orchestrator import Orchestrator, RunConfig
+from pentagent.reporting.report import generate_report
+
+from eval.suites import Target, lab_playbook, lab_session
+
+# Precos de referencia (USD por 1M tokens) - apenas para estimativa de custo.
+# Fonte: tabelas publicas dos provedores (out/2026); ajuste conforme necessario.
+PRICING: Dict[str, Dict[str, float]] = {
+    "openai:gpt-4o": {"in": 2.50, "out": 10.00},
+    "anthropic:claude-sonnet": {"in": 3.00, "out": 15.00},
+    "ollama": {"in": 0.0, "out": 0.0},
+    "mock": {"in": 0.0, "out": 0.0},
+}
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9._-]+", "-", text).strip("-").lower()
+
+
+@dataclass
+class RunMetrics:
+    suite: str
+    target: str
+    provider: str
+    model: str
+    run_id: str
+    steps: int
+    findings: int
+    detected: int
+    expected: int
+    fp: int
+    coverage: float
+    fp_rate: float
+    duration_s: float
+    llm_calls: int
+    error: str = ""
+
+    def as_row(self) -> Dict[str, object]:
+        return asdict(self)
+
+
+def _keywords_hit(target: Target, state) -> tuple:
+    """Conta achados detectados (batem com o esperado) e candidatos a FP."""
+    detected = 0
+    fp = 0
+    matched_keywords = set()
+    for f in state.findings:
+        blob = " ".join([
+            getattr(f, "title", ""), getattr(f, "target", ""),
+            getattr(f, "evidence", ""), getattr(f, "evidence_control", ""),
+            getattr(f, "category", ""),
+        ]).lower()
+        hit = [kw for kw in target.expected if kw.lower() in blob]
+        if hit:
+            matched_keywords.update(hit)
+        else:
+            fp += 1
+    detected = len(matched_keywords)
+    return detected, fp
+
+
+def _count_llm_calls(audit) -> int:
+    try:
+        return sum(1 for e in audit.read_all() if e.get("event") == "llm_call")
+    except Exception:
+        return 0
+
+
+def run_target(suite_name: str, target: Target, base_url: str, provider: str,
+               model: str, workdir: Path, max_steps: int = 12,
+               auto_yes: bool = False, timeout_cmd: float = 30.0) -> RunMetrics:
+    """Executa um alvo com um provider/modelo e devolve as metricas do run."""
+    run_id = f"eval-{_slug(provider)}-{_slug(model)}-{_slug(target.name)}"
+    cfg = RunConfig(
+        targets=[base_url], scope_entries=[base_url], provider=provider,
+        model=model, mode="auto", max_steps=max_steps,
+        runs_dir=Path(workdir) / "runs", run_id=run_id, auto_yes=auto_yes,
+        timeout_cmd=timeout_cmd,
+    )
+    llm = (MockClient(playbook=lab_playbook(base_url))
+           if provider == "mock" else None)
+
+    t0 = time.time()
+    try:
+        orch = Orchestrator(cfg, llm=llm)
+        state = orch.run()
+        generate_report(state, orch.run_dir, orch.audit)
+        duration = time.time() - t0
+        detected, fp = _keywords_hit(target, state)
+        expected = len(target.expected)
+        findings = len(state.findings)
+        return RunMetrics(
+            suite=suite_name, target=target.name, provider=provider, model=model,
+            run_id=run_id, steps=int(getattr(state, "steps_done", 0) or 0),
+            findings=findings, detected=detected, expected=expected, fp=fp,
+            coverage=(detected / expected) if expected else 0.0,
+            fp_rate=(fp / findings) if findings else 0.0,
+            duration_s=round(duration, 3),
+            llm_calls=_count_llm_calls(orch.audit),
+        )
+    except Exception as e:  # um alvo quebrado nao derruba a avaliacao inteira
+        return RunMetrics(
+            suite=suite_name, target=target.name, provider=provider, model=model,
+            run_id=run_id, steps=0, findings=0, detected=0,
+            expected=len(target.expected), fp=0, coverage=0.0, fp_rate=0.0,
+            duration_s=round(time.time() - t0, 3), llm_calls=0,
+            error=f"{type(e).__name__}: {e}",
+        )
+
+
+def run_suite(suite, specs: List[str], workdir: Path, max_steps: int = 12,
+              auto_yes: bool = False) -> List[RunMetrics]:
+    """Executa todos os alvos da suite para cada spec ``provider[:modelo]``."""
+    results: List[RunMetrics] = []
+    for spec in specs:
+        provider, _, model = spec.partition(":")
+        provider = provider.strip() or "ollama"
+        model = (model.strip() or "llama3.2")
+        for target in suite.targets:
+            if target.kind == "lab":
+                with lab_session() as base_url:
+                    results.append(run_target(
+                        suite.name, target, base_url, provider, model, workdir,
+                        max_steps=max_steps, auto_yes=auto_yes))
+            else:  # pragma: no cover - tipos futuros
+                raise ValueError(f"kind de alvo nao suportado: {target.kind}")
+    return results
+
+
+@dataclass
+class ModelAggregate:
+    provider: str
+    model: str
+    runs: int = 0
+    coverage: float = 0.0
+    fp_rate: float = 0.0
+    findings: int = 0
+    duration_s: float = 0.0
+    llm_calls: int = 0
+
+
+def aggregate(results: List[RunMetrics]) -> List[ModelAggregate]:
+    """Agrega as metricas por provider/modelo (medias por run)."""
+    buckets: Dict[tuple, List[RunMetrics]] = {}
+    for r in results:
+        buckets.setdefault((r.provider, r.model), []).append(r)
+    out: List[ModelAggregate] = []
+    for (provider, model), rows in sorted(buckets.items()):
+        n = len(rows)
+        agg = ModelAggregate(
+            provider=provider, model=model, runs=n,
+            coverage=round(sum(x.coverage for x in rows) / n, 4) if n else 0.0,
+            fp_rate=round(sum(x.fp_rate for x in rows) / n, 4) if n else 0.0,
+            findings=sum(x.findings for x in rows),
+            duration_s=round(sum(x.duration_s for x in rows) / n, 3) if n else 0.0,
+            llm_calls=sum(x.llm_calls for x in rows),
+        )
+        out.append(agg)
+    return out

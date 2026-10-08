@@ -1,0 +1,28 @@
+# systemd unit do lab vulneravel local do AI-Driven PentAgent.
+# Instalar (ajuste User/WorkingDirectory se necessario):
+#   sudo cp scripts/pentagent-lab.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now pentagent-lab
+#
+# Para um RUN continuo (nao-interativo), troque ExecStart por:
+#   ExecStart=/home/pentest/AI-Driven_PentAgent/.venv/bin/python -m pentagent run \
+#     --target http://127.0.0.1:8008 --provider openrouter \
+#     --model deepseek/deepseek-v4.1-flash --mode auto --max-steps 25
+
+[Unit]
+Description=AI-Driven PentAgent - lab vulneravel local (127.0.0.1:8008)
+After=network.target
+
+[Service]
+User=pentest
+WorkingDirectory=/home/pentest/AI-Driven_PentAgent
+EnvironmentFile=-/home/pentest/AI-Driven_PentAgent/.env
+ExecStart=/home/pentest/AI-Driven_PentAgent/.venv/bin/python -m pentagent lab
+Restart=on-failure
+RestartSec=3
+# endurecimento basico
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

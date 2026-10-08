@@ -1,0 +1,4 @@
+# Normaliza fim de linha entre Windows/Linux
+* text=auto
+*.sh text eol=lf
+*.py text eol=lf

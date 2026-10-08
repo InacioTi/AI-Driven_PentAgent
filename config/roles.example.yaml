@@ -1,0 +1,42 @@
+# Roteamento de modelo por papel (Fase 1 do ROADMAP) - IMPLEMENTADO.
+#
+# Este arquivo e o MODELO. Copie para config/roles.yaml e ajuste.
+# Sem config/roles.yaml, o CLI usa --provider/--model para todos os papeis
+# (comportamento legado, um unico provedor).
+#
+# Fontes de leitura, em ordem de precedencia:
+#   1. variaveis de ambiente PENTAGENT_PROVIDER_<PAPEL> / PENTAGENT_MODEL_<PAPEL>
+#   2. config/roles.yaml  (este formato)
+#   3. --provider/--model (default global do CLI)
+#
+# Papeis: supervisor | executor | synth | verifier.
+
+supervisor:
+  provider: anthropic
+  model: claude-opus-5.5        # planejamento: qualidade maxima
+
+executor:
+  provider: openrouter
+  model: deepseek/deepseek-v4.1-flash   # alto volume: barato e rapido
+
+synth:
+  provider: openrouter
+  model: deepseek/deepseek-v4.1-flash   # extracao estruturada
+
+verifier:
+  provider: anthropic
+  model: claude-sonnet-5.5      # validacao independente (Fase 2)
+
+# --- Perfis prontos (descomente o que usar) ---
+#
+# 100% local, sem chave (VPS proprio):
+# supervisor: { provider: ollama, model: llama3.2 }
+# executor:   { provider: ollama, model: llama3.2 }
+# synth:      { provider: ollama, model: llama3.2 }
+#
+# Custo minimo (tudo em modelo barato):
+# supervisor: { provider: openrouter, model: deepseek/deepseek-v4.1-flash }
+# executor:   { provider: openrouter, model: deepseek/deepseek-v4.1-flash }
+# synth:      { provider: openrouter, model: deepseek/deepseek-v4.1-flash }
+#
+# Nota: modelos pequenos (3B) servem so para smoke test do pipeline.

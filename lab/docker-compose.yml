@@ -1,0 +1,17 @@
+# Laboratorios vulneraveis opcionais (requer Docker Desktop em execucao).
+# sobe com:  docker compose -f lab/docker-compose.yml up -d
+# Juice Shop em http://localhost:3000 | DVWA em http://localhost:3001
+services:
+  juice-shop:
+    image: bkimminich/juice-shop:latest
+    container_name: pentagent-juiceshop
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+
+  dvwa:
+    image: ghcr.io/digininja/dvwa:latest
+    container_name: pentagent-dvwa
+    ports:
+      - "3001:80"
+    restart: unless-stopped

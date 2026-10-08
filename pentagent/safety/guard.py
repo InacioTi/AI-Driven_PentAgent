@@ -1,0 +1,149 @@
+"""
+pentagent.safety.guard - Analise de risco e bloqueio de comandos.
+
+Tres niveis:
+  safe     - leitura/scan nao intrusivo  -> execucao automatica
+  caution  - intrusivo/injetante/bruteforce -> exige aprovacao humana (HITL)
+  blocked  - destrutivo, de persistencia, DoS ou fora de escopo -> negado
+
+O kill switch e materializado por um arquivo kill.flag no diretorio do run
+ou global; o orquestrador checa antes de cada passo.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+# --------------------------------------------------------------------------- #
+# Padroes BLOQUEADOS: destrutivos, persistencia no host, DoS, credential dump
+_BLOCK_PATTERNS = [
+    r"\brm\s+(-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r)\b",      # rm -rf
+    r"\bdel\s+/[sq]",                                     # del /s /q
+    r"\brmdir\s+/s\b",
+    r"\bformat\s+[a-z]:",
+    r"\bdd\s+if=",                                        # dd
+    r"\bmkfs\b",
+    r":\(\)\s*\{\s*:\|:\s*&\s*\}\s*;",                    # fork bomb
+    r"\bshutdown\b|\breboot\b|\bpoweroff\b",
+    r"\breg\s+add\b.*\\Run\\",                            # persistencia registro
+    r"\bschtasks\s+/create\b",                            # persistencia agendada
+    r"\bnet\s+user\s+\w+\s+/add\b",
+    r"\bcertutil\s+-urlcache\b",
+    r"\bpowershell\b.*\b-enc(odedcommand)?\b",            # PS ofuscado no host
+    r"\bSet-MpPreference\b.*Disable",                     # desligar defensor
+    r"--script\s*=?\s*(dos|banner\+)",                    # nmap scripts DoS
+    r"\b--flood\b|\bslowloris\b|\bhping3?\b.*--flood",
+    r"\btribunal\b|\bnbc\b",
+    r"\btruncate\s+-s\s*0\b",
+    r">\s*/dev/sd[a-z]",                                  # sobrescrever disco
+    r"\bwmic\s+process\s+call\s+create\b.*powershell",
+    r"\bwevtutil\s+cl\b",                                 # limpar logs do host
+]
+
+# --------------------------------------------------------------------------- #
+# Padroes CAUTION: intrusivos/injetantes - merecem aprovacao humana
+_CAUTION_PATTERNS = [
+    r"\bsqlmap\b",
+    r"\bhydra\b|\bmedusa\b|\bncrack\b|\bpatator\b",
+    r"\bmsfconsole\b|\bmsfvenom\b|\bmsfvenon\b",
+    r"\bmetasploit\b",
+    r"\bncat?\b\s+.*-l\b",                                # listener bind
+    r"\bsocat\b",
+    r"\bpowershell\b",
+    r"\bInvoke-WebRequest\b|\bIEX\b|\bInvoke-Expression\b",
+    r"\bcurl\b.*\b-o\b|\bwget\b",
+    r"\bnmap\b.*\b(sU|sS|sN|sF|sX|sA)\b",                 # scans raw socket
+    r"\b--script\s*=?\s*\S*(exploit|brute|auth|vuln)",
+    r"\bunicornscan\b",
+    r"\bnikto\b",
+    r"\bauth_login\b",
+    r"\bbrowser_login\b",                                  # submissao de credenciais
+    r"\b\d{3,}\s*(?=\s*(?:-t|-p))|\b-t\s*(5[1-9]|[6-9]\d)\b",  # paralelismo alto
+]
+
+SAFE = "safe"
+CAUTION = "caution"
+BLOCKED = "blocked"
+
+
+@dataclass
+class GuardDecision:
+    verdict: str        # SAFE | CAUTION | BLOCKED
+    reason: str
+    approved: bool = False
+
+
+class Guard:
+    """Avaliador de comandos gerados pela IA + porta de aprovacao humana."""
+
+    def __init__(self, scope, extra_block: Optional[list] = None,
+                 extra_caution: Optional[list] = None):
+        self.scope = scope
+        self._block = [re.compile(p, re.IGNORECASE) for p in _BLOCK_PATTERNS]
+        self._caution = [re.compile(p, re.IGNORECASE) for p in _CAUTION_PATTERNS]
+        if extra_block:
+            self._block += [re.compile(p, re.IGNORECASE) for p in extra_block]
+        if extra_caution:
+            self._caution += [re.compile(p, re.IGNORECASE) for p in extra_caution]
+
+    # ------------------------------------------------------------------ #
+    def evaluate(self, command: str) -> GuardDecision:
+        command = (command or "").strip()
+        if not command:
+            return GuardDecision(BLOCKED, "comando vazio")
+        for rx in self._block:
+            m = rx.search(command)
+            if m:
+                return GuardDecision(
+                    BLOCKED, f"padrao destrutivo/nao autorizado detectado: '{m.group(0)}'"
+                )
+        ok, motivo = self.scope.check_command(command)
+        if not ok:
+            return GuardDecision(BLOCKED, f"escopo: {motivo}")
+        for rx in self._caution:
+            m = rx.search(command)
+            if m:
+                return GuardDecision(CAUTION, f"intrusivo: '{m.group(0)}'")
+        return GuardDecision(SAFE, "somente leitura/scan nao intrusivo")
+
+    # ------------------------------------------------------------------ #
+    @staticmethod
+    def check_kill_switch(run_dir: Path, global_flag: Optional[Path] = None) -> bool:
+        local = run_dir / "kill.flag"
+        if local.exists():
+            return True
+        if global_flag and global_flag.exists():
+            return True
+        return False
+
+    @staticmethod
+    def request_approval(command: str, decision: GuardDecision, risk_policy: dict,
+                         noise: str = "") -> bool:
+        """
+        Porta de aprovacao humana.
+        risk_policy: {"safe": "auto", "caution": "ask", "blocked": "never"}
+        noise: pegada da ferramenta (quiet|moderate|loud) exibida ao operador
+        (Fase 11). Em modo nao-interativo (stdin fechado), caution e negado.
+        """
+        if decision.verdict == BLOCKED:
+            return False
+        policy = risk_policy.get(
+            "safe" if decision.verdict == SAFE else "caution", "ask"
+        )
+        if policy == "auto":
+            return True
+        if policy == "never":
+            return False
+        # "ask" -> HITL
+        try:
+            print()
+            noise_txt = f" pegada={noise}" if noise else ""
+            print(f"  [APROVACAO] risco={decision.verdict}{noise_txt} "
+                  f"motivo: {decision.reason}")
+            print(f"  comando: {command}")
+            ans = input("  aprovar execucao? [s/N/a(aprovar todos caution daqui em diante)] ").strip().lower()
+        except (EOFError, OSError):
+            return False
+        return ans in ("s", "sim", "y", "yes", "a")

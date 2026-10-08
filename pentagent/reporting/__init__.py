@@ -1,0 +1,1 @@
+from pentagent.reporting.report import generate_report  # noqa: F401
