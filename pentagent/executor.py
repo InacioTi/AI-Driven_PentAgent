@@ -47,10 +47,16 @@ class ExecutorCall:
     rationale: str = ""
     expected_evidence: str = ""
     params: dict = None  # type: ignore[assignment]  # chamada tipada (Fase 3)
+    # Fase 14 / P1.3: ARGV montado do ToolSpec (execucao SEM shell). Preenchido
+    # pelo orquestrador a partir dos params validados; "command" segue sendo a
+    # string canonica avaliada pelo Guard e registrada na auditoria.
+    argv: list = None  # type: ignore[assignment]
 
     def __post_init__(self):
         if self.params is None:
             self.params = {}
+        if self.argv is None:
+            self.argv = []
 
 
 def parse_call(text: str) -> ExecutorCall:

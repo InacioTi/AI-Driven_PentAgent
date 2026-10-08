@@ -41,7 +41,12 @@ from pentagent.executor import (
 )
 from pentagent.tools import catalog_text, dispatch
 from pentagent.tools.base import TYPED_TOOLS, parse_output
-from pentagent.tools.spec import ToolValidationError, build_command, noise_of
+from pentagent.tools.spec import (
+    ToolValidationError,
+    build_command,
+    get_spec,
+    noise_of,
+)
 from pentagent.tools.session import SESSION
 from pentagent.knowledge import mitre
 from pentagent.engagements.profiles import Engagement, load_type
@@ -461,6 +466,23 @@ class Orchestrator:
         if call.tool in TYPED_TOOLS and call.params:
             try:
                 call.command = build_command(call.tool, call.params)
+                # Fase 14 / P1.3: monta tambem o ARGV para execucao SEM shell.
+                # A string canonica acima continua sendo a fonte de verdade
+                # para Guard/auditoria/politica de ruido; o argv e apenas o
+                # transporte de execucao (shell=False).
+                try:
+                    spec = get_spec(call.tool)
+                    call.argv = spec.argv(call.params) or [] if spec else []
+                except ToolValidationError as e:
+                    console.print(f"  [yellow]argv invalido:[/yellow] {e}")
+                    self.audit.log("tool_invalid", step=step_no, tool=call.tool,
+                                   error=str(e))
+                    self.state.add_history(step_no, phase, objective,
+                                           "(tool invalida)", "falha",
+                                           f"schema: {e}")
+                    self.state.steps_done = step_no
+                    self.state.save(self._state_path())
+                    return
             except ToolValidationError as e:
                 console.print(f"  [yellow]tool invalida:[/yellow] {e}")
                 self.audit.log("tool_invalid", step=step_no, tool=call.tool,
@@ -528,7 +550,9 @@ class Orchestrator:
         else:
             console.print(f"  [dim]executando[/dim] {call.command}")
 
-        result = dispatch(call.command, run_dir=self.run_dir, timeout=self.cfg.timeout_cmd)
+        result = dispatch(call.command, run_dir=self.run_dir,
+                          timeout=self.cfg.timeout_cmd,
+                          argv=(call.argv or None))
         self.audit.executed(step_no, call.command, result.exit_code,
                             round(result.duration_s, 2), len(result.output))
         write_transcript(self.run_dir, f"{step_no}-saida",

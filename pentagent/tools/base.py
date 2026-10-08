@@ -17,7 +17,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
 
 from pentagent.tools.http import http_probe, dirfuzz, http_request
@@ -235,27 +235,58 @@ def run_shell(command: str, run_dir: Optional[Path] = None,
               timeout: float = DEFAULT_TIMEOUT) -> ExecResult:
     """Executa comando no host via shell, capturando saida com timeout.
 
-    Fase 14 / P1.2: enquanto o subprocess roda, o kill switch e verificado a
-    cada ``KILL_POLL_INTERVAL`` segundos. Se ``run_dir/kill.flag`` (ou a flag
-    global) aparecer, a ARVORE do processo e terminada (taskkill /T no Windows)
-    e o resultado sai com ``killed=True`` e codigo 130. Sem isso, o kill switch
-    so era visto ENTRE passos, deixando scans longos rodando por minutos.
+    Caminho LEGADO (retrocompatibilidade): usado apenas para comandos crus
+    (``cmd <linha>``) e para a forma antiga {tool, command}. Ferramentas tipadas
+    com ``build_argv`` sao executadas por ``run_argv`` (sem shell). O kill
+    switch e honrado durante a execucao (Fase 14 / P1.2).
     """
     t0 = time.time()
-    env = os.environ.copy()
-    env.setdefault("PYTHONIOENCODING", "utf-8")
     try:
-        proc = subprocess.Popen(
-            command,
-            shell=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            env=env,
-            cwd=str(run_dir) if run_dir else None,
-        )
+        proc = _spawn(command, run_dir, shell=True)
     except OSError as e:
         return ExecResult(127, f"[erro shell] {e}", time.time() - t0)
+    out_b, err_b, killed, timed_out = _supervise(proc, run_dir, timeout, t0)
+    return _build_result(proc, out_b, err_b, t0, timeout, killed, timed_out)
 
+
+def _spawn(popen_args, run_dir: Optional[Path], shell: bool) -> subprocess.Popen:
+    """Cria o subprocess com ambiente controlado e pipes capturados."""
+    env = os.environ.copy()
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    return subprocess.Popen(
+        popen_args,
+        shell=shell,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+        cwd=str(run_dir) if run_dir else None,
+    )
+
+
+def _resolve_argv(argv: List[str]) -> List[str]:
+    """Ajusta o ARGV para plataformas onde o executavel e script (.bat/.cmd).
+
+    No Windows, muitos binarios de mercado (dirsearch) sao entregues como
+    ``.bat``; ``CreateProcess`` com ``shell=False`` nao os executa direto. Nesse
+    caso envolvemos em ``cmd /c <bat> ...`` - ainda SEM interpretar a linha
+    como shell completo, pois os argumentos seguem separados.
+    """
+    if os.name != "nt" or not argv:
+        return argv
+    resolved = shutil.which(argv[0])
+    if resolved and resolved.lower().endswith((".bat", ".cmd")):
+        return ["cmd", "/c", resolved, *argv[1:]]
+    return argv
+
+
+def _supervise(proc: subprocess.Popen, run_dir: Optional[Path],
+               timeout: float, t0: float):
+    """Aguarda o processo em intervalos curtos, honrando kill switch e timeout.
+
+    Fase 14 / P1.2: enquanto o subprocess roda, o kill switch e verificado a
+    cada ``KILL_POLL_INTERVAL`` segundos. Se ``run_dir/kill.flag`` (ou a flag
+    global) aparecer, a ARVORE do processo e terminada (taskkill /T no Windows).
+    """
     deadline = (t0 + timeout) if timeout and timeout > 0 else None
     timed_out = killed = False
     while True:
@@ -273,16 +304,40 @@ def run_shell(command: str, run_dir: Optional[Path] = None,
                 _terminate_tree(proc)
                 out_b, err_b = proc.communicate()
                 break
+    return out_b, err_b, killed, timed_out
 
+
+def _build_result(proc: subprocess.Popen, out_b: bytes, err_b: bytes, t0: float,
+                  timeout: float, killed: bool, timed_out: bool) -> ExecResult:
     raw = out_b + (b"\n--- stderr ---\n" + err_b if err_b else b"")
     out = _decode(raw)
     dur = time.time() - t0
     if killed:
-        return ExecResult(KILL_EXIT_CODE, f"[kill] comando abortado pelo kill switch\n{out}",
+        return ExecResult(KILL_EXIT_CODE,
+                          f"[kill] comando abortado pelo kill switch\n{out}",
                           dur, False, True)
     if timed_out:
         return ExecResult(124, f"[timeout] comando excedeu {timeout}s", dur, True)
     return ExecResult(proc.returncode or 0, out, dur)
+
+
+def run_argv(argv: List[str], run_dir: Optional[Path] = None,
+             timeout: float = DEFAULT_TIMEOUT) -> ExecResult:
+    """Fase 14 / P1.3: executa um ARGV SEM shell (``shell=False``).
+
+    Elimina a concatenacao de string interpretavel pelo shell: os argumentos
+    chegam ja separados. Mesmo tratamento de kill switch e timeout de
+    ``run_shell``.
+    """
+    t0 = time.time()
+    if not argv:
+        return ExecResult(127, "[erro exec] argv vazio", time.time() - t0)
+    try:
+        proc = _spawn(_resolve_argv(list(argv)), run_dir, shell=False)
+    except OSError as e:
+        return ExecResult(127, f"[erro exec] {e}", time.time() - t0)
+    out_b, err_b, killed, timed_out = _supervise(proc, run_dir, timeout, t0)
+    return _build_result(proc, out_b, err_b, t0, timeout, killed, timed_out)
 
 
 def _decode(raw: bytes) -> str:
@@ -296,20 +351,36 @@ def _decode(raw: bytes) -> str:
 
 # --------------------------------------------------------------------------- #
 def dispatch(command: str, run_dir: Optional[Path] = None,
-             timeout: float = DEFAULT_TIMEOUT) -> ExecResult:
+             timeout: float = DEFAULT_TIMEOUT,
+             argv: Optional[List[str]] = None) -> ExecResult:
     """Executa um comando aprovado: nativo (tipado) ou shell.
 
     A resolucao e por ToolSpec quando o primeiro token pertence ao registro
     tipado (Fase 3); caso contrario mantem-se o comportamento legado.
+
+    Fase 14 / P1.3: quando ``argv`` e informado (o chamador montou o ARGV via
+    ``ToolSpec.argv``), a execucao ocorre SEM shell. O parametro ``command``
+    continua sendo a string canonica usada pelo Guard e pela auditoria.
     """
+    if argv:
+        return run_argv(argv, run_dir=run_dir, timeout=timeout)
     tool, rest = parse_tool_call(command)
     if tool in NATIVE_TOOLS:
         return run_native(tool, rest, timeout=min(timeout, 60))
     if tool in TYPED_TOOLS and tool not in NATIVE_TOOLS:
-        # ferramenta tipada cujo build gera um comando de shell (nmap/sqlmap)
+        # ferramenta tipada: preferir ARGV (shell=False); senao, comando canonico
         spec = get_spec(tool)
-        built = spec.build_command(_params_from_command(tool, rest)) \
-            if spec else command
+        if spec is not None:
+            params = _params_from_command(tool, rest)
+            try:
+                built_argv = spec.argv(params)
+            except ToolValidationError:
+                built_argv = None
+            if built_argv:
+                return run_argv(built_argv, run_dir=run_dir, timeout=timeout)
+            built = spec.build_command(params)
+        else:
+            built = command
         return run_shell(built, run_dir=run_dir, timeout=timeout)
     if tool == "cmd" and rest:
         # 'cmd <comando>' executa <comando> direto, sem aninhar cmd.exe

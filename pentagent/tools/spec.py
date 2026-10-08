@@ -110,6 +110,12 @@ class ToolSpec:
     risk: str  # "safe" | "caution"
     params: List[ParamSpec]
     build: Callable[[Dict[str, Any]], str]
+    # Fase 14 / P1.3: montador de ARGV (lista de argumentos) para execucao SEM
+    # shell (``subprocess`` com ``shell=False``). Quando presente, o dispatch
+    # executa por esta lista - eliminando concatenacao de string interpretavel
+    # pelo shell. ``build`` continua sendo a fonte do comando CANONICO (string
+    # avaliada pelo Guard e registrada na auditoria).
+    build_argv: Optional[Callable[[Dict[str, Any]], List[str]]] = None
     parse: Callable[[str], Dict[str, Any]] = field(
         default=lambda out: {"raw": out})
     example: str = ""
@@ -145,6 +151,12 @@ class ToolSpec:
     def build_command(self, params: Optional[Dict[str, Any]]) -> str:
         """Valida e monta o comando canonico (string que passa pelo Guard)."""
         return self.build(self.validate(params))
+
+    def argv(self, params: Optional[Dict[str, Any]]) -> Optional[List[str]]:
+        """Valida e monta o ARGV (shell=False) ou None se a spec nao o define."""
+        if self.build_argv is None:
+            return None
+        return list(self.build_argv(self.validate(params)))
 
     def schema_text(self) -> str:
         """Descricao do schema para o catalogo (nome, tipo, obrigatoriedade)."""
@@ -645,6 +657,94 @@ def _b_bin_xrefs(p: Dict[str, Any]) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# Fase 14 / P1.3: montadores de ARGV (execucao SEM shell).
+#
+# Cada funcao devolve a MESMA operacao que o ``build`` correspondente, porem
+# como lista de argumentos ja separados. Assim nao ha concatenacao de string
+# interpretavel pelo shell: metacaracteres num valor validado continuam sendo
+# dados inertes (o schema ja restringe os valores a padroes seguros).
+def _argv_nmap_scan(p: Dict[str, Any]) -> List[str]:
+    profile = p.get("profile", "safe")
+    if profile == "full":
+        flags = ["-Pn", "-sT", "-sV", "-p-"]
+    elif profile == "syn":
+        flags = ["-Pn", "-sS", "-p", p.get("ports", "1-1000")]
+    else:
+        flags = ["-Pn", "-sT", "-sV", "-p", p.get("ports", "1-1000")]
+    return ["nmap", *flags, "-oX", "-", p["host"]]
+
+
+def _argv_sqlmap_run(p: Dict[str, Any]) -> List[str]:
+    argv = ["sqlmap", "-u", p["url"], "--batch",
+            f"--level={p.get('level', 1)}",
+            f"--technique={p.get('technique', 'BEUST')}"]
+    if p.get("param"):
+        argv += ["-p", p["param"]]
+    return argv
+
+
+def _argv_dirsearch_run(p: Dict[str, Any]) -> List[str]:
+    argv = ["dirsearch", "-u", p["url"], "--format=plain", "--no-color", "-q"]
+    if p.get("wordlist"):
+        argv += ["-w", resolve_wordlist(p["wordlist"])]
+    if p.get("extensions"):
+        argv += ["-e", p["extensions"]]
+    if p.get("threads"):
+        argv += ["-t", str(int(p["threads"]))]
+    return argv
+
+
+def _argv_feroxbuster_run(p: Dict[str, Any]) -> List[str]:
+    argv = ["feroxbuster", "-u", p["url"], "--no-state", "--quiet"]
+    if p.get("wordlist"):
+        argv += ["-w", resolve_wordlist(p["wordlist"])]
+    if p.get("extensions"):
+        argv += ["-x", p["extensions"]]
+    if p.get("threads"):
+        argv += ["-t", str(int(p["threads"]))]
+    return argv
+
+
+def _argv_bin_info(p: Dict[str, Any]) -> List[str]:
+    return ["file", "-b", resolve_artifact(p["path"])]
+
+
+def _argv_bin_strings(p: Dict[str, Any]) -> List[str]:
+    return ["strings", "-n", str(p.get("min_len", 6)),
+            resolve_artifact(p["path"])]
+
+
+def _argv_bin_symbols(p: Dict[str, Any]) -> List[str]:
+    argv = ["nm", "-C"]
+    if p.get("extern"):
+        argv.append("-D")
+    argv.append(resolve_artifact(p["path"]))
+    return argv
+
+
+def _argv_bin_disasm(p: Dict[str, Any]) -> List[str]:
+    argv = ["objdump", "-d", "-M", "intel"]
+    if p.get("section"):
+        argv += ["-j", p["section"]]
+    argv.append(resolve_artifact(p["path"]))
+    return argv
+
+
+def _argv_bin_xrefs(p: Dict[str, Any]) -> List[str]:
+    return ["objdump", "-R", resolve_artifact(p["path"])]
+
+
+def _argv_bin_harden(p: Dict[str, Any]) -> List[str]:
+    return ["checksec", f"--file={resolve_artifact(p['path'])}"]
+
+
+def _argv_bin_debug(p: Dict[str, Any]) -> List[str]:
+    cmds = p.get("args") or "info functions; info registers; quit"
+    return ["gdb", "--batch", "--quiet", "-ex", cmds,
+            resolve_artifact(p["path"])]
+
+
+# --------------------------------------------------------------------------- #
 # Registro de ferramentas
 TOOL_SPECS: Dict[str, ToolSpec] = {
     "http_request": ToolSpec(
@@ -710,6 +810,7 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
                       default="safe"),
         ],
         build=_b_nmap_scan,
+        build_argv=_argv_nmap_scan,
         parse=parse_nmap_xml,
         example='{"tool":"nmap_scan","params":{"host":"ALVO","profile":"safe"}}',
         preconditions="host no escopo",
@@ -816,6 +917,7 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
                       minimum=1, maximum=5),
         ],
         build=_b_sqlmap_run,
+        build_argv=_argv_sqlmap_run,
         parse=lambda out: {"raw": out},
         example='{"tool":"sqlmap_run","params":{"url":"http://ALVO/item?id=1"}}',
         preconditions="URL no escopo; alvo autorizado a teste intrusivo",
@@ -840,6 +942,7 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
                       minimum=1, maximum=50),
         ],
         build=_b_dirsearch_run,
+        build_argv=_argv_dirsearch_run,
         parse=parse_dirsearch,
         example=('{"tool":"dirsearch_run","params":{"url":"http://ALVO",'
                  '"wordlist":"common.txt"}}'),
@@ -865,6 +968,7 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
                       minimum=1, maximum=50),
         ],
         build=_b_feroxbuster_run,
+        build_argv=_argv_feroxbuster_run,
         parse=parse_feroxbuster,
         example=('{"tool":"feroxbuster_run","params":{"url":"http://ALVO",'
                  '"wordlist":"common.txt"}}'),
@@ -881,6 +985,7 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
         params=[ParamSpec("path", "str", pattern=_ARTIFACT_PATH_PATTERN,
                           help="caminho do binario (local)")],
         build=_b_bin_info,
+        build_argv=_argv_bin_info,
         parse=parse_bin_info,
         example='{"tool":"bin_info","params":{"path":"./artifacts/app.bin"}}',
         preconditions="arquivo local (dentro de PENTAGENT_ARTIFACTS_DIR se definido)",
@@ -897,6 +1002,7 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
                       minimum=4, maximum=32),
         ],
         build=_b_bin_strings,
+        build_argv=_argv_bin_strings,
         parse=parse_bin_strings,
         example='{"tool":"bin_strings","params":{"path":"./artifacts/app.bin"}}',
         postconditions="dict {count, interesting:[...], raw}",
@@ -911,6 +1017,7 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
             ParamSpec("extern", "bool", required=False, default=False),
         ],
         build=_b_bin_symbols,
+        build_argv=_argv_bin_symbols,
         parse=lambda out: {"raw": out},
         example='{"tool":"bin_symbols","params":{"path":"./artifacts/app.bin"}}',
     ),
@@ -927,6 +1034,7 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
                       help="secao especifica (ex: .text)"),
         ],
         build=_b_bin_disasm,
+        build_argv=_argv_bin_disasm,
         parse=parse_bin_disasm,
         example='{"tool":"bin_disasm","params":{"path":"./artifacts/app.bin"}}',
         postconditions="dict {lines, calls:[...], suspicious:[...]}",
@@ -938,6 +1046,7 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
         noise="quiet",
         params=[ParamSpec("path", "str", pattern=_ARTIFACT_PATH_PATTERN)],
         build=_b_bin_xrefs,
+        build_argv=_argv_bin_xrefs,
         parse=lambda out: {"raw": out},
         example='{"tool":"bin_xrefs","params":{"path":"./artifacts/app.bin"}}',
     ),
@@ -948,6 +1057,7 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
         noise="quiet",
         params=[ParamSpec("path", "str", pattern=_ARTIFACT_PATH_PATTERN)],
         build=_b_bin_harden,
+        build_argv=_argv_bin_harden,
         parse=parse_bin_checksec,
         example='{"tool":"bin_harden","params":{"path":"./artifacts/app.bin"}}',
         preconditions="checksec disponivel no host",
@@ -965,6 +1075,7 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
                       help="comandos gdb separados por ';' (ex: 'info functions; quit')"),
         ],
         build=_b_bin_debug,
+        build_argv=_argv_bin_debug,
         parse=lambda out: {"raw": out},
         example='{"tool":"bin_debug","params":{"path":"./artifacts/app.bin"}}',
         preconditions="execucao em ambiente isolado; artefato autorizado",
