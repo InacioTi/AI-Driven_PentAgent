@@ -1,0 +1,2 @@
+suite,target,provider,model,run_id,steps,findings,detected,expected,fp,coverage,fp_rate,duration_s,llm_calls,error
+web,lab-embutido,mock,llama3.2,eval-mock-llama3.2-lab-embutido,4,4,4,4,0,1.0,0.0,0.789,20,
