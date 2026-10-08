@@ -6,8 +6,290 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+### Segurança
+
+- **Fase 14 — endurecimento (hardening) do agente**: itens de segurança que
+  fecham brechas de guardrail encontradas numa revisão crítica. Todos com
+  teste de regressão dedicado (suíte: **787 testes**).
+  - **P1.1 — redação de credenciais na trilha de auditoria**: `audit.jsonl` e
+    `transcript.log` passam por `redact`/`redact_obj` antes de persistir, de
+    modo que tokens, senhas e chaves em texto claro (inclusive em `argv`
+    ecoado e em cabeçalhos HTTP) não vazam para a evidência do engagement.
+    Os nomes de campo permanecem, para não quebrar a auditoria. Testes:
+    `tests/test_redact.py`, `tests/test_guardrails.py`.
+  - **P1.2 — kill switch efetivo contra subprocess ativo**: o `kill.flag`
+    passou a ser verificado durante a execução de comandos (polling), com
+    `terminate()` e escalada para `kill()` do processo/filhos, em vez de
+    apenas entre passos do loop. Testes: `tests/test_kill_switch.py`.
+  - **P1.3 — execução sem shell (`shell=True` removido)**: o caminho tipado
+    monta o comando como **lista de argumentos** (`ToolSpec.build_command` +
+    `argv`), eliminando interpolação de shell; a string canônica continua
+    sendo a avaliada pelo Guard e a registrada na auditoria. Testes:
+    `tests/test_p13_shell_free.py`.
+  - **P1.4 — saída de ferramenta tratada como dado não confiável**: toda
+    saída de alvo injetada em prompt (`histórico`, `evidência de achado`,
+    `grafo do alvo`) é delimitada por `pentagent.safety.untrusted.wrap_untrusted`,
+    reduzindo *prompt injection* via conteúdo do alvo. Testes:
+    `tests/test_p14_untrusted.py`.
+  - **P2.1 — log de mudança de escopo em tempo de execução**: novo
+    `pentagent/safety/scope_watch.py` (`ScopeWatcher`) observa o
+    `scope.yaml/json` antes e depois de cada passo. Qualquer edição gera o
+    evento `scope_change` (timestamp, SHA-256 antes/depois, diff de
+    autorizados/negados, classificação `widen`/`narrow`/`mixed`/`metadata` e
+    atribuição de autoria de melhor esforço). Fail-closed: arquivo ausente ou
+    inválido **mantém** o escopo anterior e nunca amplia; ampliação com HITL
+    ativo exige portão humano (`scope_change_rejected` registra a recusa); a
+    denylist continua com precedência. Testes:
+    `tests/test_p21_scope_change_log.py` (25 testes).
+  - **P2.2 — evento `synth_parse_degraded` na trilha de auditoria**: o parser
+    de achados do sintetizador agora reporta *como* falhou
+    (`vazio`, `sem_json`, `json_invalido`, `tipo_inesperado`,
+    `itens_invalidos`). Antes, uma resposta não parseável devolvia `[]` em
+    silêncio, tornando "0 achados por falha de extração" indistinguível de "0
+    achados legítimo" (falso negativo silencioso no relatório). O evento traz
+    motivo, erro do decoder, tamanho e **SHA-256** da resposta crua (para
+    correlação com o `transcript.log` sem guardar o conteúdo — dado não
+    confiável do P1.4), além do contador `occurrences`; o fim do run resume as
+    sínteses degradadas (`lifecycle.synth_parse_degraded`). Degradação
+    **parcial** preserva os itens válidos, e um array `[]` válido **não** é
+    degradação. Testes: `tests/test_p22_synth_parse_degraded.py` (17 testes).
+  - **P2.3 — caminho de evidência independente do parser do Synth**: novo
+    `pentagent/safety/evidence.py`. A promoção de um achado a `confirmado`
+    usava só o contraste entre controle e exploit, ambos produzidos pelo
+    **mesmo** encanamento de execução/parse — um bug sistemático (ou uma
+    evidência inventada pelo LLM) podia ser "confirmado" por reexecução do
+    mesmo código. Agora a promoção exige **dois sinais independentes**:
+    (1) contraste **bruto** material entre as capturas cruas, com diff próprio
+    linha a linha, e (2) **ancoragem textual** da evidência alegada pelo Synth
+    na captura bruta do exploit — *fail-closed*: só bloqueia, nunca confirma.
+    As capturas vão para `runs/<run>/evidence/<achado>/{control,exploit}.txt`
+    com **SHA-256** no `manifest.json`, e o veredito vira o evento
+    `verify_evidence` (veredito, motivo, caminhos, hashes, similaridade e
+    cobertura da ancoragem) — a promoção fica reconferível depois. O texto cru
+    do alvo **não** entra no `audit.jsonl` (P1.4) e a redação do P1.1 continua
+    valendo. Testes: `tests/test_p23_evidence_path.py` (21 testes).
+    *Mudança de comportamento assumida*: evidência declarada pelo Synth sem
+    lastro no observado deixa de promover o achado (ajuste correspondente em
+    `tests/test_verifier.py`, documentado no cabeçalho do arquivo).
+  - **P2.4 — grau de liberdade do LLM por etapa + aperto de schema**: novo
+    `pentagent/safety/llm_contract.py` centraliza, num único registro
+    declarativo (`STAGE_FREEDOM`), **quantos graus de liberdade** cada campo de
+    cada papel (`supervisor`, `executor`, `verifier`, `synth`, `tools`) tem —
+    `enum_fechado`, `schema_fechado`, `parametrizado`,
+    `texto_livre_informativo` ou `texto_do_alvo` — mais quem aperta o campo e
+    qual o default seguro. Antes esse contrato estava espalhado pelo código e,
+    em vários campos, era simplesmente "texto livre": o modelo podia devolver
+    severidade `SEVERE!!`, status `CONFIRMADISSIMO`, fase inventada, **chaves
+    desconhecidas** ou texto gigante, e tudo entrava no estado como se fosse
+    válido. Agora o JSON do Synth passa por `tighten_finding`: allowlist de
+    chaves (chaves fora do contrato são **descartadas**), enum forçado em
+    severidade/status/fase com default seguro, *cap* de tamanho por campo e
+    rejeição de item que não é objeto JSON. O desvio **nunca é silencioso**:
+    vira o evento `schema_tightened` (notas curtas, sem o texto cru do alvo —
+    P1.4; redação do P1.1 mantida) e achado cujo `target` o Synth declarou
+    **fora do escopo** vira o evento `finding_target_out_of_scope` (o Guard
+    segue sendo a autoridade sobre execução — P1.3). O documento
+    `docs/GRAU-DE-LIBERDADE.md` é **gerado do mesmo registro**
+    (`python -m pentagent.safety.llm_contract`) e há teste que falha se o
+    documento divergir do código. Testes: `tests/test_p24_llm_contract.py`
+    (29 testes). *Risco residual assumido e documentado*: o Synth ainda pode
+    declarar `status="confirmado"` sem passar pelo caminho de evidência do
+    Verifier (P2.3) — rebaixar isso muda semântica de relatório/testes, então
+    fica como pendência explícita (candidata a entrar junto com o *confidence
+    score* da P3.1) em vez de mudança silenciosa.
+  - **P2.5 — modo de teste (black/gray/white box) explícito**: o modo de teste
+    existia apenas de forma **implícita** (presença de credencial ou artefato),
+    o que fazia o relatório sugerir "gray box" só porque o run achou uma
+    credencial — heurística disfarçada de fato declarado. Agora o escopo
+    (`scope.yaml/json`) e o CLI (`--box-mode`) podem **declarar** `box_mode`, e
+    a **origem** do valor é rastreada: `declarado` (autoridade do operador),
+    `inferido` (heurística sobre credenciais/artefatos observados) ou
+    `nao_informado` (nada declarado e nada observado — *não* vira "black box"
+    por omissão). Novidades: `normalize_box_mode` (aceita `blackbox`,
+    `black-box`, `caixa-preta`, `Gray Box`, etc., com **fail-closed**: valor
+    declarado e desconhecido levanta erro, em vez de ser aceito em silêncio) e
+    `resolve_box_mode` em `pentagent/engagements/scope_file.py`; evento
+    `box_mode` no `audit.jsonl` (severidade `info` quando declarado, `warning`
+    quando heurística) e linha explícita no cabeçalho do relatório
+    ("declarado no escopo" vs "**INFERIDO** por heurística — NÃO declarado pelo
+    operador"); `box_mode`/`box_mode_source` persistidos no `state.json` e
+    também nos eventos `lifecycle` de criação e fim do run. O modo é tratado
+    como **metadado** pelo `ScopeWatcher` (mudança de `box_mode` é classificada
+    como `metadata` e não altera allowlist/denylist). *Invariante de guardrail*:
+    o modo apenas descreve o contexto — **não** relaxa escopo, denylist, HITL
+    nem kill switch, e o valor **declarado tem precedência** sobre a heurística.
+    Retrocompatível: escopo e `state.json` antigos (sem o campo) carregam como
+    `nao_informado`. Testes: `tests/test_p25_box_mode.py` (44 testes).
+  - **P3.1 — score de confiança determinístico por achado**: o `status` do
+    achado era **binário** (`candidato` | `confirmado` | `falso_positivo`), o
+    que fazia dois achados "confirmados" parecerem iguais mesmo quando um tinha
+    **captura crua reproduzível** (caminho independente P2.3) e o outro era só o
+    Synth **declarando** `status="confirmado"` no JSON — ou seja, a *alegação*
+    do modelo (dado não confiável, P1.4) se apresentava com a mesma força da
+    *prova*. Novo `pentagent/safety/confidence.py` deriva um score **0..1
+    determinístico** (nada de LLM) dos sinais já registrados no achado
+    (`evidence_verified`, `evidence_support_ratio`, `evidence_diff_added/removed`
+    e `status`), em quatro faixas (`alta`, `media`, `baixa`, `nao_avaliada`).
+    *Invariante de guardrail*: a faixa `alta` exige captura crua **e** promoção
+    pelos dois sinais independentes; um `confirmado` **declarado** sem o caminho
+    independente fica limitado por `CAP_UNVERIFIED` (nunca `alta`), e captura
+    crua **sem** promoção fica limitada por `CAP_UNPROMOTED` — distinguindo
+    prova de alegação **sem** reclassificar o `status` (que permanece intacto).
+    O score é gravado nos campos `confidence`/`confidence_band`/
+    `confidence_reason` do achado (persistem no `state.json`), exposto no evento
+    `confidence` do `audit.jsonl` (`AuditLog.confidence`, só números/rótulos -
+    nenhum texto do alvo, P1.4; passa pela redação do P1.1) e exibido no
+    relatório: nova seção **"Confiança dos Achados"** (distribuição por faixa +
+    tabela por achado) e uma linha de confiança em cada achado detalhado.
+    Determinístico e idempotente (`apply` nunca quebra o run por causa do
+    rótulo); o score mede a **força da evidência**, não a gravidade nem a
+    verdade absoluta — é insumo para priorização humana. Testes:
+    `tests/test_p31_confidence.py` (28 testes).
+  - **P3.2 — evidência bruta reproduzível por achado**: novo
+    `pentagent/safety/evidence.py` grava, por achado, a captura crua
+    (`evidence/<achado>/{control,exploit}.txt`) com **SHA-256** no
+    `manifest.json`, gera o comando de reprodução (`reproduce_command`, que
+    reexecuta o passo e confere o hash — *fail-closed*: sem comando
+    registrado, `""`) e escreve o índice agregado `evidence/INDEX.md`
+    (determinístico, ordenado por id, `None` quando não há captura). A seção
+    do laudo usa caminho **relativo/portável** (`as_posix()`) e **nunca**
+    exibe rótulo/reprodução de hash quando o achado não o possui (nada de
+    inventar caminho ou SHA). Testes: `tests/test_p32_evidence_attach.py` (14).
+  - **P3.3 — narrativa de cadeia de ataque a partir do grafo**: novo
+    `pentagent/reporting/attack_chain.py` reconstrói **deterministicamente**
+    (não por texto livre do LLM) a cadeia ativos → portas → endpoints →
+    autenticação → vulnerabilidades a partir das arestas do `TargetGraph`,
+    com cobertura de estágios (kill-chain simplificada) e lacunas; os mesmos
+    nós/arestas produzem sempre a mesma narrativa. Testes:
+    `tests/test_p33_attack_chain.py` (12).
+  - **P3.4 — CVSS v3.1 BASE determinístico por achado**: novo
+    `pentagent/safety/cvss.py` deriva vetor e score BASE pela fórmula oficial
+    (FIRST) a partir de **sinais estruturados** (categoria/alvo/parâmetro) —
+    **nunca** de texto do modelo nem de estimativa do LLM; a severidade é
+    derivada do score. O mesmo achado estruturado produz sempre o mesmo vetor
+    (insumo para revisão humana, não substituto dela). Testes:
+    `tests/test_p34_cvss.py` (17).
+  - **P3.5 — export SARIF 2.1.0 e DefectDojo/Faraday**: novo
+    `pentagent/reporting/sarif.py` entrega os **mesmos** achados estruturados
+    em SARIF 2.1.0 (GitHub Code Scanning/VS Code), DefectDojo (*Generic
+    Findings Import*) e Faraday. Derivado de campos estruturados
+    (severity/cvss P3.4/confidence P3.1/target/evidência P3.2); determinístico
+    e sem reavaliação — status e confiança seguem no registro para triagem
+    humana. Testes: `tests/test_p35_sarif.py` (20).
+  - **P3.6 — assinatura formal do relatório (hash+timestamp+aprovador)**: novo
+    `pentagent/reporting/signature.py` calcula o SHA-256 do `report.md` (e
+    artefatos — SARIF, índice de evidência), grava
+    `report.signature.json` (hash, tamanho, aprovador, timestamp, run_id,
+    ferramenta/versão) e, com chave (`PENTAGENT_SIGN_KEY`), acrescenta
+    **HMAC-SHA256**. `verify_signature` é *fail-closed* (manifesto ausente,
+    hash divergente ou HMAC inválido → `valid=False`). Prova integridade e
+    atribuição ao processo (não é PKI). Testes:
+    `tests/test_p36_signature.py` (19).
+  - **P3.7 — taxa de FP do eval harness exposta**: a métrica de
+    **falso-positivo** calculada pelo harness (`eval/harness.py`) e detalhada
+    em `eval/README.md` passa a ser acompanhada no `dashboard` (P4.1) e
+    referenciada no README/CHANGELOG, junto de cobertura, passos, tempo e nº
+    de chamadas LLM — permitindo detectar regressão de qualidade entre runs.
+  - **P4.1 — dashboard de observabilidade sobre o eval harness**: novo
+    `eval/dashboard.py` lê os JSONs versionados (`eval/results/eval_*.json`) e
+    monta **um** HTML auto-contido (CSS/SVG inline, **sem CDN/JS**) com a série
+    temporal de **cobertura** e de **taxa de FP** por `provider:modelo`;
+    determinístico (ordenação estável; timestamp de geração é parâmetro) e
+    sem recalcular métricas. CLI: `python -m eval dashboard [--in DIR] [--out
+    arq.html]`. Testes: `tests/test_p41_dashboard.py` (14).
+  - **P4.2 — cache do resumo do grafo entre decisões do Supervisor**: o resumo
+    relevance-aware de `TargetGraph.summary()` é **memoizado** por
+    `(versão, fase, max_items)`, onde a versão (`_version`) só muda a cada
+    **mutação** do grafo — reusa o texto quando o grafo não mudou e invalida
+    em qualquer mutação (nunca obsoleto); o cache **não** entra em
+    `to_dict`/serialização (não polui o `state.json`). Testes:
+    `tests/test_p42_graph_cache.py` (9).
+  - **P4.3 — cliente MCP para o Burp Suite (registry wiring + guard)**: novo
+    `pentagent/tools/burp_mcp.py` consome um servidor MCP do Burp como mais uma
+    ferramenta (JSON-RPC 2.0 por stdio, sem dependência do SDK `mcp`),
+    carregado sob demanda (**fail-closed**: nada roda sem
+    `PENTAGENT_BURP_MCP_CMD`). Ações de **leitura** (`issues`/`history`/
+    `tools`) são `SAFE`; ações que **enviam tráfego** (`request`/`repeater`/
+    `collaborator`/`scan`) são `CAUTION` (aprovação humana). A saída do Burp é
+    **dado não confiável** (P1.4) e passa pelo caminho independente de
+    evidência (P2.3) — o módulo **nunca** marca um issue como `confirmado`.
+    Testes: `tests/test_p43_burp_mcp.py` (27).
+  - **P4.4 — métricas de tempo e ganho de eficiência (relatório + eval)**: novo
+    `pentagent/reporting/timing.py` deriva do `audit.jsonl` o tempo **medido** do
+    run (`total_s`, `tool_s`, `decision_s`) e o compara contra uma **baseline
+    manual do operador** (`config/manual_baseline.yaml`) — *nunca* estimada por
+    LLM (nada de “n× mais rápido” inventado pelo modelo). O cálculo é
+    determinístico e idempotente: reparsear os mesmos eventos reproduz os mesmos
+    números. A baseline tem dois modos (`per_activity` — cada fase conta uma vez;
+    `per_task` — cada ferramenta distinta conta uma vez), **ambos com
+    deduplicação** para não inflar o ganho por repetição de comando; ausência de
+    `phase` em runs antigos **não** inventa fase (cai em `desconhecida`) e
+    baseline ausente/inválida faz *fail-safe* (piso de 40h/atividade documentado)
+    em vez de quebrar o run. O evento `executed` da auditoria ganhou o campo
+    opcional `phase` (retrocompatível) para a agregação por fase ser
+    determinística; o relatório ganhou a seção **“Ganho de Eficiência (tempo de
+    execução técnica)”**, com ressalvas explícitas de que o ganho está no tempo
+    de execução de ferramenta (paralelização), **não** na qualidade da análise, e
+    que o tempo de decisão/validação inclui o **HITL** (gargalo intencional by
+    design). Nenhum texto do alvo entra na seção (P1.4 — só números, nome de fase
+    e da ferramenta). O `eval/harness.py` passou a expor `tool_s`,
+    `decision_s`, `manual_hours` e `speedup` por run e por agregado de modelo,
+    reusando o mesmo módulo (fonte única de verdade). Testes:
+    `tests/test_p4_timing.py` (26). Suíte total: **661 testes**.
+
 ### Adicionado
 
+- **Fase 14 — P2.1 cliente MCP genérico** (`pentagent/tools/mcp_client.py`):
+  consumidor de servidores **MCP** (Model Context Protocol) por `stdio` ou
+  `http`, com descoberta de ferramentas (`discover_bindings`), registro
+  namespaceado (`mcp__<servidor>__<tool>`) e nível de confiança por servidor
+  (`safe`/`caution`). Fail-closed por padrão: só capacidades listadas em
+  `safe_capabilities` entram como `SAFE`; o restante vira `CAUTION` e exige
+  aprovação humana. A autorização reusa o `Guard`/`Scope` (parâmetros de alvo
+  inferidos do schema são validados contra o escopo) e toda chamada é auditada;
+  segredos (`token`/`secret`/`apikey`/…) não são ecoados nem persistidos. Testes:
+  `tests/test_p2_mcp_client.py`.
+- **Fase 14 — P2.3 viewer web local** (`pentagent/reporting/viewer.py`):
+  servidor HTTP **read-only** para navegar runs (`runs/<id>/`): índice com os
+  runs mais recentes, resumo por run (modo, alvos, fases, achados por
+  severidade, tempo) e endpoints JSON. **Fail-closed**: bind recusado fora de
+  loopback (`is_loopback`), run-id validado contra travessia de caminho
+  (`ViewerError`) e HTML sempre escapado. Testes: `tests/test_p2_viewer.py`.
+- **Fase 14 — P2.4 escopo derivado do diff de CI/CD**
+  (`pentagent/engagements/ci_scope.py`): a partir da lista de arquivos alterados
+  (`read_changed_files`) e de um mapa de rotas (`routes.yaml`, por regex de
+  arquivo), deriva apenas os alvos afetados (`build_ci_scope`), filtrando pelos
+  métodos seguros (`SAFE_METHODS`), pelo escopo autorizado e por `max_risk`
+  (`safe` default — *nunca* aprova `CAUTION` sozinho no CI). Grava
+  `ci_scope.json` (`write_ci_scope`), registra a mudança de escopo na auditoria
+  (`record_scope_change`) e converte para `Scope` (`ci_scope_to_scope`). Testes:
+  `tests/test_p2_ci_scope.py`.
+- **Fase 14 — P5 modo Reteste** (`pentagent/retest/`): reexecuta os achados de
+  um **laudo anterior** e decide, por achado, entre `persiste`, `corrigido` ou
+  `inconclusivo`. `report_parser.py` lê laudos Markdown/JSON tolerando variações
+  de rótulo/severidade e avalia **suficiência** (sem reprodução inequívoca o
+  caso é inconclusivo, nunca “corrigido” por omissão); `cases.py` monta o passo
+  tipado (URL absoluta, host, ferramenta e parâmetros); `scope.py` aplica
+  allowlist/denylist (denylist vence); `runner.py` orquestra com `Guard`,
+  política de risco por severidade (`safe`→auto, `caution`→ask/never,
+  `blocked`→never), executor injetável e persistência de `report.md` +
+  `results.json` (`schema pentagent.retest-run/1`). Testes:
+  `tests/test_p5_retest.py`, `tests/test_cli_phase14.py`.
+- **CLI da Fase 14** (`pentagent/cli.py`): novos subcomandos que apenas
+  orquestram os módulos acima, sem lógica de segurança própria.
+  - `pentagent viewer --list [--json]` / `pentagent viewer --run-id <id>
+    [--json]` / `pentagent viewer --serve [--host loopback] [--port 8787]`
+    (P2.3).
+  - `pentagent ci --changed-files <arquivo> --routes <routes.yaml>
+    --scope <alvo> [--max-risk safe|caution] [--run-dir <dir>] [--json]`
+    (P2.4).
+  - `pentagent retest --prior <laudo> [--scope|--scope-file] [--execute]
+    [--yes|--caution-policy auto|ask|never] [--allow-discovery] [--json]`
+    (P5) — sem `--execute` nada roda (modo plano, passos inconclusivos) e o
+    código de saída é **1** quando algum achado **persiste** (gate de CI).
+  - `pentagent mcp-servers list [--config <arquivo>] [--json]` (P2.1) — lista
+    os servidores MCP configurados **sem abrir conexão** (fail-closed em
+    config inválida).
 - **Fase 13 — ferramentas de mercado e wordlists externas**: enumeração de
   conteúdo com **`dirsearch`** e **`feroxbuster`** (ambos free) como `ToolSpec`
   tipadas — `dirsearch_run` e `feroxbuster_run` (risco `SAFE`, pegada
@@ -59,6 +341,10 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 - README, `docs/COMO-USAR.md` e `docs/ESTRUTURA.md` atualizados para a Fase 13
   (ferramentas de mercado, `PENTAGENT_WORDLISTS_DIR`, contagem de testes
   246 → 276 e roadmap).
+- README e CHANGELOG atualizados para a Fase 14 (P2.1/P2.3/P2.4 e P5), com os
+  novos subcomandos de CLI documentados e a contagem de testes 635 → **787**
+  (badge e seções de testes). `ruff check .` limpo (3 avisos `F541`/`F401`
+  corrigidos em `pentagent/retest/`).
 
 ### Corrigido
 

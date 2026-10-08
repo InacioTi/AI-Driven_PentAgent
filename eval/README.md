@@ -45,6 +45,23 @@ chave/endpoint.
 - PentestGPT benchmark (13 máquinas HTB/VulnHub);
 - GOAD (Active Directory, 5 hosts).
 
+## Dashboard de observabilidade (Fase 14 / P3.7 + P4.1)
+
+Consolida **todos** os resultados versionados num único HTML auto-contido
+(CSS/SVG inline, **sem CDN e sem JavaScript**), com a série temporal de
+**cobertura** e de **taxa de FP** por `provider:modelo`:
+
+```bash
+python -m eval run --suite web --models mock   # grava eval/results/eval_*.{md,csv,json}
+python -m eval dashboard                        # lê eval/results -> dashboard.html
+python -m eval dashboard --in DIR --out out.html
+```
+
+O dashboard **não recalcula** métricas — apenas plota o que o harness gravou —
+e é **determinístico** (ordenação estável; o timestamp de geração é um parâmetro).
+Serve para detectar **regressão de qualidade** entre runs (ex.: taxa de FP
+subindo após um roteamento novo).
+
 ## Cuidado com contaminação
 
 Dados de CTF vazados inflam resultados (a literatura reporta até −29% de

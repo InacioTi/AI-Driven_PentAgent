@@ -1,0 +1,41 @@
+# Baseline MANUAL de tempo por atividade/tarefa (Fase 14 / P4).
+#
+# Tabela de REFERENCIA que o OPERADOR define com base na sua experiencia de
+# campo (Red Team interno + consultoria). NAO e estimada por IA: serve para o
+# relatorio comparar o tempo medido do agente contra quanto um humano levaria
+# nas MESMAS tarefas.
+#
+# Realidade de referencia de hoje: MINIMO de 40h por atividade, uma atividade
+# por vez, sem paralelismo humano. Por isso o piso default e 40h.
+#
+# Como o tempo manual total e calculado (ver pentagent/reporting/timing.py):
+#   mode: per_activity  -> cada FASE que executou >=1 comando conta UMA vez
+#                          (dedup: humano faz "enumeracao" uma vez, nao por
+#                          comando). Usa activities[<fase>] ou o piso.
+#   mode: per_task      -> cada TIPO de tarefa distinto (ferramenta) conta uma
+#                          vez. tasks[<ferramenta>] > activities[<fase>] > piso.
+#
+# Ambos os modos deduplicam para NAO inflar o fator de ganho.
+
+version: 1
+mode: per_activity
+min_hours_per_activity: 40.0
+
+# Tempo manual por FASE (PTES simplificado). Ajuste conforme seu contexto.
+activities:
+  recon: 40.0
+  enumerate: 40.0
+  test: 40.0
+  exploit: 40.0
+  verify: 40.0
+
+# Tempo manual por TIPO DE TAREFA / ferramenta (opcional; tem precedencia no
+# modo `per_task`). Descomente e ajuste conforme o seu checklist.
+tasks: {}
+# tasks:
+#   nmap_scan: 40.0
+#   http_probe: 8.0
+#   dirfuzz: 40.0
+#   dirsearch_run: 40.0
+#   feroxbuster_run: 40.0
+#   sqlmap_run: 80.0

@@ -115,6 +115,15 @@ def cmd_run(args) -> int:
     return 0
 
 
+def cmd_dashboard(args) -> int:
+    from eval import dashboard
+    out = dashboard.build_dashboard(Path(args.in_dir), args.out)
+    ds = dashboard.load_datasets(args.in_dir)
+    print(f"dashboard: {out}")
+    print(f"datasets lidos: {len(ds)}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="eval", description="Harness de avaliacao do AI-Driven PentAgent")
@@ -133,6 +142,13 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--yes", action="store_true",
                     help="auto-aprova comandos CAUTION no run de avaliacao")
     rp.set_defaults(func=cmd_run)
+
+    dp = sub.add_parser("dashboard", help="gera dashboard HTML dos resultados")
+    dp.add_argument("--in", dest="in_dir", default=str(DEFAULT_OUT),
+                    help="diretorio com os eval_*.json (default: eval/results)")
+    dp.add_argument("--out", default=None,
+                    help="arquivo HTML de saida (default: <in>/dashboard.html)")
+    dp.set_defaults(func=cmd_dashboard)
     return p
 
 

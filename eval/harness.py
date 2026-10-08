@@ -24,6 +24,7 @@ from typing import Dict, List
 
 from pentagent.llm import MockClient
 from pentagent.orchestrator import Orchestrator, RunConfig
+from pentagent.reporting import timing as timing_metrics
 from pentagent.reporting.report import generate_report
 
 from eval.suites import Target, lab_playbook, lab_session
@@ -58,6 +59,11 @@ class RunMetrics:
     fp_rate: float
     duration_s: float
     llm_calls: int
+    # Fase 14 / P4: metricas de tempo derivadas do audit.jsonl (deterministicas).
+    tool_s: float = 0.0          # soma de duration_s dos comandos executados
+    decision_s: float = 0.0      # total medido - tool_s (LLM + HITL + overhead)
+    manual_hours: float = 0.0    # baseline manual de referencia (operador)
+    speedup: float = 0.0         # manual_hours / tempo medido (horas)
     error: str = ""
 
     def as_row(self) -> Dict[str, object]:
@@ -91,6 +97,28 @@ def _count_llm_calls(audit) -> int:
         return 0
 
 
+def _timing_metrics(audit) -> Dict[str, float]:
+    """Deriva tool_s/decision_s/manual_hours/speedup dos eventos (Fase 14 / P4).
+
+    Reusa `pentagent.reporting.timing` para que a metrica do harness seja
+    EXATAMENTE a mesma do relatorio (uma unica fonte de verdade). Nunca quebra
+    uma run de avaliacao: em erro, devolve zeros.
+    """
+    zero = {"tool_s": 0.0, "decision_s": 0.0, "manual_hours": 0.0, "speedup": 0.0}
+    try:
+        events = audit.read_all()
+        timing = timing_metrics.audit_timing(events)
+        eff = timing_metrics.efficiency(timing, timing_metrics.load_baseline())
+        return {
+            "tool_s": timing["tool_s"],
+            "decision_s": timing["decision_s"],
+            "manual_hours": eff["manual_hours"],
+            "speedup": round(eff["factor"], 1) if eff["factor"] is not None else 0.0,
+        }
+    except Exception:
+        return zero
+
+
 def run_target(suite_name: str, target: Target, base_url: str, provider: str,
                model: str, workdir: Path, max_steps: int = 12,
                auto_yes: bool = False, timeout_cmd: float = 30.0) -> RunMetrics:
@@ -114,6 +142,7 @@ def run_target(suite_name: str, target: Target, base_url: str, provider: str,
         detected, fp = _keywords_hit(target, state)
         expected = len(target.expected)
         findings = len(state.findings)
+        tmetrics = _timing_metrics(orch.audit)
         return RunMetrics(
             suite=suite_name, target=target.name, provider=provider, model=model,
             run_id=run_id, steps=int(getattr(state, "steps_done", 0) or 0),
@@ -122,6 +151,8 @@ def run_target(suite_name: str, target: Target, base_url: str, provider: str,
             fp_rate=(fp / findings) if findings else 0.0,
             duration_s=round(duration, 3),
             llm_calls=_count_llm_calls(orch.audit),
+            tool_s=tmetrics["tool_s"], decision_s=tmetrics["decision_s"],
+            manual_hours=tmetrics["manual_hours"], speedup=tmetrics["speedup"],
         )
     except Exception as e:  # um alvo quebrado nao derruba a avaliacao inteira
         return RunMetrics(
@@ -162,6 +193,11 @@ class ModelAggregate:
     findings: int = 0
     duration_s: float = 0.0
     llm_calls: int = 0
+    # Fase 14 / P4: medias por run das metricas de tempo.
+    tool_s: float = 0.0
+    decision_s: float = 0.0
+    manual_hours: float = 0.0
+    speedup: float = 0.0
 
 
 def aggregate(results: List[RunMetrics]) -> List[ModelAggregate]:
@@ -179,6 +215,10 @@ def aggregate(results: List[RunMetrics]) -> List[ModelAggregate]:
             findings=sum(x.findings for x in rows),
             duration_s=round(sum(x.duration_s for x in rows) / n, 3) if n else 0.0,
             llm_calls=sum(x.llm_calls for x in rows),
+            tool_s=round(sum(x.tool_s for x in rows) / n, 3) if n else 0.0,
+            decision_s=round(sum(x.decision_s for x in rows) / n, 3) if n else 0.0,
+            manual_hours=round(sum(x.manual_hours for x in rows) / n, 2) if n else 0.0,
+            speedup=round(sum(x.speedup for x in rows) / n, 1) if n else 0.0,
         )
         out.append(agg)
     return out

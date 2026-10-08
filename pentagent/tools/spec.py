@@ -350,6 +350,33 @@ def parse_browser_login(text: str) -> Dict[str, Any]:
     return _p(text)
 
 
+def _b_burp_mcp(p: Dict[str, Any]) -> str:
+    """Monta 'burp_mcp action=<acao> [chave=valor ...]' (Fase 14 / P4.3).
+
+    O cliente MCP do Burp e NATIVO (fala JSON-RPC por stdio); a string canonica
+    carrega a acao e os parametros para o Guard/auditoria e para o dispatch.
+    """
+    action = str(p.get("action") or "issues")
+    cmd = f"burp_mcp action={action}"
+    for key in ("target", "port", "https", "regex", "limit"):
+        val = p.get(key)
+        if val is None or val == "" or val is False:
+            continue
+        cmd += f" {key}={val}"
+    if p.get("content"):
+        # requisicao HTTP crua: preserva quebras de linha escapando-as, para
+        # nao quebrar o tokenizador key=value do cliente.
+        safe = str(p["content"]).replace("\\", "\\\\").replace("\n", "\\n")
+        cmd += f' content="{safe}"'
+    return cmd
+
+
+def parse_burp_mcp(text: str) -> Dict[str, Any]:
+    """Parser da saida de burp_mcp (bloco 'json:' com achados/estrutura)."""
+    from pentagent.tools.burp_mcp import parse_burp_mcp as _p  # lazy: ciclo
+    return _p(text)
+
+
 def _b_sqlmap_run(p: Dict[str, Any]) -> str:
     level = p.get("level", 1)
     technique = p.get("technique", "BEUST")
@@ -1080,6 +1107,40 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
         example='{"tool":"bin_debug","params":{"path":"./artifacts/app.bin"}}',
         preconditions="execucao em ambiente isolado; artefato autorizado",
     ),
+    # Fase 14 / P4.3: cliente MCP do Burp Suite (nativo; stdio + JSON-RPC 2.0).
+    "burp_mcp": ToolSpec(
+        name="burp_mcp",
+        summary=("Le e aciona o Burp Suite via MCP: issues do Scanner e historico "
+                 "do Proxy sao SAFE; request/repeater/scan/collaborator enviam "
+                 "trafego novo e sao CAUTION (aprovacao humana). Fail-closed: "
+                 "inativo sem PENTAGENT_BURP_MCP_CMD."),
+        risk="caution",
+        noise="moderate",
+        params=[
+            ParamSpec("action", "choice", required=False, default="issues",
+                      choices=("issues", "history", "request", "repeater",
+                               "scan", "collaborator", "tools"),
+                      help="acao executada no servidor MCP do Burp"),
+            ParamSpec("target", "str", required=False,
+                      help="host alvo (acoes que enviam trafego)"),
+            ParamSpec("port", "int", required=False,
+                      help="porta alvo"),
+            ParamSpec("https", "bool", required=False, default=False,
+                      help="usar TLS na requisicao"),
+            ParamSpec("content", "str", required=False,
+                      help="requisicao HTTP crua (request/repeater)"),
+            ParamSpec("regex", "str", required=False,
+                      help="filtro do historico do Proxy"),
+            ParamSpec("limit", "int", required=False,
+                      help="limite de itens do historico"),
+        ],
+        build=_b_burp_mcp,
+        parse=parse_burp_mcp,
+        example='{"tool":"burp_mcp","params":{"action":"issues"}}',
+        preconditions=("PENTAGENT_BURP_MCP_CMD definido; para acoes de envio, "
+                       "host no escopo"),
+        postconditions="dict {action, capability, issues:[...], chars}",
+    ),
 }
 
 
@@ -1122,6 +1183,10 @@ TOOL_ALIASES = {
     "bin_harden": "bin_harden",
     "gdb": "bin_debug",
     "bin_debug": "bin_debug",
+    # Fase 14 / P4.3: cliente MCP do Burp Suite
+    "burp_mcp": "burp_mcp",
+    "burp": "burp_mcp",
+    "mcp": "burp_mcp",
 }
 
 

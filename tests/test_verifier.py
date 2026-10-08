@@ -6,6 +6,13 @@ Cobrem:
   - parsing do plano do verificador;
   - fluxo E2E: fase verify promove candidato a confirmado usando o lab real,
     com evidencia pareada registrada no achado e na auditoria.
+
+Mudanca de comportamento assumida na Fase 14 / P2.3: a promocao agora exige,
+alem do contraste bruto, que a evidencia declarada pelo Synth esteja ANCORADA na
+captura crua do exploit. Por isso a evidencia do candidato aqui e um trecho que
+realmente aparece na saida do probe do lab (`server=CorpLab/1.0.7 len=366`); a
+alegacao generica antiga ("JSON com version e db_path") deixou de promover - o
+que e exatamente o endurecimento desejado. Ver tests/test_p23_evidence_path.py.
 """
 from __future__ import annotations
 
@@ -95,7 +102,7 @@ def test_e2e_verificacao_promove_a_confirmado(lab_url, tmp_path):
         "title": "Vazamento de informacao em /debug", "severity": "Medium",
         "target": f"{base}/debug", "phase": "test",
         "description": "Endpoint de debug expoe versao e caminhos.",
-        "evidence": "JSON com version e db_path",
+        "evidence": "server=CorpLab/1.0.7 len=366",
         "remediation": "Desabilitar endpoint de debug.", "status": "candidato",
     }]
     playbook = [

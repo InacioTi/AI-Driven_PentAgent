@@ -1,7 +1,7 @@
 # AI-Driven PentAgent
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-276%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-787%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-77%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -24,6 +24,9 @@ Projeto de estudo inspirado no curso [*AI-Driven Pentest* (AulasHack / Iran Mace
 | [docs/DEPLOY.md](docs/DEPLOY.md) | **passo a passo de deploy** em VPS, Windows, macOS e Docker |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | plano de evolução por fases (com critérios de aceite) |
 | [docs/FERRAMENTAS-MERCADO.md](docs/FERRAMENTAS-MERCADO.md) | ferramentas de mercado (dirsearch/feroxbuster) e **wordlists externas** (Fase 13) |
+| [docs/POSICIONAMENTO.md](docs/POSICIONAMENTO.md) | **posicionamento** do projeto vs. XBOW, PentestGPT e CAI (Fase 14) |
+| [docs/PLANO-P2.md](docs/PLANO-P2.md) | **plano P2** (MCP genérico, viewer local, escopo de CI/CD) e critérios de aceite (Fase 14) |
+| [docs/PLANO-P5.md](docs/PLANO-P5.md) | **plano P5** (modo Reteste: reexecutar achados de um laudo anterior) e critérios de aceite |
 | [docs/ESTRUTURA.md](docs/ESTRUTURA.md) | mapa de arquivos e "onde mexer para cada objetivo" |
 | [config/roles.example.yaml](config/roles.example.yaml) | roteamento de modelo por papel (Fase 1) |
 | [config/scope.example.yaml](config/scope.example.yaml) | escopo estruturado: alvos autorizados/negados (Fase 10) |
@@ -93,7 +96,8 @@ A filosofia do curso é que **a IA nunca é a autoridade**. Aqui isso vira arqui
 ```
 AI-Driven_PentAgent/
 ├── pentagent/
-│   ├── cli.py            CLI: run | report | lab | demo
+│   ├── cli.py            CLI: run | report | lab | demo | viewer | ci |
+│   │                     retest | mcp-servers | types | engagement | ...
 │   ├── orchestrator.py   controller determinístico (loop principal)
 │   ├── supervisor.py     papel SUPERVISOR + parser de decisão
 │   ├── executor.py       papel EXECUTOR/SINTETIZADOR + parsers
@@ -210,6 +214,33 @@ python -m pentagent report --run-dir runs/demo-mock
 
 Gera `report.md` com resumo executivo, achados com evidência, cobertura por fase, resumo da execução e trilha de auditoria.
 
+### 5) Viewer local, escopo de CI, reteste e MCP (Fase 14)
+
+Quatro subcomandos novos que apenas orquestram módulos já testados, sem lógica
+de segurança própria. Todos **fail-closed**: sem `--execute` nada roda.
+
+```bash
+# P2.3 - viewer web read-only dos runs (bind só em loopback)
+python -m pentagent viewer --list
+python -m pentagent viewer --run-id demo-mock --json
+python -m pentagent viewer --serve --port 8787   # http://127.0.0.1:8787
+
+# P2.4 - deriva o escopo apenas dos alvos afetados pelo diff (gate de CI)
+python -m pentagent ci --changed-files changed.txt --routes routes.yaml \
+  --scope app.local --max-risk safe --run-dir runs/ci
+
+# P5 - reexecuta os achados de um laudo anterior (persiste/corrigido/inconclusivo)
+python -m pentagent retest --prior runs/antigo/report.md --scope alvo.local   # plano
+python -m pentagent retest --prior runs/antigo/report.md --scope alvo.local --execute
+# código de saída 1 quando algum achado PERSISTE (use como gate de pipeline)
+
+# P2.1 - lista os servidores MCP configurados, sem abrir conexão
+python -m pentagent mcp-servers list --config config/mcp_servers.yaml --json
+```
+
+Detalhes de cada item e critérios de aceite em `docs/PLANO-P2.md` e
+`docs/PLANO-P5.md`.
+
 ## Guardrails em detalhe
 
 **Escopo** (`safety/scope.py`): extrai URLs, IPs e domínios de cada comando proposto pela IA e exige que *todos* estejam na allowlist. `127.0.0.1`, `localhost` e `::1` são sempre permitidos (infraestrutura da própria máquina). Ex.: com escopo `127.0.0.1`, o comando `curl http://example.com` é **bloqueado** com motivo `alvo fora do escopo`.
@@ -285,7 +316,7 @@ Edite-os para adaptar metodologia, idioma ou rigor dos parsers de JSON.
 
 ```bash
 python -m pytest tests/ -v                  # detalhado
-python -m pytest -q                         # 276 testes (modo CI)
+python -m pytest -q                         # 787 testes (modo CI)
 python -m ruff check .                      # lint (E9/F) - precisa passar limpo
 python -m pytest -q --cov=pentagent --cov-report=term-missing
 ```
@@ -325,8 +356,21 @@ grafo/RAG/MITRE, auth/sessão + SPA, **MCP**, **harness de avaliação** e
 `test_tools_market.py`):
 
 ```bash
-python -m pytest -q          # 276 testes
+python -m pytest -q          # 787 testes
 ```
+
+**Observabilidade do eval (Fase 14 / P3.7 + P4.1)**: o harness grava a métrica de
+**taxa de FP** (achados reportados que não batem com o esperado) junto de
+cobertura, passos, tempo e nº de chamadas LLM. O dashboard consolida tudo:
+
+```bash
+python -m eval run --suite web --models mock   # grava eval/results/eval_*.json
+python -m eval dashboard                        # gera eval/results/dashboard.html
+```
+
+O HTML é auto-contido (sem CDN/JS) e mostra a evolução de **cobertura** e
+**taxa de FP** por `provider:modelo` — útil para detectar regressão de qualidade
+entre runs. Detalhes das métricas em [eval/README.md](eval/README.md).
 
 ## Roadmap
 
@@ -346,6 +390,7 @@ O plano de evolução por fases (com critérios de aceite e nota de VPS) está e
 - [x] Fase 11 — memória de engajamento (Findings DB), pegada (noise) e engenharia de detecção (`engagement`, `detect`)
 - [x] Fase 12 — tipos customizados + edição de checklist + análise de binário (`types new/add-item/rm-item`, `--type binary`)
 - [x] Fase 13 — ferramentas de mercado (dirsearch/feroxbuster) + wordlists externas (`PENTAGENT_WORDLISTS_DIR`, SecLists)
+- [x] Fase 14 — endurecimento + relatório auditável (evidência bruta P3.2, cadeia de ataque P3.3, CVSS determinístico P3.4, export SARIF/DefectDojo/Faraday P3.5, assinatura P3.6, dashboard do eval P4.1, cache do grafo P4.2, MCP do Burp P4.3) + integrações CLI: cliente MCP genérico P2.1 (`mcp-servers list`), viewer web local P2.3 (`viewer`), escopo por diff de CI/CD P2.4 (`ci`) e modo Reteste P5 (`retest`)
 
 Itens menores: SQL injection explícita no playbook de demo (via HITL de
 payload); mais ferramentas nativas (form/header probe); exportação HTML/PDF;

@@ -12,8 +12,12 @@ from collections import Counter
 from pathlib import Path
 from typing import Optional
 
-from pentagent.memory import PHASES, RunState
+from pentagent.engagements.scope_file import BOX_SOURCE_DECLARED
 from pentagent.knowledge import mitre
+from pentagent.memory import PHASES, RunState
+from pentagent.safety import confidence as evidence_confidence
+from pentagent.safety import cvss as cvss_score
+from pentagent.safety import evidence as evidence_raw
 from pentagent.safety.audit import AuditLog
 from pentagent.tools.spec import noise_of
 
@@ -51,6 +55,19 @@ def generate_report(state: RunState, run_dir: Path,
     if state.scope_deny:
         md.append(f"**Alvos NAO autorizados (denylist):** "
                   f"{', '.join(state.scope_deny)}  ")
+    # Fase 14 / P2.5: modo de teste DECLARADO vs heuristica. Sem esta linha o
+    # relatorio sugeriria um black/gray/white que o operador nunca declarou.
+    if not state.box_mode:
+        md.append("**Modo de teste (box_mode):** nao informado (nada foi "
+                  "declarado pelo operador e nada foi observado no run)  ")
+    elif state.box_mode_source == BOX_SOURCE_DECLARED:
+        md.append(f"**Modo de teste (box_mode):** {state.box_mode} "
+                  "(declarado no escopo)  ")
+    else:
+        md.append(f"**Modo de teste (box_mode):** {state.box_mode} "
+                  "(INFERIDO por heuristica - NAO declarado pelo operador)  ")
+        if state.box_mode_source:
+            md.append(f"<!-- origem box_mode: {state.box_mode_source} -->")
     md.append("")
 
     # ------------------------------------------------------------------ #
@@ -71,6 +88,32 @@ def generate_report(state: RunState, run_dir: Path,
     md.append("")
 
     # ------------------------------------------------------------------ #
+    # Fase 14 / P3.1: confianca DETERMINISTICA por achado. Distingue prova
+    # (captura crua reproduzivel pelo caminho independente P2.3) de alegacao
+    # declarada pelo Synth. Nao e estimativa do LLM - deriva dos sinais ja
+    # registrados no achado; nada aqui PROMOVE um achado.
+    if state.findings:
+        md.append("## Confianca dos Achados")
+        md.append("")
+        _bands = evidence_confidence.bands_summary(state.findings)
+        md.append("Distribuicao por faixa: "
+                  + ", ".join(f"**{b}**: {_bands[b]}"
+                              for b in evidence_confidence.BANDS))
+        md.append("")
+        for _b in evidence_confidence.BANDS:
+            md.append(f"- **{_b}** - {evidence_confidence.BAND_DESC[_b]}")
+        md.append("")
+        md.append(evidence_confidence.markdown_table(state.findings))
+        md.append("")
+        md.append("_Score deterministico (nao e estimativa do LLM). Um achado que o "
+                  "Synth declarou `confirmado` sem passar pelo caminho independe"
+                  "nte de evidencia (P2.3) nunca alcanca a faixa `alta` - e "
+                  "alegacao, nao prova. O score mede a forca da EVIDENCIA "
+                  "disponivel no run, nao a gravidade nem a verdade absoluta do "
+                  "achado._")
+        md.append("")
+
+    # ------------------------------------------------------------------ #
     md.append("## Achados Detalhados")
     if not state.findings:
         md.append("_Nenhum achado._")
@@ -84,6 +127,10 @@ def generate_report(state: RunState, run_dir: Path,
         md.append(f"- **MITRE ATT&CK:** {_tech['technique']} "
                   f"(tatica: {_tech['tactic']}; confianca {_tech['confidence']})  ")
         md.append(f"- **Status de validacao:** {f.status}  ")
+        _conf = evidence_confidence.score_finding(f)
+        md.append(f"- **Confianca:** {_conf.band} ({_conf.score:.2f}) - "
+                  f"{_conf.reason}  ")
+        md.append(cvss_score.markdown_line(f))
         if getattr(f, "verification", ""):
             md.append(f"- **Verificacao (controle x exploit):** {f.verification}")
         md.append("")
@@ -107,6 +154,12 @@ def generate_report(state: RunState, run_dir: Path,
             md.append(ev[:3000] + ("\n...(truncado)" if len(ev) > 3000 else ""))
             md.append("```")
             md.append("")
+        # Fase 14 / P3.2: anexa a evidencia bruta reproduzivel (caminho + SHA-256
+        # + comando de reexecucao). Vazio quando o achado nao passou pelo caminho
+        # independente - nunca inventamos anexo.
+        _ev_sec = evidence_raw.evidence_section(f, run_dir)
+        if _ev_sec:
+            md.append(_ev_sec)
         if f.remediation:
             md.append(f"**Recomendacao:** {f.remediation}")
             md.append("")
@@ -189,10 +242,33 @@ def generate_report(state: RunState, run_dir: Path,
     md.append("")
 
     # ------------------------------------------------------------------ #
+    # Fase 14 / P3.3: narrativa de cadeia de ataque reconstruida do grafo.
+    from pentagent.reporting import attack_chain  # import tardio (evita ciclo)
+    _chain = attack_chain.markdown_section(state)
+    if _chain:
+        md.append(_chain)
+
+    # ------------------------------------------------------------------ #
     # Fase 11: engenharia de deteccao (MITRE -> Sigma/SPL/KQL).
     from pentagent.reporting import detections  # import tardio (evita ciclo)
     md.append(detections.markdown_section(state.findings))
     md.append("")
+
+    # ------------------------------------------------------------------ #
+    # Fase 14 / P3.4: pontuacao CVSS v3.1 BASE deterministica por achado.
+    if state.findings:
+        md.append("## Pontuacao CVSS v3.1 (deterministica)")
+        md.append("")
+        md.append("Vetor e score BASE derivados dos sinais estruturados do achado "
+                  "(categoria/alvo), nao de estimativa do LLM. O operador deve "
+                  "revisar o vetor conforme o contexto real do alvo.")
+        md.append("")
+        md.append(cvss_score.markdown_table(state.findings))
+        _cv = cvss_score.summary(state.findings)
+        md.append("")
+        md.append("Distribuicao por rating: "
+                  + ", ".join(f"{k}={v}" for k, v in _cv.items() if v))
+        md.append("")
 
     # ------------------------------------------------------------------ #
     md.append("## Resumo da Execucao")
@@ -228,6 +304,25 @@ def generate_report(state: RunState, run_dir: Path,
                   f"`{audit.path.name}`)")
         md.append("")
 
+        # -------------------------------------------------------------- #
+        # Fase 14 / P4: ganho de eficiencia (tempo medido vs baseline manual).
+        # Reusa os eventos ja lidos; determinista e sem chamada de LLM.
+        from pentagent.reporting import timing as timing_metrics
+        md.append(timing_metrics.markdown_section(state, events))
+        md.append("")
+
+    # ------------------------------------------------------------------ #
+    # Fase 14 / P3.2: indice de anexos de evidencia bruta (portavel no laudo).
+    _index = evidence_raw.write_index(run_dir, state.findings)
+    if _index:
+        md.append("## Anexos de Evidencia Bruta")
+        md.append("")
+        md.append("As capturas cruas (controle x exploit) de cada achado foram "
+                  "gravadas em disco com SHA-256 conferivel. Indice: "
+                  f"`{Path(_index).relative_to(Path(run_dir))}`. A reproducao por "
+                  "achado esta em \"Achados Detalhados\".")
+        md.append("")
+
     md.append("## Limitacoes")
     md.append("")
     md.append("- Este relatorio foi gerado com apoio de IA agentica e requer "
@@ -235,6 +330,41 @@ def generate_report(state: RunState, run_dir: Path,
     md.append("- Escopo limitado aos alvos autorizados informados; "
               "resultados dependem do numero de passos, do modelo e das ferramentas.")
     md.append("")
+    # ------------------------------------------------------------------ #
+    # Fase 14 / P3.6: assinatura e integridade do pacote de entrega.
+    md.append("## Assinatura e Integridade do Pacote (P3.6)")
+    md.append("")
+    md.append("O relatorio e os entregaveis de maquina anexos (SARIF 2.1.0, "
+              "DefectDojo/Faraday e o indice de evidencia bruta) sao cobertos "
+              "por um manifesto de assinatura `report.signature.json` com "
+              "SHA-256 de cada artefato, timestamp e o **aprovador** que "
+              "emitiu o laudo. Isso vincula o documento entregue ao momento e "
+              "ao responsavel pela emissao (a assinatura e humana; a "
+              "integridade e conferivel).")
+    md.append("")
+    md.append("Revalide a integridade a qualquer momento com:")
+    md.append("")
+    md.append("```bash")
+    md.append("pentagent report --run-dir <dir-do-run> --verify")
+    md.append("```")
+    md.append("")
+    _sig = None
+    try:  # import tardio: evita dependencia circular de pacote
+        from pentagent.reporting import signature as _sigmod
+        _sig = _sigmod.read_signature(run_dir)
+    except Exception:
+        _sig = None
+    if _sig:
+        md.append(f"Manifesto presente: aprovador "
+                  f"**{_sig.get('approver') or '_(nao informado)_'}**, "
+                  f"assinado em {_sig.get('signedAt', '')} "
+                  f"(`{_sig.get('algorithm', '')}`, "
+                  f"{len(_sig.get('artifacts') or [])} artefato(s)).")
+    else:
+        md.append("_Manifesto ainda nao gerado para este run - rode o comando "
+                  "acima com `--approver <nome>` para assinar._")
+    md.append("")
+
     md.append("## Responsabilidade")
     md.append("")
     md.append("O relatorio so deve ser emitido apos revisao humana e validacao "

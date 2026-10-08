@@ -22,6 +22,7 @@ repeticoes e stop conditions a cada passo.
 from __future__ import annotations
 
 import datetime
+import hashlib
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,14 +32,19 @@ from rich.console import Console
 
 from pentagent import config as role_config
 from pentagent.memory import PHASES, Finding, RunState, now_iso
+from pentagent.safety import confidence as evidence_confidence
+from pentagent.safety import cvss as cvss_score
 from pentagent.safety.audit import AuditLog, write_transcript
+from pentagent.safety.evidence import confirm_finding
 from pentagent.safety.guard import BLOCKED, CAUTION, SAFE, Guard
+from pentagent.safety.llm_contract import target_in_scope, tighten_finding
 from pentagent.safety.scope import Scope
+from pentagent.safety.scope_watch import ScopeWatcher
 from pentagent.safety.untrusted import wrap_untrusted
 from pentagent.supervisor import SUPERVISOR_SYSTEM, parse_decision
-from pentagent.verifier import VERIFIER_SYSTEM, evidence_differs, parse_verification
+from pentagent.verifier import VERIFIER_SYSTEM, parse_verification
 from pentagent.executor import (
-    EXECUTOR_SYSTEM, SYNTH_SYSTEM, parse_call, parse_findings,
+    EXECUTOR_SYSTEM, SYNTH_SYSTEM, parse_call, parse_findings_ex,
 )
 from pentagent.tools import catalog_text, dispatch
 from pentagent.tools.base import TYPED_TOOLS, parse_output
@@ -51,6 +57,7 @@ from pentagent.tools.spec import (
 from pentagent.tools.session import SESSION
 from pentagent.knowledge import mitre
 from pentagent.engagements.profiles import Engagement, load_type
+from pentagent.engagements.scope_file import resolve_box_mode
 
 console = Console()
 
@@ -92,6 +99,11 @@ class RunConfig:
     standard: str = ""                 # padrao publico (preenchido pelo tipo)
     scope_deny: List[str] = field(default_factory=list)   # alvos NAO autorizados
     hitl_steps: str = "phase"          # off | phase | item
+    scope_file: str = ""               # arquivo de escopo vigiado no run (P2.1)
+    # Fase 14 / P2.5: modo de teste DECLARADO (black|gray|white). Vazio = nao
+    # declarado -> o run nao inventa um modo; a heuristica legada entra apenas
+    # como pista marcada como `inferido` na auditoria/relatorio.
+    box_mode: str = ""
 
 
 class Orchestrator:
@@ -121,6 +133,16 @@ class Orchestrator:
         self.guard = Guard(self.scope)
         self.audit = AuditLog(self.run_dir)
 
+        # Fase 14 / P2.1: vigia de mudanca de escopo em tempo de execucao.
+        # `_scope_base_entries` guarda as entradas que NAO vieram do arquivo
+        # (ex.: --target do CLI), para que remover um alvo do arquivo realmente
+        # o retire do escopo, sem descartar os alvos passados por linha de
+        # comando.
+        self._scope_watcher: Optional[ScopeWatcher] = None
+        self._scope_base_entries: List[str] = list(cfg.scope_entries)
+        if cfg.scope_file:
+            self._init_scope_watcher(cfg.scope_file)
+
         self.risk_policy = dict(RISK_POLICY_DEFAULT)
         if cfg.mode == "dry":
             self.risk_policy = {"safe": "never", "caution": "never", "blocked": "never"}
@@ -147,6 +169,10 @@ class Orchestrator:
         self.role_meta = _role_meta(self.clients)
         self.approve_all_caution = False
         self._noop_streak = 0  # decisoes seguidas do supervisor sem progresso
+        # Fase 14 / P2.2: quantas sinteses tiveram parsing degradado no run.
+        self._synth_degraded = 0
+        # Fase 14 / P2.4: quantos itens do Synth precisaram de aperto de schema
+        self._schema_tightened = 0
         self._verified_ids = set()  # achados ja submetidos a verificacao pareada
         # Fase 10: controle dos portoes de validacao humana (HITL).
         self._entered_phases = set()   # fases ja liberadas pelo operador
@@ -165,6 +191,7 @@ class Orchestrator:
             checklist=checklist, scope_deny=list(cfg.scope_deny or []),
         )
         self.state = state
+        self._init_box_mode()
         state.save(self._state_path())
         self.audit.lifecycle("run criado", targets=cfg.targets, scope=cfg.scope_entries,
                              provider=cfg.provider, model=cfg.model, mode=cfg.mode,
@@ -172,11 +199,149 @@ class Orchestrator:
                              engagement=cfg.engagement or "",
                              standard=cfg.standard or "",
                              scope_deny=list(cfg.scope_deny or []),
-                             hitl_steps=cfg.hitl_steps)
+                             hitl_steps=cfg.hitl_steps,
+                             box_mode=state.box_mode or "(nao informado)",
+                             box_mode_source=state.box_mode_source or "")
+
+    # ---------------- Fase 14 / P2.5: modo de teste (box_mode) -------- #
+    def _init_box_mode(self) -> None:
+        """Fixa o modo de teste do run. O DECLARADO tem precedencia.
+
+        O modo apenas DESCREVE o contexto do engajamento: ele nao relaxa
+        guard, escopo, HITL nem kill switch (um run declarado `white`
+        continua passando pelas mesmas guardrails). Passa pelo AuditLog.log,
+        entao a redacao do P1.1 vale; e so um rotulo curto do operador, sem
+        nenhum texto do alvo (P1.4).
+        """
+        mode, source = resolve_box_mode(self.cfg.box_mode, credentials=0)
+        self.state.box_mode = mode
+        self.state.box_mode_source = source
+        self.audit.box_mode(mode=mode, source=source,
+                            declared=self.cfg.box_mode or "",
+                            scope_file=self.cfg.scope_file or "")
+        if not mode:
+            console.print(
+                "[dim]modo de teste (box_mode) nao declarado no escopo - o "
+                "relatorio vai indicar 'nao informado' em vez de inferir "
+                "black/gray/white[/dim]")
+
+    def _finalize_box_mode(self) -> None:
+        """Resolve o modo pendente no fim do run, marcando a heuristica.
+
+        Se o escopo declarou `box_mode`, nada muda (declarado vence sempre).
+        Senao, credenciais observadas viram uma PISTA (`inferido`), nunca um
+        fato - e a pista fica registrada na trilha de auditoria.
+        """
+        if self.state.box_mode:
+            return
+        creds = len(getattr(self.state.graph, "credentials", []) or [])
+        mode, source = resolve_box_mode(self.cfg.box_mode, credentials=creds)
+        if not mode:
+            return
+        self.state.box_mode = mode
+        self.state.box_mode_source = source
+        self.audit.box_mode(mode=mode, source=source, declared="",
+                            credentials=creds,
+                            scope_file=self.cfg.scope_file or "")
 
     # ------------------------------------------------------------------ #
     def _state_path(self) -> Path:
         return self.run_dir / "state.json"
+
+    # ---------------- Fase 14 / P2.1: escopo em tempo real ----------- #
+    def _init_scope_watcher(self, path: str) -> None:
+        """Liga a vigilancia do arquivo de escopo deste run (P2.1).
+
+        Nao ha conflito com o guardrail de escopo: o watcher apenas OBSERVA o
+        arquivo escrito pelo operador humano; a aplicacao da mudanca continua
+        deterministica (Scope/Guard), com denylist tendo precedencia.
+        """
+        watcher = ScopeWatcher(path)
+        self._scope_watcher = watcher
+        snap = watcher.snapshot
+        if snap is None:
+            # arquivo ilegivel/ausente no inicio: vigia, mas nao afirma escopo
+            self.audit.log("scope_watch", scope_file=str(path),
+                           status="invalido",
+                           parse_error=watcher.parse_error)
+            console.print("  [yellow]escopo nao vigiado: "
+                          f"{watcher.parse_error}[/yellow]")
+            self._scope_watcher = None
+            return
+        # entradas que NAO vieram do arquivo (ex.: --target do CLI) permanecem
+        # autorizadas; entradas do arquivo seguem a versao mais recente dele.
+        from_file = set(snap.authorized)
+        self._scope_base_entries = [e for e in self.cfg.scope_entries
+                                    if e not in from_file]
+        self.audit.log("scope_watch", scope_file=str(path),
+                       status="vigiando", sha256=watcher.sha256,
+                       actor=watcher.actor, actor_source=watcher.actor_source,
+                       authorized=list(snap.authorized),
+                       out_of_scope=list(snap.out_of_scope))
+
+    def _poll_scope_changes(self) -> None:
+        """Detecta e aplica mudancas do arquivo de escopo durante o run.
+
+        Fluxo deterministico:
+          1. mudanca detectada -> evento `scope_change` (ts + diff + ator);
+          2. arquivo ausente/ilegivel -> escopo anterior mantido (fail-closed);
+          3. ampliacao com HITL ativo -> exige portao humano;
+          4. aplicado -> Scope/Guard reconstruidos e state.json atualizado.
+        """
+        watcher = self._scope_watcher
+        if watcher is None:
+            return
+        change = watcher.poll()
+        if change is None:
+            return
+
+        self.audit.scope_change(**change.as_event())
+        console.print(f"[yellow]mudanca de escopo detectada:[/yellow] "
+                      f"{change.summary()}")
+
+        if change.deleted or change.parse_error:
+            self.audit.lifecycle(
+                "mudanca de escopo NAO aplicada (arquivo ausente ou ilegivel): "
+                "escopo anterior mantido", scope_file=change.path,
+                direction=change.direction)
+            console.print("  [dim]escopo anterior mantido (arquivo ausente/"
+                          "ilegivel)[/dim]")
+            return
+
+        if change.direction in ("widen", "mixed") and self._hitl_active():
+            what = (f"escopo AMPLIADO em tempo de execucao por {change.actor} "
+                    f"({change.actor_source}): {change.summary()}")
+            if not self._ask_gate("scope_change", change.direction, what):
+                self.audit.log("scope_change_rejected", scope_file=change.path,
+                               direction=change.direction, actor=change.actor,
+                               actor_source=change.actor_source,
+                               diff=change.summary(), applied=False)
+                console.print("  [red]ampliacao recusada pelo operador - "
+                              "escopo anterior mantido[/red]")
+                return
+
+        self._apply_scope_change(change)
+
+    def _apply_scope_change(self, change) -> None:
+        """Reconstroi Scope/Guard com a versao mais recente do arquivo."""
+        snap = self._scope_watcher.snapshot if self._scope_watcher else None
+        if snap is None:
+            return
+        entries = list(dict.fromkeys(self._scope_base_entries
+                                     + list(snap.authorized)))
+        deny = list(snap.out_of_scope)
+        self.scope = Scope(entries, deny)
+        self.guard = Guard(self.scope)
+        self.state.scope = entries
+        self.state.scope_deny = deny
+        self.state.save(self._state_path())
+        self.audit.log("scope_change_applied", scope_file=change.path,
+                       direction=change.direction, actor=change.actor,
+                       actor_source=change.actor_source,
+                       sha256=change.sha_after, authorized=entries,
+                       out_of_scope=deny)
+        console.print(f"  [dim]escopo efetivo atualizado: {len(entries)} "
+                      f"autorizado(s), {len(deny)} negado(s)[/dim]")
 
     # ------------------------------------------------------------------ #
     def run(self) -> RunState:
@@ -202,12 +367,16 @@ class Orchestrator:
 
         try:
             while self.state.steps_done < self.cfg.max_steps and not self.state.done:
+                # P2.1: qualquer edicao do scope.yaml durante o run e auditada
+                # (antes e depois do passo, para pegar mudancas em comando longo).
+                self._poll_scope_changes()
                 if Guard.check_kill_switch(self.run_dir):
                     self.state.stop_reason = "kill switch acionado (arquivo kill.flag)"
                     self.audit.lifecycle("kill switch")
                     console.print("[red]KILL SWITCH acionado - encerrando[/red]")
                     break
                 self._step()
+                self._poll_scope_changes()
         except KeyboardInterrupt:
             console.print("\n[yellow]interrompido pelo operador (Ctrl+C)[/yellow]")
             self.state.stop_reason = "interrompido pelo operador (Ctrl+C)"
@@ -220,8 +389,23 @@ class Orchestrator:
         self._synthesize(force=False)
         self.state.done = True
         self.state.save(self._state_path())
+        if self._synth_degraded:
+            console.print(
+                f"[yellow]ATENCAO: {self._synth_degraded} sintese(s) com parsing "
+                f"degradado neste run - os achados podem estar SUBESTIMADOS "
+                f"(ver evento synth_parse_degraded no audit.jsonl)[/yellow]")
+        self._finalize_box_mode()
+        # Fase 14 / P3.1: fixa o score de confianca no estado e na trilha antes
+        # de encerrar, para o relatorio (e a reconferencia posterior) partirem
+        # dos mesmos numeros gravados no run.
+        self._refresh_confidence()
+        self._audit_confidence(step_no=self.state.steps_done)
+        self.state.save(self._state_path())
         self.audit.lifecycle("run finalizado", stop_reason=self.state.stop_reason,
-                             findings=len(self.state.findings))
+                             findings=len(self.state.findings),
+                             synth_parse_degraded=self._synth_degraded,
+                             box_mode=self.state.box_mode or "(nao informado)",
+                             box_mode_source=self.state.box_mode_source or "")
         return self.state
 
     # ---------------- Fase 10: validacao humana (HITL) ---------------- #
@@ -554,8 +738,11 @@ class Orchestrator:
         result = dispatch(call.command, run_dir=self.run_dir,
                           timeout=self.cfg.timeout_cmd,
                           argv=(call.argv or None))
+        # Fase 14 / P4: registra a fase junto ao comando executado para a
+        # metrica de tempo agregar por fase/tarefa de forma deterministica.
         self.audit.executed(step_no, call.command, result.exit_code,
-                            round(result.duration_s, 2), len(result.output))
+                            round(result.duration_s, 2), len(result.output),
+                            phase=phase)
         write_transcript(self.run_dir, f"{step_no}-saida",
                          f"SAIDA: {call.command}", result.output[:8000])
 
@@ -607,10 +794,10 @@ class Orchestrator:
     def _controller_fallback(self, step_no: int) -> None:
         """Stall guard deterministico: o controller assume a tarefa.
 
-        Disparado apos >= 3 decisoes consecutivas do supervisor sem progresso
-        (p.ex. modelos pequenos que repetem update_findings). Executa uma
-        tarefa padrao SAFE diretamente, sem chamada a LLM, garantindo que o
-        run sempre produza observacao util.
+        Disparado apos 3 ou mais decisoes consecutivas do supervisor sem
+        progresso (p.ex. modelos pequenos que repetem update_findings).
+        Executa uma tarefa padrao SAFE diretamente, sem chamada a LLM,
+        garantindo que o run sempre produza observacao util.
         """
         self._noop_streak = 0
         target = self.state.targets[0] if self.state.targets else ""
@@ -643,7 +830,8 @@ class Orchestrator:
             result = dispatch(command, run_dir=self.run_dir,
                               timeout=self.cfg.timeout_cmd)
             self.audit.executed(step_no, command, result.exit_code,
-                                round(result.duration_s, 2), len(result.output))
+                                round(result.duration_s, 2), len(result.output),
+                                phase=phase)
             write_transcript(self.run_dir, f"{step_no}-saida",
                              f"SAIDA: {command}", result.output[:8000])
             status = "ok"
@@ -670,19 +858,21 @@ class Orchestrator:
     def _guarded_execute(self, step_no: int, command: str) -> dict:
         """Executa UM comando pelo mesmo caminho seguro do loop principal.
 
-        Retorna {"status", "output", "ran", "reason"}. Respeita o modo dry e a
-        politica de risco/aprovacao. Usado pela verificacao pareada (Fase 2).
+        Retorna {"status", "output", "ran", "reason", "command"}. Respeita o modo
+        dry e a politica de risco/aprovacao. Usado pela verificacao pareada
+        (Fase 2); o campo "command" acompanha o resultado para que a captura de
+        evidencia (P2.3) registre o comando exato de cada lado do contraste.
         """
         g = self.guard.evaluate(command)
         if g.verdict == BLOCKED:
             self.audit.guard(step_no, command, g.verdict, g.reason, False)
             return {"status": "bloqueado", "output": f"guard: {g.reason}",
-                    "ran": False, "reason": g.reason}
+                    "ran": False, "reason": g.reason, "command": command}
         if self.cfg.mode == "dry":
             self.audit.guard(step_no, command, "DRY",
                              g.reason + " | modo dry: execucao suprimida", False)
             return {"status": "dry_run", "output": g.reason, "ran": False,
-                    "reason": g.reason}
+                    "reason": g.reason, "command": command}
         approved = Guard.request_approval(
             command, g,
             {"safe": "auto",
@@ -694,10 +884,12 @@ class Orchestrator:
         self.audit.guard(step_no, command, g.verdict, g.reason, approved)
         if not approved:
             return {"status": "bloqueado", "output": f"guard: {g.reason}",
-                    "ran": False, "reason": g.reason}
+                    "ran": False, "reason": g.reason, "command": command}
         result = dispatch(command, run_dir=self.run_dir, timeout=self.cfg.timeout_cmd)
+        # _guarded_execute e usado pela verificacao pareada (Fase 2) - fase `verify`.
         self.audit.executed(step_no, command, result.exit_code,
-                            round(result.duration_s, 2), len(result.output))
+                            round(result.duration_s, 2), len(result.output),
+                            phase="verify")
         write_transcript(self.run_dir, f"{step_no}-verify",
                          f"VERIFICACAO: {command}", result.output[:8000])
         status = "ok"
@@ -706,7 +898,7 @@ class Orchestrator:
         elif result.exit_code not in (0, None):
             status = "falha"
         return {"status": status, "output": result.output, "ran": True,
-                "reason": ""}
+                "reason": "", "command": command}
 
     # ------------------------------------------------------------------ #
     def _verify_findings(self, step_no: int, max_findings: int = 3) -> None:
@@ -714,8 +906,16 @@ class Orchestrator:
 
         Para cada achado candidato ainda nao submetido, o VERIFICADOR propoe um
         par controle x exploit; o controller executa os dois pelo Guard e,
-        deterministicamente, promove o achado a 'confirmado' somente quando o
-        exploit respondeu com sucesso E a saida difere do controle.
+        deterministicamente, promove o achado a 'confirmado' somente quando DOIS
+        sinais independentes concordam (Fase 14 / P2.3):
+
+          1. contraste BRUTO material entre as duas capturas cruas (diff proprio,
+             sem reusar o parser do Synth);
+          2. ancoragem textual da evidencia alegada pelo Synth na captura bruta
+             do exploit (fail-closed: so bloqueia, nunca confirma).
+
+        As capturas cruas vao para runs/<run>/evidence/<achado>/ com SHA-256 no
+        manifesto, de modo que a promocao seja reconferivel depois.
         """
         candidates = [f for f in self.state.findings
                       if f.status != "confirmado"
@@ -772,14 +972,33 @@ class Orchestrator:
                     f"(controle={ctrl.get('status')}, exploit={exp.get('status')})"
                 )
             else:
-                differs, motivo = evidence_differs(ctrl, exp)
-                if differs:
+                conf = confirm_finding(self.run_dir, f.id, f.evidence or "",
+                                       ctrl, exp)
+                if conf.exploit:
+                    f.evidence_raw_path = conf.exploit.path
+                    f.evidence_sha256 = conf.exploit.sha256
+                if conf.control:
+                    f.evidence_control_path = conf.control.path
+                f.evidence_support = conf.support.reason if conf.support else ""
+                # Fase 14 / P3.1: grava os SINAIS do caminho independente de
+                # forma estruturada (numeros), para o score de confianca ser
+                # deterministico e independente do parser/texto do Synth.
+                f.evidence_verified = True
+                f.evidence_support_ratio = float(
+                    getattr(conf.support, "ratio", 0.0) or 0.0)
+                f.evidence_diff_added = int(
+                    getattr(conf.diff, "added_lines", 0) or 0)
+                f.evidence_diff_removed = int(
+                    getattr(conf.diff, "removed_lines", 0) or 0)
+                f.evidence_diff_similarity = float(
+                    getattr(conf.diff, "similarity", 1.0) or 1.0)
+                self._audit_verify_evidence(step_no, f, conf)
+                if conf.confirmed:
                     f.status = "confirmado"
-                    f.verification = ("CONFIRMADO por contraste controle/exploit: "
-                                      + motivo)
+                    f.verification = conf.reason
                 else:
                     f.status = "candidato"
-                    f.verification = "mantido como candidato: " + motivo
+                    f.verification = "mantido como candidato: " + conf.reason
             console.print(f"    -> {f.id} status={f.status} "
                           f"({f.verification[:80]})")
             self.state.add_history(
@@ -789,6 +1008,9 @@ class Orchestrator:
                 f"exploit: {plan.exploit_command}\n"
                 f"resultado: {f.verification}")
 
+        # Fase 14 / P3.1: recalcula a confianca de TODOS os achados (os recem
+        # verificados mudaram de sinais; os demais mantem o valor anterior).
+        self._refresh_confidence()
         if "verify" in self.state.phase_status:
             self.state.phase_status["verify"] = "em_progresso"
         self._advance_item("verify")
@@ -823,23 +1045,41 @@ class Orchestrator:
         except Exception as e:
             console.print(f"[yellow]sintese falhou: {e}[/yellow]")
             return
-        items = parse_findings(raw)
+        # Fase 14 / P2.2: parsing com diagnostico. Uma falha de extragao NAO
+        # pode parecer "nenhum achado": ela vira evento `synth_parse_degraded`
+        # na trilha de auditoria (com hash do texto cru para correlacao com o
+        # transcript) e um aviso visivel no console.
+        report = parse_findings_ex(raw)
+        if report.degraded:
+            self._synth_degraded += 1
+            self._audit_synth_degraded(report, raw)
+        # Fase 14 / P2.4: o JSON do Synth passa pelo contrato (allowlist de
+        # chaves, enum de severidade/status/fase, cap de tamanho). Nada e
+        # aceito "como veio": o desvio vira evento `schema_tightened` em vez de
+        # entrar silenciosamente no estado. Achado cujo alvo declarado esta
+        # fora do escopo e marcado (o Guard continua sendo quem executa/não executa).
         new = []
-        for i, it in enumerate(items):
-            if not isinstance(it, dict):
+        for it in report.findings:
+            dados, notas = tighten_finding(it)
+            if not dados:
                 continue
+            if notas:
+                self._schema_tightened += 1
+                self._audit_schema_tightened(dados['title'], notas)
+            if not target_in_scope(dados.get("target", ""), self.state.scope):
+                self._audit_target_out_of_scope(dados.get("title", ""), dados.get("target", ""))
             new.append(Finding(
                 id="",  # atribuido apos a mesclagem (ver renumber_findings)
-                title=str(it.get("title", "")).strip() or "(sem titulo)",
-                severity=str(it.get("severity", "Info")).title().strip() or "Info",
-                target=str(it.get("target", "")).strip(),
-                phase=str(it.get("phase", "")).strip(),
-                description=str(it.get("description", "")).strip(),
-                evidence=str(it.get("evidence", "")).strip()[:4000],
-                remediation=str(it.get("remediation", "")).strip(),
-                status=str(it.get("status", "candidato")).strip().lower() or "candidato",
-                category=str(it.get("category", "")).strip(),
-                parameter=str(it.get("parameter", "")).strip(),
+                title=dados["title"] or "(sem titulo)",
+                severity=dados["severity"],
+                target=dados["target"],
+                phase=dados["phase"],
+                description=dados["description"],
+                evidence=dados["evidence"],
+                remediation=dados["remediation"],
+                status=dados["status"],
+                category=dados["category"],
+                parameter=dados["parameter"],
             ))
         added = self.state.merge_findings(new)
         self.state.renumber_findings()
@@ -851,6 +1091,114 @@ class Orchestrator:
             self.audit.finding(f.id, f.title, f.severity,
                                technique=tech["technique_id"])
         write_transcript(self.run_dir, "sintese", "SINTETIZADOR", raw[:8000])
+        if report.degraded:
+            console.print(
+                f"  [bold yellow]sintese DEGRADADA:[/bold yellow] "
+                f"resposta do sintetizador nao foi extraida ({report.reason}); "
+                f"o total de achados NAO representa 'nenhum achado'. "
+                f"evento synth_parse_degraded registrado no audit.jsonl")
         console.print(f"  [bold]sintese:[/bold] {added} novo(s) achado(s) "
                       f"(total {len(self.state.findings)})")
+        # Fase 14 / P3.1: achados recem-sintetizados nascem sem caminho de
+        # evidencia - o score marca isso (nenhum comeca com confianca alta).
+        self._refresh_confidence()
         self.state.save(self._state_path())
+
+    def _refresh_confidence(self) -> None:
+        """Recalcula e grava o score de confianca (P3.1) em todos os achados.
+
+        Deterministico (nao chama LLM): deriva dos sinais ja registrados no
+        achado (caminho de evidencia P2.3 + status). Um achado que o Synth
+        declarou `confirmado` sem passar pelo caminho independente nunca alcanca
+        a faixa `alta` - e isso que distingue prova de alegacao no relatorio.
+        """
+        evidence_confidence.apply(self.state.findings)
+        # Fase 14 / P3.4: CVSS v3.1 base deterministico (nao e estimativa do LLM).
+        cvss_score.apply(self.state.findings)
+
+    def _audit_confidence(self, step_no: int = 0) -> None:
+        """Registra o score/faixa/origem de confianca de cada achado (P3.1).
+
+        Conflito com o P1.4: entram apenas numeros e rotulos curtos - nenhum
+        texto do alvo. Conflito com o P1.1: passa pelo AuditLog.log, logo a
+        redacao segue valendo. Conflito com o P1.2/P1.3: evento so relata;
+        nao dispara execucao nenhuma.
+        """
+        for f in self.state.findings:
+            conf = evidence_confidence.score_finding(f)
+            self.audit.confidence(
+                finding=f.id, score=conf.score, band=conf.band,
+                reason=conf.reason, verified=bool(f.evidence_verified),
+                support_ratio=float(f.evidence_support_ratio or 0.0),
+                diff_added=int(f.evidence_diff_added or 0),
+                diff_removed=int(f.evidence_diff_removed or 0),
+                status=f.status, step=step_no)
+
+    def _audit_verify_evidence(self, step_no: int, finding, conf) -> None:
+        """Registra o evento P2.3 (decisao do caminho independente de evidencia).
+
+        Conflito com o P1.4: o texto cru do alvo nao entra na trilha; ficam os
+        hashes e os caminhos das capturas em disco (reconferiveis). Conflito com
+        o P1.1: o evento passa pelo AuditLog.log, logo a redacao segue valendo.
+        Conflito com o P1.2/P1.3 (execucao): nenhuma execucao nova e disparada
+        aqui - o evento apenas relata o que ja passou pelo Guard.
+        """
+        diff = conf.diff or {}
+        support = conf.support or {}
+        self.audit.verify_evidence(
+            finding=finding.id,
+            confirmed=bool(conf.confirmed),
+            verdict=conf.verdict,
+            reason=conf.reason,
+            control_path=getattr(conf.control, "path", "") if conf.control else "",
+            exploit_path=getattr(conf.exploit, "path", "") if conf.exploit else "",
+            control_sha256=(conf.control.sha256 if conf.control else ""),
+            exploit_sha256=(conf.exploit.sha256 if conf.exploit else ""),
+            similarity=getattr(diff, "similarity", 1.0),
+            added_lines=getattr(diff, "added_lines", 0),
+            removed_lines=getattr(diff, "removed_lines", 0),
+            support_total=getattr(support, "total", 0),
+            support_matched=getattr(support, "matched", 0),
+            support_ratio=getattr(support, "ratio", 0.0),
+            step=step_no,
+        )
+
+    def _audit_schema_tightened(self, title: str, notas) -> None:
+        """Registra o evento P2.4 (item do Synth apertado ao contrato).
+
+        Conflito com o P1.4: as notas carregam apenas rotulos curtos de campo e
+        trechos ja truncados em 40 chars - nunca o texto cru do alvo inteiro.
+        Conflito com o P1.1: passa pelo AuditLog.log, logo a redacao segue
+        valendo. Conflito com o P1.2/P1.3: evento so relata; nao executa nada.
+        """
+        self.audit.schema_tightened(
+            stage="synth", title=title, notes=notas,
+            occurrences=self._schema_tightened)
+
+    def _audit_target_out_of_scope(self, title: str, target: str) -> None:
+        """Marca achado cujo `target` o Synth declarou fora do escopo (P2.4).
+
+        O Guard continua sendo a autoridade sobre execucao; este evento existe
+        para o achado nao aparecer no relatorio como se fosse do alvo autorizado.
+        """
+        self.audit.finding_target_out_of_scope(
+            title=title, target=target, scope=list(self.state.scope or []))
+
+    def _audit_synth_degraded(self, report, raw: str) -> None:
+        """Registra o evento P2.2 (parser degradado do sintetizador).
+
+        Conflito com o P1.4 resolvido: nada do texto cru vai para a trilha (ele
+        deriva de saida do alvo, dado nao confiavel); fica apenas o SHA-256 para
+        correlacao com o transcript.log. Conflito com o P1.1: o evento passa
+        pelo AuditLog.log, logo a redacao de credenciais continua valendo.
+        """
+        self.audit.synth_parse_degraded(
+            reason=report.reason,
+            stage="synth",
+            raw_chars=report.raw_chars,
+            raw_sha256=hashlib.sha256((raw or "").encode("utf-8")).hexdigest(),
+            items_found=report.items_found,
+            items_descartados=report.items_descartados,
+            json_error=report.json_error,
+            occurrences=self._synth_degraded,
+        )

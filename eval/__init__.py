@@ -11,9 +11,10 @@ Uso rapido:
   python -m eval list
   python -m eval run --suite web --models mock
   python -m eval run --suite web --models ollama:llama3.2 --models openai:gpt-4o
+  python -m eval dashboard      # dashboard HTML dos resultados
 
 Ver ``eval/README.md`` para detalhes.
 """
 from __future__ import annotations
 
-__all__ = ["suites", "harness", "run"]
+__all__ = ["suites", "harness", "run", "dashboard"]

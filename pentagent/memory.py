@@ -52,6 +52,34 @@ class Finding:
     # Fase 4: chaves de deduplicacao estruturada (tipo/alvo/parametro).
     category: str = ""
     parameter: str = ""
+    # Fase 14 / P2.3: caminho da captura BRUTA (fora de qualquer parser) e
+    # SHA-256 do texto observado no lado exploit, alem do resumo da ancoragem
+    # textual da evidencia alegada pelo Synth. Vazio = achado nunca passou pelo
+    # caminho independente de evidencia.
+    evidence_raw_path: str = ""
+    evidence_sha256: str = ""
+    evidence_support: str = ""
+    evidence_control_path: str = ""
+    # Fase 14 / P3.1: sinais ESTRUTURADOS do caminho de evidencia (P2.3) usados
+    # pelo score deterministico de confianca. `evidence_verified` diz se o
+    # achado passou pelo caminho INDEPENDENTE do Verifier (nao se o Synth
+    # escreveu 'confirmado' no JSON). Guardar numeros em vez de reparsear texto
+    # mantem o score reproduzivel e independente do parser do Synth.
+    evidence_verified: bool = False
+    evidence_support_ratio: float = 0.0
+    evidence_diff_added: int = 0
+    evidence_diff_removed: int = 0
+    evidence_diff_similarity: float = 1.0
+    # Fase 14 / P3.1: score de confianca (0..1), faixa e motivo - calculados
+    # deterministicamente a partir dos sinais acima (nao estimados pelo LLM).
+    confidence: float = 0.0
+    confidence_band: str = ""
+    confidence_reason: str = ""
+    # Fase 14 / P3.4: metrica CVSS v3.1 BASE derivada deterministicamente dos
+    # sinais estruturados do achado (categoria/alvo), nao do texto livre do LLM.
+    cvss_vector: str = ""
+    cvss_score: float = 0.0
+    cvss_severity: str = ""
 
     def to_dict(self) -> dict:
         return self.__dict__.copy()
@@ -72,6 +100,21 @@ class Finding:
             verification=d.get("verification", ""),
             category=d.get("category", ""),
             parameter=d.get("parameter", ""),
+            evidence_raw_path=d.get("evidence_raw_path", ""),
+            evidence_sha256=d.get("evidence_sha256", ""),
+            evidence_support=d.get("evidence_support", ""),
+            evidence_control_path=d.get("evidence_control_path", ""),
+            evidence_verified=d.get("evidence_verified", False),
+            evidence_support_ratio=d.get("evidence_support_ratio", 0.0),
+            evidence_diff_added=d.get("evidence_diff_added", 0),
+            evidence_diff_removed=d.get("evidence_diff_removed", 0),
+            evidence_diff_similarity=d.get("evidence_diff_similarity", 1.0),
+            confidence=d.get("confidence", 0.0),
+            confidence_band=d.get("confidence_band", ""),
+            confidence_reason=d.get("confidence_reason", ""),
+            cvss_vector=d.get("cvss_vector", ""),
+            cvss_score=d.get("cvss_score", 0.0),
+            cvss_severity=d.get("cvss_severity", ""),
         )
 
 
@@ -103,6 +146,11 @@ class RunState:
     gates: List[dict] = field(default_factory=list)
     current_item: str = ""
     scope_deny: List[str] = field(default_factory=list)
+    # Fase 14 / P2.5: modo de teste (black|gray|white). `box_mode_source`
+    # distingue o modo DECLARADO no escopo do INFERIDO por heuristica - o
+    # relatorio nao pode apresentar a heuristica como se fosse declaracao.
+    box_mode: str = ""
+    box_mode_source: str = ""
 
     # ------------------------------------------------------------------ #
     def to_dict(self) -> dict:
@@ -131,6 +179,8 @@ class RunState:
             "gates": self.gates,
             "current_item": self.current_item,
             "scope_deny": self.scope_deny,
+            "box_mode": self.box_mode,
+            "box_mode_source": self.box_mode_source,
         }
 
     def save(self, path: Path) -> None:
@@ -171,6 +221,8 @@ class RunState:
             gates=d.get("gates", []),
             current_item=d.get("current_item", ""),
             scope_deny=d.get("scope_deny", []),
+            box_mode=d.get("box_mode", ""),
+            box_mode_source=d.get("box_mode_source", ""),
         )
 
     # ------------------------------------------------------------------ #

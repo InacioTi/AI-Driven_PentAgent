@@ -47,6 +47,15 @@ class TargetGraph:
     sessions: Dict[str, dict] = field(default_factory=dict)     # target -> {cookies{}, headers{}, source}
     vulns: List[dict] = field(default_factory=list)             # {id, target, category, parameter, title, technique}
     edges: List[dict] = field(default_factory=list)             # {src, dst, kind}
+    # Fase 14 / P4.2: cache do resumo entre decisoes do Supervisor. `_version`
+    # incrementa a cada MUTACAO do grafo; o resumo so e recalculado quando a
+    # versao ou a chave (fase, max_items) muda. Nao entra em to_dict/from_dict.
+    _version: int = 0
+    _summary_cache: dict = field(default_factory=dict)
+
+    def _bump(self) -> None:
+        """Invalida o cache do resumo (chamado por toda mutacao do grafo)."""
+        self._version += 1
 
     # ------------------------------------------------------------------ #
     # Ingestao de saidas estruturadas (Fase 3 -> Fase 4)
@@ -59,6 +68,7 @@ class TargetGraph:
                  "credentials": 0}
         if not isinstance(parsed, dict):
             return added
+        self._bump()
         from pentagent.tools.spec import canonical_tool  # lazy: evita ciclo
         tool = canonical_tool(tool)
         if tool == "nmap_scan":
@@ -123,6 +133,7 @@ class TargetGraph:
         return out
 
     def _add_port(self, node: dict, port: dict) -> bool:
+        self._bump()
         key = (port.get("port"), port.get("proto"))
         for existing in node["ports"]:
             if (existing.get("port"), existing.get("proto")) == key:
@@ -136,6 +147,7 @@ class TargetGraph:
 
     def _add_endpoint(self, url: str, status: Optional[int] = None,
                       method: str = "GET") -> None:
+        self._bump()
         node = self.endpoints.setdefault(
             url, {"url": url, "status": None, "method": method, "sources": []})
         if status is not None:
@@ -147,6 +159,7 @@ class TargetGraph:
     # Credenciais / sessoes (Fase 6 usa; log aqui desde ja)
     def add_credential(self, username: str, secret: str, target: str = "",
                        source: str = "auth_login") -> dict:
+        self._bump()
         cred = {"username": username, "secret": secret, "target": target,
                 "source": source}
         if not any(c["username"] == username and c["target"] == target
@@ -158,6 +171,7 @@ class TargetGraph:
 
     def add_session(self, target: str, cookies: Optional[dict] = None,
                     headers: Optional[dict] = None, source: str = "auth_login") -> dict:
+        self._bump()
         # chave canonica por ORIGEM (cookies valem para todo o host:porta)
         key = _origin(target) or target
         node = self.sessions.setdefault(key, {"cookies": {}, "headers": {},
@@ -181,6 +195,7 @@ class TargetGraph:
     # Vulnerabilidades + arestas
     def sync_vuln(self, fid: str, target: str, title: str, category: str = "",
                   parameter: str = "", technique: str = "") -> None:
+        self._bump()
         for v in self.vulns:
             if v["id"] == fid:
                 v.update({"target": target, "title": title,
@@ -194,6 +209,7 @@ class TargetGraph:
             self._link(target, f"vuln:{fid}", "exposes")
 
     def _link(self, src: str, dst: str, kind: str) -> None:
+        self._bump()
         edge = {"src": src, "dst": dst, "kind": kind}
         if edge not in self.edges:
             self.edges.append(edge)
@@ -215,7 +231,23 @@ class TargetGraph:
 
     # ------------------------------------------------------------------ #
     def summary(self, phase: str = "", max_items: int = 12) -> str:
-        """Resumo compacto e RELEVANCE-AWARE do grafo para o prompt."""
+        """Resumo compacto e RELEVANCE-AWARE do grafo para o prompt.
+
+        Fase 14 / P4.2: memoizado por (versao, fase, max_items). O Supervisor
+        chama `summary()` a cada passo; sem cache o resumo seria reconstruido a
+        partir do mesmo grafo repetidamente. A versao so muda quando o grafo muda,
+        entao uma decisao sobre um grafo inalterado reaproveita o texto.
+        """
+        cache_key = (self._version, (phase or "").strip(), max_items)
+        cached = self._summary_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        result = self._render_summary(phase, max_items)
+        # mantem apenas a ultima versao em cache (evita crescimento ilimitado)
+        self._summary_cache = {cache_key: result}
+        return result
+
+    def _render_summary(self, phase: str = "", max_items: int = 12) -> str:
         focus = _PHASE_FOCUS.get((phase or "").strip(), ())
         lines: List[str] = []
         if "assets" in focus or not focus:

@@ -60,6 +60,9 @@ _CAUTION_PATTERNS = [
     r"\bnikto\b",
     r"\bauth_login\b",
     r"\bbrowser_login\b",                                  # submissao de credenciais
+    # Fase 14 / P4.3: MCP do Burp - apenas as acoes que ENVIAM trafego novo sao
+    # CAUTION; leitura do Proxy/Scanner (issues/history/tools) permanece SAFE.
+    r"\bburp_mcp\b\s+action\s*=\s*(request|repeater|scan|collaborator)",
     r"\b\d{3,}\s*(?=\s*(?:-t|-p))|\b-t\s*(5[1-9]|[6-9]\d)\b",  # paralelismo alto
 ]
 

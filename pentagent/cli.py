@@ -10,6 +10,10 @@ Comandos:
   scope   - valida um arquivo de escopo estruturado (authorized/out_of_scope)
   engagement - banco persistente por engajamento (findings/hosts/creds/handoff)
   detect  - gera regras de deteccao (Sigma/SPL/KQL) a partir dos achados
+  viewer  - viewer local read-only dos runs (Fase 14 / P2.3)
+  ci      - escopo de CI/CD derivado do diff (Fase 14 / P2.4)
+  retest  - reexecuta achados de um laudo anterior (Fase 14 / P5)
+  mcp-servers - lista os servidores MCP configurados (Fase 14 / P2.1)
 """
 from __future__ import annotations
 
@@ -20,6 +24,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import List
 
 import httpx
 from rich.console import Console
@@ -49,6 +54,46 @@ from pentagent.safety.scope import Scope
 
 console = Console()
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+# --------------------------------------------------------------------------- #
+# Fase 14 / P3.5 + P3.6: entregaveis de maquina e assinatura do laudo.
+def _finalize_deliverables(state, run_dir, audit=None, export=True,
+                           approver: str = "", sign_key: str = "") -> dict:
+    """Exporta formatos de plataforma e assina o pacote do relatorio.
+
+    Ordem importa: (1) exporta SARIF/DefectDojo/Faraday; (2) assina o pacote
+    atual; (3) REGERA o `report.md` para que a secao de assinatura reflita o
+    manifesto; (4) reassina com o MESMO timestamp - o laudo final fica
+    consistente e a verificacao passa. Devolve um resumo para o console.
+    """
+    import datetime as _dt
+
+    from pentagent.reporting import sarif as sarif_mod
+    from pentagent.reporting import signature as sign_mod
+
+    out: dict = {"exports": {}, "signature": None}
+    if export:
+        out["exports"] = sarif_mod.write_all(state, run_dir)
+    # Assinatura: explicita (--approver/--sign-key) ou via env PENTAGENT_SIGN_KEY.
+    want_sign = bool(approver) or bool(sign_key) or bool(
+        os.getenv("PENTAGENT_SIGN_KEY", ""))
+    if not want_sign:
+        return out
+    signed_at = _dt.datetime.now().isoformat(timespec="seconds")
+    sign_mod.sign_report(run_dir, approver=approver, key=sign_key or None,
+                         signed_at=signed_at)
+    generate_report(state, run_dir, audit)          # inclui a secao P3.6
+    if export:
+        sarif_mod.write_all(state, run_dir)         # reexporta sobre o laudo final
+        sign_mod.sign_report(run_dir, approver=approver, key=sign_key or None,
+                             signed_at=signed_at)
+        generate_report(state, run_dir, audit)
+        sarif_mod.write_all(state, run_dir)
+    sign_mod.sign_report(run_dir, approver=approver, key=sign_key or None,
+                         signed_at=signed_at)
+    out["signature"] = sign_mod.verify_signature(run_dir, key=sign_key or None)
+    return out
 
 
 def _load_env(path: Path = None) -> None:
@@ -85,6 +130,9 @@ def cmd_run(args) -> int:
     scope_deny = []
     pentest_type = (args.type or "").strip()
     engagement = (args.engagement or "").strip()
+    # Fase 14 / P2.5: modo de teste DECLARADO (black|gray|white). Precedencia:
+    # flag explicita > campo `box_mode` do arquivo de escopo > nao informado.
+    box_mode = (getattr(args, "box_mode", "") or "").strip().lower()
 
     # Fase 10: escopo estruturado opcional (authorized / out_of_scope / tipo)
     if args.scope_file:
@@ -100,6 +148,11 @@ def cmd_run(args) -> int:
         scope_deny = list(dict.fromkeys(scope_deny + sf.out_of_scope))
         pentest_type = pentest_type or sf.pentest_type
         engagement = engagement or sf.engagement
+        # P2.5: o arquivo de escopo pode DECLARAR o modo de teste. A flag de CLI
+        # continua vencendo; sem declaracao, isso segue vazio (nao inferido).
+        if not box_mode and sf.box_mode:
+            box_mode = sf.box_mode
+            console.print(f"  [dim]modo de teste declarado: {box_mode}[/dim]")
 
     # normaliza escopo: se target veio como host:port, registra o host
     hosts = []
@@ -136,11 +189,28 @@ def cmd_run(args) -> int:
         run_id=args.run_id or "", pentest_type=pentest_type,
         engagement=engagement, standard=standard, scope_deny=scope_deny,
         hitl_steps=args.hitl_steps,
+        # Fase 14 / P2.1: o arquivo de escopo passa a ser vigiado durante o run
+        # (edicao em tempo real vira evento auditavel e reaplica o escopo).
+        scope_file=(args.scope_file or ""),
+        # Fase 14 / P2.5: modo declarado (nao confundir com a heuristica).
+        box_mode=box_mode,
     )
     orch = Orchestrator(cfg)
     state = orch.run()
     out = generate_report(state, orch.run_dir, orch.audit)
     console.print(f"\n[bold green]relatorio gerado:[/bold green] {out}")
+    # Fase 14 / P3.5 + P3.6: entregaveis de maquina e assinatura do laudo.
+    _deliv = _finalize_deliverables(
+        state, orch.run_dir, orch.audit,
+        export=not getattr(args, "no_export", False),
+        approver=getattr(args, "approver", "") or "",
+        sign_key=getattr(args, "sign_key", "") or "")
+    for _fmt, _path in (_deliv.get("exports") or {}).items():
+        console.print(f"[dim]export {_fmt}: {_path}[/dim]")
+    if _deliv.get("signature"):
+        _sig = _deliv["signature"]
+        console.print(f"[dim]assinatura: {'OK' if _sig.get('valid') else 'FALHOU'} "
+                      f"- {_sig.get('reason')}[/dim]")
     console.print(f"estado do run: {orch.run_dir / 'state.json'}")
     console.print(f"auditoria:     {orch.run_dir / 'audit.jsonl'}")
 
@@ -161,13 +231,42 @@ def cmd_run(args) -> int:
 # --------------------------------------------------------------------------- #
 def cmd_report(args) -> int:
     run_dir = Path(args.run_dir)
+    # Fase 14 / P3.6: verificacao de integridade do laudo assinado (nao regera).
+    if getattr(args, "verify", False):
+        from pentagent.reporting import signature as sign_mod
+        v = sign_mod.verify_signature(run_dir, key=getattr(args, "sign_key", "") or None)
+        style = "green" if v.get("valid") else "red"
+        console.print(f"[{style}]assinatura: {'VALIDA' if v.get('valid') else 'INVALIDA'}"
+                      f"[/{style}] - {v.get('reason')}")
+        if v.get("approver"):
+            console.print(f"[dim]aprovador: {v.get('approver')} em "
+                          f"{v.get('signedAt')}[/dim]")
+        return 0 if v.get("valid") else 1
     st_path = run_dir / "state.json"
     if not st_path.exists():
         console.print(f"[red]state.json nao encontrado em {run_dir}[/red]")
         return 2
     state = RunState.load(st_path)
+    # Fase 14 / P3.5: so (re)exportar os formatos de plataforma, sem regerar.
+    if getattr(args, "export_only", False):
+        from pentagent.reporting import sarif as sarif_mod
+        for _fmt, _path in sarif_mod.write_all(state, run_dir).items():
+            console.print(f"[green]export {_fmt}:[/green] {_path}")
+        return 0
     out = generate_report(state, run_dir, AuditLog(run_dir))
     console.print(f"[bold green]relatorio gerado:[/bold green] {out}")
+    # Fase 14 / P3.5 + P3.6
+    _deliv = _finalize_deliverables(
+        state, run_dir, AuditLog(run_dir),
+        export=not getattr(args, "no_export", False),
+        approver=getattr(args, "approver", "") or "",
+        sign_key=getattr(args, "sign_key", "") or "")
+    for _fmt, _path in (_deliv.get("exports") or {}).items():
+        console.print(f"[dim]export {_fmt}: {_path}[/dim]")
+    if _deliv.get("signature"):
+        _sig = _deliv["signature"]
+        console.print(f"[dim]assinatura: {'OK' if _sig.get('valid') else 'FALHOU'} "
+                      f"- {_sig.get('reason')}[/dim]")
     return 0
 
 
@@ -740,6 +839,332 @@ def cmd_detect(args) -> int:
 
 
 # --------------------------------------------------------------------------- #
+# Fase 14 / P2.3: viewer local (read-only) dos runs.
+# --------------------------------------------------------------------------- #
+def cmd_viewer(args) -> int:
+    """Lista/consulta runs ou sobe o viewer HTTP local (read-only)."""
+    from pentagent.reporting.viewer import (ViewerError, known_runs,
+                                            run_summary, serve)
+    runs_dir = args.runs_dir or None
+
+    if args.list:
+        try:
+            runs = known_runs(runs_dir)
+        except ViewerError as e:
+            console.print(f"[red]viewer invalido:[/red] {e}")
+            return 2
+        if args.json:
+            print(json.dumps(runs, ensure_ascii=False, indent=2))
+            return 0
+        if not runs:
+            console.print("[yellow]nenhum run encontrado em runs/[/yellow]")
+            return 0
+        t = Table(title="runs disponiveis (mais recente primeiro)")
+        t.add_column("run-id", style="cyan")
+        for rid in runs:
+            t.add_row(rid)
+        console.print(t)
+        return 0
+
+    if args.run_id:
+        try:
+            summary = run_summary(args.run_id, runs_dir)
+        except ViewerError as e:
+            console.print(f"[red]viewer invalido:[/red] {e}")
+            return 2
+        if summary is None:
+            console.print(f"[red]run nao encontrado:[/red] {args.run_id}")
+            return 2
+        if args.json:
+            print(json.dumps(summary, ensure_ascii=False, indent=2, default=str))
+            return 0
+        console.print(
+            f"[bold]run[/bold] {summary.get('run_id', args.run_id)} | "
+            f"modo={summary.get('mode') or '-'} | "
+            f"criado={summary.get('created') or '-'} | "
+            f"eventos={summary.get('events', 0)} | "
+            f"terminado={'sim' if summary.get('done') else 'nao'}")
+        targets = summary.get('targets') or []
+        if targets:
+            console.print("[dim]alvos:[/dim] " + ", ".join(str(t) for t in targets))
+        phases = summary.get('phase_status') or {}
+        if phases:
+            console.print("[dim]fases:[/dim] " + ", ".join(
+                f"{k}={v}" for k, v in phases.items()))
+        fnd = summary.get('findings') or {}
+        console.print(f"[bold]achados:[/bold] {fnd.get('total', 0)} "
+                      + ", ".join(f"{k}={v}"
+                                  for k, v in (fnd.get('by_severity') or {}).items()))
+        for item in fnd.get('items', []):
+            console.print(f"  - [{item.get('severity') or 'Info'}] "
+                          f"{item.get('id', '')} {item.get('title', '')} "
+                          f"({item.get('status') or '-'})")
+        timing = summary.get('timing') or {}
+        if timing:
+            console.print(f"[dim]tempo: total={timing.get('total_s', 0)}s "
+                          f"tool={timing.get('tool_s', 0)}s "
+                          f"decisao={timing.get('decision_s', 0)}s[/dim]")
+        return 0
+
+    if not args.json:
+        console.print(f"[dim]viewer read-only; runs-dir="
+                      f"{args.runs_dir or (PROJECT_ROOT / 'runs')}[/dim]")
+    try:
+        return serve(runs_dir=runs_dir, host=args.host, port=args.port,
+                     token=args.token or "")
+    except ViewerError as e:
+        console.print(f"[red]viewer:[/red] {e}")
+        return 2
+    except OSError as e:
+        console.print(f"[red]viewer: falha ao abrir "
+                      f"{args.host}:{args.port}:[/red] {e}")
+        return 2
+
+
+# --------------------------------------------------------------------------- #
+# Fase 14 / P2.4: escopo de CI/CD derivado do diff (intersecao com a allowlist).
+# --------------------------------------------------------------------------- #
+def cmd_ci(args) -> int:
+    """Deriva o escopo de um run de CI a partir dos arquivos alterados."""
+    from pentagent.engagements.ci_scope import (CiScopeError, build_ci_scope,
+                                                load_routes_map,
+                                                read_changed_files,
+                                                record_scope_change,
+                                                write_ci_scope)
+    if not args.changed_files:
+        console.print("[red]informe --changed-files (saida de git diff "
+                      "--name-only)[/red]")
+        return 2
+    try:
+        route_map = load_routes_map(args.routes)
+    except (FileNotFoundError, ValueError) as e:
+        console.print(f"[red]mapa de rotas invalido:[/red] {e}")
+        return 2
+    try:
+        changed = read_changed_files(args.changed_files)
+    except (FileNotFoundError, CiScopeError) as e:
+        console.print(f"[red]lista de arquivos invalida:[/red] {e}")
+        return 2
+
+    allow: List[str] = []
+    deny: List[str] = []
+    if args.scope_file:
+        try:
+            sf = load_scope_file(args.scope_file)
+        except (FileNotFoundError, ValueError) as e:
+            console.print(f"[red]escopo invalido:[/red] {e}")
+            return 2
+        allow = [a.strip() for a in sf.authorized if a.strip()]
+        deny = [d.strip() for d in sf.out_of_scope if d.strip()]
+    elif args.scope:
+        allow = [s.strip() for s in args.scope.split(",") if s.strip()]
+    if not allow:
+        console.print("[yellow]sem allowlist-base (--scope-file/--scope): "
+                      "escopo fail-closed (execute=False)[/yellow]")
+
+    try:
+        ci = build_ci_scope(changed, route_map, allow, deny,
+                            base_url=args.base_url, max_risk=args.max_risk)
+    except CiScopeError as e:
+        console.print(f"[red]escopo de CI invalido:[/red] {e}")
+        return 2
+
+    run_dir = args.run_dir or str(
+        PROJECT_ROOT / "runs" / f"{time.strftime('%Y%m%d-%H%M%S')}-ci")
+    Path(run_dir).mkdir(parents=True, exist_ok=True)
+    try:
+        audit = AuditLog(Path(run_dir))
+        record_scope_change(audit, ci, allow, deny)
+    except Exception as e:  # auditoria nunca derruba o calculo do escopo
+        console.print(f"[yellow]aviso: falha ao auditar escopo:[/yellow] {e}")
+    p = write_ci_scope(run_dir, ci)
+
+    if args.json:
+        print(json.dumps(ci.to_dict(), ensure_ascii=False, indent=2))
+        return 0
+
+    color = {"ok": "green", "nada_executavel": "yellow",
+             "sem_alvos_derivados": "red"}.get(ci.status(), "cyan")
+    console.print(Panel.fit(
+        f"[bold]escopo de CI[/bold] status=[{color}]{ci.status()}[/{color}] "
+        f"max_risk={ci.max_risk} execute={ci.execute} "
+        f"derivados={len(ci.derived_targets)} "
+        f"executaveis={len(ci.executable_targets)}",
+        border_style="cyan"))
+    if ci.derived_targets:
+        console.print("[green]alvos:[/green] " + ", ".join(ci.derived_targets))
+    if ci.blocked_caution:
+        console.print("[yellow]caution bloqueada (max_risk):[/yellow] "
+                      + ", ".join(b["url"] for b in ci.blocked_caution))
+    if ci.out_of_scope:
+        console.print("[red]fora de escopo:[/red] "
+                      + ", ".join(o["url"] for o in ci.out_of_scope))
+    if ci.unmatched_files:
+        console.print("[dim]arquivos sem rota:[/dim] "
+                      + ", ".join(ci.unmatched_files))
+    for w in ci.warnings:
+        console.print(f"[yellow]aviso:[/yellow] {w}")
+    console.print(f"[dim]ci_scope.json: {p}[/dim]")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# Fase 14 / P5: modo RETESTE (reexecuta achados de um laudo anterior).
+# --------------------------------------------------------------------------- #
+def _retest_executor(timeout: float):
+    """Executor do reteste: o MESMO dispatch tipado do pentest (shell/argv)."""
+    from pentagent.tools import dispatch
+
+    def _exec(command: str) -> dict:
+        res = dispatch(command, timeout=timeout)
+        if res.timed_out:
+            status = "timeout"
+        elif res.exit_code not in (0, None):
+            status = "falha"
+        else:
+            status = "ok"
+        return {"status": status, "output": res.output, "command": command,
+                "exit_code": res.exit_code, "duration_s": res.duration_s}
+
+    return _exec
+
+
+def cmd_retest(args) -> int:
+    """Reexecuta os achados de um laudo anterior (persiste/corrigido/inconclusivo)."""
+    from pentagent.retest.runner import run_retest
+    from pentagent.safety.guard import Guard
+
+    prior = (args.prior or "").strip()
+    if not prior or not Path(prior).exists():
+        console.print(f"[red]laudo anterior nao encontrado:[/red] "
+                      f"{prior or '(vazio)'}")
+        return 2
+
+    scope = Scope([])
+    if args.scope_file:
+        try:
+            sf = load_scope_file(args.scope_file)
+        except (FileNotFoundError, ValueError) as e:
+            console.print(f"[red]escopo invalido:[/red] {e}")
+            return 2
+        scope = Scope(sf.authorized, sf.out_of_scope)
+    elif args.scope:
+        scope = Scope([s.strip() for s in args.scope.split(",") if s.strip()])
+
+    run_dir = args.run_dir or str(
+        PROJECT_ROOT / "runs" / f"{time.strftime('%Y%m%d-%H%M%S')}-retest")
+    Path(run_dir).mkdir(parents=True, exist_ok=True)
+
+    # Politica de risco: caution auto (--yes), ask (TTY) ou never (sem TTY =>
+    # fail-closed). blocked sempre never.
+    if args.caution_policy:
+        caution = args.caution_policy
+    elif args.yes:
+        caution = "auto"
+    elif sys.stdin.isatty():
+        caution = "ask"
+    else:
+        caution = "never"
+    risk_policy = {"safe": "auto", "caution": caution, "blocked": "never"}
+
+    executor = _retest_executor(args.timeout) if args.execute else None
+    guard = Guard(scope)
+
+    if not args.execute:
+        console.print("[yellow]modo plano: sem --execute nenhum comando sera "
+                      "executado; os passos ficam inconclusivos[/yellow]")
+    console.print(f"[dim]politica caution={caution} execute={args.execute} "
+                  f"run_dir={run_dir}[/dim]")
+
+    try:
+        out = run_retest(prior, run_dir, scope=scope, executor=executor,
+                         guard=guard, risk_policy=risk_policy,
+                         allow_discovery=args.allow_discovery,
+                         template=args.template)
+    except (FileNotFoundError, ValueError) as e:
+        console.print(f"[red]reteste invalido:[/red] {e}")
+        return 2
+
+    if args.json:
+        print(json.dumps(out.to_dict(), ensure_ascii=False, indent=2,
+                         default=str))
+        return 0
+
+    counts = out.counts
+    t = Table(title="reteste - decisao por achado")
+    t.add_column("caso", style="cyan")
+    t.add_column("severidade")
+    t.add_column("ferramenta")
+    t.add_column("decisao")
+    for r in out.results:
+        color = {"persiste": "red", "corrigido": "green",
+                 "inconclusivo": "yellow"}.get(r.decision, "white")
+        t.add_row(r.case_id, r.prior_severity or "-", r.tool or "-",
+                  f"[{color}]{r.decision}[/{color}]")
+    console.print(t)
+    console.print(Panel.fit(
+        f"[bold]resumo[/bold] persiste={counts.get('persiste', 0)} "
+        f"corrigido={counts.get('corrigido', 0)} "
+        f"inconclusivo={counts.get('inconclusivo', 0)} "
+        f"nao_retestados={len(counts.get('not_retested', []))}",
+        border_style="cyan"))
+    console.print(f"  laudo:    {out.report_path}")
+    console.print(f"  results:  {out.results_path}")
+    # codigo de saida: 1 se algum achado PERSISTE (gate de CI)
+    return 1 if counts.get("persiste", 0) else 0
+
+
+# --------------------------------------------------------------------------- #
+# Fase 14 / P2.1: servidores MCP configurados.
+# --------------------------------------------------------------------------- #
+def cmd_mcp_servers(args) -> int:
+    """Lista os servidores MCP configurados (sem abrir conexao)."""
+    from pentagent.tools.mcp_client import (McpConfigError, default_config_path,
+                                            load_mcp_servers)
+    path = args.config or None
+    try:
+        servers = load_mcp_servers(path)
+    except McpConfigError as e:
+        console.print(f"[red]config MCP invalida:[/red] {e}")
+        return 2
+
+    resolved = args.config or default_config_path()
+    if args.json:
+        print(json.dumps([{
+            "name": s.name, "transport": s.transport, "trust": s.trust,
+            "enabled": s.enabled,
+            "target": " ".join(s.command) if s.transport == "stdio" else s.url,
+            "token_env": s.token_env,
+            "safe_capabilities": list(s.safe_capabilities),
+            "timeout_s": s.timeout_s,
+        } for s in servers], ensure_ascii=False, indent=2))
+        return 0
+
+    if not servers:
+        console.print(f"[yellow]nenhum servidor MCP configurado[/yellow] "
+                      f"({resolved})")
+        return 0
+
+    t = Table(title=f"servidores MCP ({resolved})")
+    t.add_column("nome", style="cyan")
+    t.add_column("transport")
+    t.add_column("trust")
+    t.add_column("enabled")
+    t.add_column("alvo")
+    t.add_column("safe_capabilities")
+    for s in servers:
+        target = " ".join(s.command) if s.transport == "stdio" else s.url
+        trust_color = {"trusted": "green", "caution": "yellow",
+                       "untrusted": "red"}.get(s.trust, "white")
+        t.add_row(s.name, s.transport,
+                  f"[{trust_color}]{s.trust}[/{trust_color}]",
+                  "sim" if s.enabled else "nao", target or "-",
+                  ", ".join(s.safe_capabilities) or "-")
+    console.print(t)
+    return 0
+
+
+# --------------------------------------------------------------------------- #
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="pentagent",
@@ -783,9 +1208,30 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--hitl-steps", default="phase",
                    choices=["off", "phase", "item"],
                    help="validacao humana: off | phase (por fase) | item (por item)")
+    r.add_argument("--box-mode", default="",
+                   choices=["", "black", "gray", "white"],
+                   help="modo de teste DECLARADO (black|gray|white). Vazio = "
+                        "nao informado: o relatorio nao inventa um modo "
+                        "(Fase 14 / P2.5)")
+    r.add_argument("--approver", default="",
+                   help="assina o laudo com o nome do responsavel (Fase 14 / P3.6)")
+    r.add_argument("--sign-key", default="",
+                   help="segredo para HMAC do laudo (default: env PENTAGENT_SIGN_KEY)")
+    r.add_argument("--no-export", action="store_true",
+                   help="nao gera SARIF/DefectDojo/Faraday (Fase 14 / P3.5)")
 
     rp = sub.add_parser("report", help="gera relatorio de um run")
     rp.add_argument("--run-dir", required=True, help="caminho do diretorio do run")
+    rp.add_argument("--approver", default="",
+                    help="assina o laudo com o nome do responsavel (Fase 14 / P3.6)")
+    rp.add_argument("--sign-key", default="",
+                    help="segredo para HMAC do laudo (default: env PENTAGENT_SIGN_KEY)")
+    rp.add_argument("--no-export", action="store_true",
+                    help="nao gera SARIF/DefectDojo/Faraday (Fase 14 / P3.5)")
+    rp.add_argument("--verify", action="store_true",
+                    help="apenas confere a assinatura/integridade do laudo")
+    rp.add_argument("--export", dest="export_only", action="store_true",
+                    help="apenas gera os formatos de plataforma (sem regerar)")
 
     lb = sub.add_parser("lab", help="sobe o lab vulneravel local")
     lb.add_argument("--port", type=int, default=8008)
@@ -892,6 +1338,79 @@ def build_parser() -> argparse.ArgumentParser:
     dt.add_argument("--db", default="", help="caminho do SQLite do store")
     dt.add_argument("--out", default="", help="diretorio de saida")
 
+    vw = sub.add_parser("viewer",
+                        help="viewer local read-only dos runs (Fase 14 / P2.3)")
+    vw.add_argument("--runs-dir", default=None,
+                    help="diretorio de runs (default: <projeto>/runs)")
+    vw.add_argument("--host", default="127.0.0.1",
+                    help="host de bind (default: 127.0.0.1; fora do loopback "
+                         "exige --token)")
+    vw.add_argument("--port", type=int, default=8030)
+    vw.add_argument("--token", default="",
+                    help="token exigido em binds nao-loopback")
+    vw.add_argument("--list", action="store_true",
+                    help="lista os runs disponiveis e sai")
+    vw.add_argument("--run-id", default="",
+                    help="mostra o resumo de um run e sai (sem subir servidor)")
+    vw.add_argument("--json", action="store_true", help="saida JSON")
+
+    ci = sub.add_parser("ci",
+                        help="escopo de CI/CD derivado do diff "
+                             "(Fase 14 / P2.4)")
+    ci.add_argument("--changed-files", required=True,
+                    help="arquivo com a lista de arquivos alterados "
+                         "(`git diff --name-only`)")
+    ci.add_argument("--routes", required=True,
+                    help="mapa de rotas (YAML/JSON) arquivo-glob -> rota")
+    ci.add_argument("--scope-file", default="",
+                    help="arquivo de escopo base (allowlist/denylist)")
+    ci.add_argument("--scope", default="",
+                    help="allowlist-base inline separada por virgula "
+                         "(alternativa a --scope-file)")
+    ci.add_argument("--base-url", default="",
+                    help="URL base para montar alvos (ex.: https://app.local)")
+    ci.add_argument("--max-risk", default="safe", choices=["safe", "caution"],
+                    help="risco maximo executavel (default: safe)")
+    ci.add_argument("--run-dir", default="",
+                    help="diretorio de saida (default: runs/<ts>-ci)")
+    ci.add_argument("--json", action="store_true", help="saida JSON")
+
+    rt = sub.add_parser("retest",
+                        help="reexecuta achados de um laudo anterior "
+                             "(Fase 14 / P5)")
+    rt.add_argument("--prior", required=True,
+                    help="laudo anterior (Markdown/JSON) a retestar")
+    rt.add_argument("--run-dir", default="",
+                    help="diretorio do run de reteste (default: runs/<ts>-retest)")
+    rt.add_argument("--scope-file", default="",
+                    help="escopo atual (allowlist/denylist) para filtrar os casos")
+    rt.add_argument("--scope", default="",
+                    help="allowlist inline separada por virgula")
+    rt.add_argument("--template", default="pentagent-v1",
+                    help="template de leitura do laudo (default: pentagent-v1)")
+    rt.add_argument("--allow-discovery", action="store_true",
+                    help="permite passos de descoberta no reteste")
+    rt.add_argument("--execute", action="store_true",
+                    help="executa os passos (sem isso, apenas plano/inconclusivo)")
+    rt.add_argument("--caution-policy", default="", choices=["", "ask", "auto",
+                   "never"],
+                    help="politica HITL para risco caution "
+                         "(default: ask em TTY, nunca fora de TTY)")
+    rt.add_argument("--yes", action="store_true",
+                    help="auto-aprova comandos caution (usar com criterio)")
+    rt.add_argument("--timeout", type=float, default=90,
+                    help="timeout por comando em segundos")
+    rt.add_argument("--json", action="store_true", help="saida JSON")
+
+    ms = sub.add_parser("mcp-servers",
+                        help="lista os servidores MCP configurados "
+                             "(Fase 14 / P2.1)")
+    msub = ms.add_subparsers(dest="mcpsrv_cmd")
+    msl = msub.add_parser("list", help="lista os servidores MCP (sem conectar)")
+    msl.add_argument("--config", default="",
+                     help="arquivo de config MCP (default: config/mcp.yaml)")
+    msl.add_argument("--json", action="store_true", help="saida JSON")
+
     return p
 
 
@@ -901,6 +1420,8 @@ def main(argv=None) -> int:
         "run": cmd_run, "report": cmd_report, "lab": cmd_lab, "demo": cmd_demo,
         "mcp": cmd_mcp, "types": cmd_types, "scope": cmd_scope,
         "engagement": cmd_engagement, "detect": cmd_detect,
+        "viewer": cmd_viewer, "ci": cmd_ci, "retest": cmd_retest,
+        "mcp-servers": cmd_mcp_servers,
     }[args.cmd](args)
 
 
