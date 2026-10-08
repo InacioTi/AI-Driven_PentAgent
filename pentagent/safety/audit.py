@@ -12,6 +12,8 @@ import json
 import threading
 from pathlib import Path
 
+from pentagent.safety.redact import redact, redact_obj
+
 
 class AuditLog:
     def __init__(self, run_dir: Path):
@@ -20,11 +22,14 @@ class AuditLog:
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
     def log(self, event: str, **data) -> None:
-        record = {
+        # Guardrail (Fase 14 / P1.1): credenciais em texto claro NUNCA persistem
+        # na trilha de auditoria. A redacao e aplicada a TODOS os valores antes
+        # da serializacao. Os NOMES de campo permanecem para a auditoria.
+        record = redact_obj({
             "ts": datetime.datetime.now().isoformat(timespec="milliseconds"),
             "event": event,
             **data,
-        }
+        })
         line = json.dumps(record, ensure_ascii=False, default=str)
         with self._lock:
             with self.path.open("a", encoding="utf-8") as fh:
@@ -74,5 +79,7 @@ def write_transcript(run_dir: Path, step: int, header: str, body: str) -> None:
     """Transcricao legivel de cada passo para revisao humana."""
     p = Path(run_dir) / "transcript.log"
     p.parent.mkdir(parents=True, exist_ok=True)
+    # Guardrail (Fase 14 / P1.1): a transcricao tambem passa pela redacao, pois
+    # ecoa comandos/headers que podem conter segredos em texto claro.
     with p.open("a", encoding="utf-8") as fh:
-        fh.write(f"\n=== [passo {step}] {header} ===\n{body}\n")
+        fh.write(f"\n=== [passo {step}] {redact(header)} ===\n{redact(body)}\n")
