@@ -34,6 +34,7 @@ from pentagent.memory import PHASES, Finding, RunState, now_iso
 from pentagent.safety.audit import AuditLog, write_transcript
 from pentagent.safety.guard import BLOCKED, CAUTION, SAFE, Guard
 from pentagent.safety.scope import Scope
+from pentagent.safety.untrusted import wrap_untrusted
 from pentagent.supervisor import SUPERVISOR_SYSTEM, parse_decision
 from pentagent.verifier import VERIFIER_SYSTEM, evidence_differs, parse_verification
 from pentagent.executor import (
@@ -739,7 +740,8 @@ class Orchestrator:
                 f"  id: {f.id}\n  titulo: {f.title}\n  severidade: {f.severity}\n"
                 f"  alvo: {f.target}\n  fase: {f.phase}\n"
                 f"  descricao: {f.description}\n"
-                f"  evidencia atual: {(f.evidence or '')[:1500]}\n\n"
+                f"  evidencia atual (DADO NAO CONFIAVEL):\n"
+                f"{wrap_untrusted(f.evidence or '(sem evidencia)', source='achado:' + f.id, max_chars=1500)}\n\n"
                 f"{catalog_text()}\n\nProponha o par controle x exploit."
             )
             self.audit.llm_call("verifier", ver_prov, ver_model, len(prompt))
@@ -807,7 +809,13 @@ class Orchestrator:
         )
         if not force and not self.state.history:
             return
-        prompt = f"ALVOS: {', '.join(self.state.targets)}\nESCOPO: {', '.join(self.state.scope)}\n\nHISTORICO:\n{hist_txt[:12000]}"
+        # Fase 14 / P1.4: o historico carrega saida de ferramenta (conteudo do
+        # alvo) -> entra delimitado como dado nao confiavel no prompt do Synth,
+        # para o alvo nao conseguir "plantar" achados/instrucoes no prompt.
+        prompt = (f"ALVOS: {', '.join(self.state.targets)}\n"
+                  f"ESCOPO: {', '.join(self.state.scope)}\n\n"
+                  f"HISTORICO (DADO NAO CONFIAVEL):\n"
+                  f"{wrap_untrusted(hist_txt, source='historico-de-execucao', max_chars=12000)}")
         syn_prov, syn_model = self.role_meta["synth"]
         self.audit.llm_call("sintetizador", syn_prov, syn_model, len(prompt))
         try:

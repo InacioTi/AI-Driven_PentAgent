@@ -18,16 +18,24 @@ def load_prompt_md(name: str, default: str) -> str:
     Permite customizar os prompts de cada papel sem tocar no codigo. Se o
     arquivo nao existir (ou estiver vazio), usa o texto default embutido,
     identico ao distribuido em prompts/.
+
+    Fase 14 / P1.4: TODOS os prompts de sistema recebem, no fim, a regra de
+    delimitacao de saida de ferramenta como dado nao confiavel
+    (``safety.untrusted.system_rule``). Assim a defesa contra prompt injection
+    do alvo vale para qualquer papel, inclusive prompts customizados em
+    prompts/*.md.
     """
+    from pentagent.safety.untrusted import system_rule
+
     p = Path(__file__).resolve().parent.parent / "prompts" / f"{name}.md"
     try:
         if p.exists():
             txt = p.read_text(encoding="utf-8").strip()
             if txt:
-                return txt + "\n"
+                return txt + "\n" + system_rule()
     except OSError:
         pass
-    return default
+    return default + system_rule()
 
 
 SUPERVISOR_SYSTEM = load_prompt_md("supervisor", """\

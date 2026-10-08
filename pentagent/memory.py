@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import List
 
 from pentagent.knowledge import TargetGraph
+from pentagent.safety.untrusted import wrap_untrusted
 
 PHASES = ["recon", "enumerate", "test", "exploit", "verify"]
 MAX_DIGEST_CHARS = 4000
@@ -202,19 +203,26 @@ class RunState:
         lines.append(f"FASES: {phases}")
         if self.summary:
             lines.append(f"RESUMO ACUMULADO: {self.summary}")
-        lines.append(self.graph.summary(phase=phase))
         lines.append(f"ACHADOS ({len(self.findings)}):")
         for f in self.findings:
             lines.append(
                 f"  - [{f.severity}] {f.title} (alvo={f.target}, status={f.status})"
             )
-        lines.append(f"HISTORICO RECENTE ({min(max_history, len(self.history))} ultimos):")
+        # Fase 14 / P1.4: grafo do alvo + historico carregam SAIDA DE FERRAMENTA
+        # (banners, corpos, nomes descobertos) - conteudo controlado pelo alvo.
+        # Vao no prompt dentro de bloco rotulado de dado nao confiavel, para o
+        # Supervisor nao tratar texto do alvo como instrucao.
+        untrusted = [self.graph.summary(phase=phase)]
+        untrusted.append(
+            f"HISTORICO RECENTE ({min(max_history, len(self.history))} ultimos):")
         for h in self.history[-max_history:]:
-            lines.append(
+            untrusted.append(
                 f"  passo {h.get('step')}: fase={h.get('phase')} | "
                 f"objetivo={h.get('objective')} | comando={h.get('command')} | "
                 f"status={h.get('status')} | digest={str(h.get('digest'))[:300]}"
             )
+        lines.append(
+            wrap_untrusted("\n".join(untrusted), source="grafo-do-alvo+historico"))
         return "\n".join(lines)
 
     def _render_checklist(self, phase: str = "") -> str:
