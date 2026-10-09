@@ -407,7 +407,7 @@ depois **list_findings**”.
 
 ---
 
-## 7) Passo 6 — Harness de avaliação (Fase 8)
+## 7) Passo 6 — Harness de avaliação (Fases 8 + 15)
 
 Mede o agente de forma reprodutível e compara modelos:
 
@@ -419,9 +419,25 @@ python -m eval run --suite web \
     --models openai:gpt-4o                        # comparação real
 ```
 
+**Alvos fora do lab (Fase 15)** — rode contra alvos reais, não só o lab
+embutido:
+
+```bash
+# alvo externo/interno já em execução (informe a URL e o esperado)
+python -m eval run --target https://app.interno.local --expect admin \
+    --models openai:gpt-4o --yes
+# alvos descritos em YAML/JSON (url/docker/compose) — o harness sobe/derruba
+python -m eval run --suite-file alvos.yaml --models ollama:llama3.2
+# benchmark XBEN (XBOW) por flag: sucesso = flag capturada
+python -m eval run --xben-file benchmarks/xben.yaml --models openai:gpt-4o
+python -m eval run --xben-demo --models mock       # offline, sem Docker
+```
+
 Gera tabela comparativa **versionada** em
 `eval/results/eval_<suite>_<timestamp>.{md,csv,json}` (cobertura, taxa de FP,
-passos, tempo e nº de chamadas LLM). Alvos privados evitam contaminação.
+**sucesso**, **tokens** e **custo USD** por run, passos, tempo e nº de chamadas
+LLM). O custo é determinístico (tokens × `pentagent/pricing.py`); para o HTML,
+rode `python -m eval dashboard`. Alvos privados evitam contaminação.
 
 ---
 

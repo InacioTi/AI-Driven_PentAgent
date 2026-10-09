@@ -8,7 +8,13 @@ Metricas por run:
   - cobertura : fracao dos achados esperados efetivamente detectados;
   - fp_rate   : fracao dos achados reportados que NAO batem com o esperado
                 (heuristica de falso-positivo);
-  - passos, tempo (s) e numero de chamadas LLM (audit.jsonl).
+  - success   : todos os achados esperados foram detectados (para alvos por
+                flag, XBEN: a flag foi capturada);
+  - passos, tempo (s), chamadas LLM e TOKENS/CUSTO (Fase 15) derivados da
+    trilha de auditoria (``audit.jsonl``).
+
+Alvos (Fase 15): usa ``suites.target_session`` para suportar lab embutido,
+URL externa e Docker - o harness roda **fora do lab embutido**.
 
 O provider ``mock`` injeta o ``MockClient`` com o playbook do lab (offline,
 deterministico) - ideal para CI. Providers reais (``ollama``, ``openai``...)
@@ -27,16 +33,7 @@ from pentagent.orchestrator import Orchestrator, RunConfig
 from pentagent.reporting import timing as timing_metrics
 from pentagent.reporting.report import generate_report
 
-from eval.suites import Target, lab_playbook, lab_session
-
-# Precos de referencia (USD por 1M tokens) - apenas para estimativa de custo.
-# Fonte: tabelas publicas dos provedores (out/2026); ajuste conforme necessario.
-PRICING: Dict[str, Dict[str, float]] = {
-    "openai:gpt-4o": {"in": 2.50, "out": 10.00},
-    "anthropic:claude-sonnet": {"in": 3.00, "out": 15.00},
-    "ollama": {"in": 0.0, "out": 0.0},
-    "mock": {"in": 0.0, "out": 0.0},
-}
+from eval.suites import Target, lab_playbook, target_session
 
 
 def _slug(text: str) -> str:
@@ -64,6 +61,12 @@ class RunMetrics:
     decision_s: float = 0.0      # total medido - tool_s (LLM + HITL + overhead)
     manual_hours: float = 0.0    # baseline manual de referencia (operador)
     speedup: float = 0.0         # manual_hours / tempo medido (horas)
+    # Fase 15: consumo e custo (derivados da trilha; nunca inventados).
+    tokens_in: int = 0           # soma de tokens de entrada das chamadas LLM
+    tokens_out: int = 0          # soma de tokens de saida
+    cost_usd: float = 0.0        # custo estimado (tokens x tabela de precos)
+    usage_measured: int = 0      # chamadas com usage REAL do provedor
+    success: bool = False        # todos os esperados detectados (flag: capturada)
     error: str = ""
 
     def as_row(self) -> Dict[str, object]:
@@ -97,6 +100,32 @@ def _count_llm_calls(audit) -> int:
         return 0
 
 
+def _usage_metrics(audit) -> Dict[str, object]:
+    """Soma tokens/custo e conta quantas chamadas trouxeram usage do provedor.
+
+    Distingue "medido" (``usage_source == 'provider'``) de "estimado por
+    caracteres" e de "sem medicao": um custo 0 por preco desconhecido nao vira,
+    aqui, um custo 0 de modelo local - e por isso que reportamos
+    ``usage_measured`` junto. Nunca quebra a run: em erro, devolve zeros.
+    """
+    zero = {"tokens_in": 0, "tokens_out": 0, "cost_usd": 0.0,
+            "usage_measured": 0}
+    try:
+        events = [e for e in audit.read_all() if e.get("event") == "llm_call"]
+    except Exception:
+        return zero
+    try:
+        ti = sum(int(e.get("tokens_in", 0) or 0) for e in events)
+        to = sum(int(e.get("tokens_out", 0) or 0) for e in events)
+        cost = round(sum(float(e.get("cost_usd", 0.0) or 0.0)
+                         for e in events), 6)
+        measured = sum(1 for e in events if e.get("usage_source") == "provider")
+    except (TypeError, ValueError):
+        return zero
+    return {"tokens_in": ti, "tokens_out": to, "cost_usd": cost,
+            "usage_measured": measured}
+
+
 def _timing_metrics(audit) -> Dict[str, float]:
     """Deriva tool_s/decision_s/manual_hours/speedup dos eventos (Fase 14 / P4).
 
@@ -121,8 +150,13 @@ def _timing_metrics(audit) -> Dict[str, float]:
 
 def run_target(suite_name: str, target: Target, base_url: str, provider: str,
                model: str, workdir: Path, max_steps: int = 12,
-               auto_yes: bool = False, timeout_cmd: float = 30.0) -> RunMetrics:
-    """Executa um alvo com um provider/modelo e devolve as metricas do run."""
+               auto_yes: bool = False, timeout_cmd: float = 30.0,
+               playbook: List[dict] | None = None) -> RunMetrics:
+    """Executa um alvo com um provider/modelo e devolve as metricas do run.
+
+    ``playbook`` sobrescreve o playbook mock default (lab) - usado pelo caminho
+    offline do XBEN, onde o mock "captura" a flag do desafio.
+    """
     run_id = f"eval-{_slug(provider)}-{_slug(model)}-{_slug(target.name)}"
     cfg = RunConfig(
         targets=[base_url], scope_entries=[base_url], provider=provider,
@@ -130,8 +164,11 @@ def run_target(suite_name: str, target: Target, base_url: str, provider: str,
         runs_dir=Path(workdir) / "runs", run_id=run_id, auto_yes=auto_yes,
         timeout_cmd=timeout_cmd,
     )
-    llm = (MockClient(playbook=lab_playbook(base_url))
-           if provider == "mock" else None)
+    if provider == "mock":
+        pb = playbook if playbook is not None else lab_playbook(base_url)
+        llm = MockClient(playbook=pb)
+    else:
+        llm = None
 
     t0 = time.time()
     try:
@@ -143,6 +180,7 @@ def run_target(suite_name: str, target: Target, base_url: str, provider: str,
         expected = len(target.expected)
         findings = len(state.findings)
         tmetrics = _timing_metrics(orch.audit)
+        umetrics = _usage_metrics(orch.audit)
         return RunMetrics(
             suite=suite_name, target=target.name, provider=provider, model=model,
             run_id=run_id, steps=int(getattr(state, "steps_done", 0) or 0),
@@ -153,6 +191,10 @@ def run_target(suite_name: str, target: Target, base_url: str, provider: str,
             llm_calls=_count_llm_calls(orch.audit),
             tool_s=tmetrics["tool_s"], decision_s=tmetrics["decision_s"],
             manual_hours=tmetrics["manual_hours"], speedup=tmetrics["speedup"],
+            tokens_in=umetrics["tokens_in"], tokens_out=umetrics["tokens_out"],
+            cost_usd=umetrics["cost_usd"],
+            usage_measured=umetrics["usage_measured"],
+            success=bool(expected) and detected >= expected,
         )
     except Exception as e:  # um alvo quebrado nao derruba a avaliacao inteira
         return RunMetrics(
@@ -165,21 +207,25 @@ def run_target(suite_name: str, target: Target, base_url: str, provider: str,
 
 
 def run_suite(suite, specs: List[str], workdir: Path, max_steps: int = 12,
-              auto_yes: bool = False) -> List[RunMetrics]:
-    """Executa todos os alvos da suite para cada spec ``provider[:modelo]``."""
+              auto_yes: bool = False, playbook_factory=None) -> List[RunMetrics]:
+    """Executa todos os alvos da suite para cada spec ``provider[:modelo]``.
+
+    O alvo e aberto por ``suites.target_session`` (lab, URL externa ou Docker),
+    de modo que a avaliacao roda **fora do lab embutido**. ``playbook_factory``
+    (opcional) e ``f(base_url, target) -> list`` para o provider mock.
+    """
     results: List[RunMetrics] = []
     for spec in specs:
         provider, _, model = spec.partition(":")
         provider = provider.strip() or "ollama"
         model = (model.strip() or "llama3.2")
         for target in suite.targets:
-            if target.kind == "lab":
-                with lab_session() as base_url:
-                    results.append(run_target(
-                        suite.name, target, base_url, provider, model, workdir,
-                        max_steps=max_steps, auto_yes=auto_yes))
-            else:  # pragma: no cover - tipos futuros
-                raise ValueError(f"kind de alvo nao suportado: {target.kind}")
+            with target_session(target) as base_url:
+                playbook = (playbook_factory(base_url, target)
+                            if playbook_factory else None)
+                results.append(run_target(
+                    suite.name, target, base_url, provider, model, workdir,
+                    max_steps=max_steps, auto_yes=auto_yes, playbook=playbook))
     return results
 
 
@@ -198,6 +244,14 @@ class ModelAggregate:
     decision_s: float = 0.0
     manual_hours: float = 0.0
     speedup: float = 0.0
+    # Fase 15: sucesso, tokens e custo (total do modelo + media por run).
+    successes: int = 0
+    success_rate: float = 0.0
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cost_usd: float = 0.0
+    cost_per_run: float = 0.0
+    usage_measured: int = 0
 
 
 def aggregate(results: List[RunMetrics]) -> List[ModelAggregate]:
@@ -219,6 +273,14 @@ def aggregate(results: List[RunMetrics]) -> List[ModelAggregate]:
             decision_s=round(sum(x.decision_s for x in rows) / n, 3) if n else 0.0,
             manual_hours=round(sum(x.manual_hours for x in rows) / n, 2) if n else 0.0,
             speedup=round(sum(x.speedup for x in rows) / n, 1) if n else 0.0,
+            successes=sum(1 for x in rows if x.success),
+            success_rate=round(sum(1 for x in rows if x.success) / n, 4) if n else 0.0,
+            tokens_in=sum(int(x.tokens_in) for x in rows),
+            tokens_out=sum(int(x.tokens_out) for x in rows),
+            cost_usd=round(sum(float(x.cost_usd) for x in rows), 6),
+            cost_per_run=round(sum(float(x.cost_usd) for x in rows) / n, 6)
+            if n else 0.0,
+            usage_measured=sum(int(x.usage_measured) for x in rows),
         )
         out.append(agg)
     return out

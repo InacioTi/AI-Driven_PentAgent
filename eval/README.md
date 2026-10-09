@@ -1,18 +1,38 @@
-# eval/ — Harness de avaliação (Fase 8 — ✅ CONCLUÍDA)
+# eval/ — Harness de avaliação (Fases 8 + 15)
 
 Harness de avaliação **reprodutível** do AI-Driven PentAgent. Compara modelos e
 roteamentos com métricas honestas, separando o backend LLM do ambiente
 (padrão Cochise), para que o resultado não dependa da configuração local.
 
+Desde a **Fase 15** o harness roda **fora do lab embutido**: além do lab local,
+ele avalia **alvos externos/internos reais** (por URL), **alvos Docker** (que ele
+mesmo sobe/derruba) e **benchmarks por flag** (XBEN/XBOW), medindo **sucesso**,
+**tokens** e **custo (USD)** por run.
+
 ## Uso
 
 ```bash
-python -m eval list                                  # lista suites e alvos
-python -m eval run --suite web --models mock         # offline (CI), cobertura máx.
+python -m eval list                                   # lista suites e alvos
+python -m eval run --suite web --models mock          # offline (CI), cobertura máx.
 python -m eval run --suite web \
     --models ollama:llama3.2 \
     --models openai:gpt-4o \
-    --models anthropic:claude-sonnet                 # comparação de modelos reais
+    --models anthropic:claude-sonnet                  # comparação de modelos reais
+```
+
+### Alvos fora do lab (Fase 15)
+
+```bash
+# 1) Alvo já em execução, informado por URL (pentest real):
+python -m eval run --target https://app.interno.local --expect admin \
+    --models openai:gpt-4o --yes
+
+# 2) Alvos descritos em YAML/JSON (url/docker/compose), sem editar código:
+python -m eval run --suite-file benchmarks/alvos.yaml --models ollama:llama3.2
+
+# 3) Benchmark XBEN (XBOW) por flag - mede sucesso + tokens + custo:
+python -m eval run --xben-file benchmarks/xben.yaml --models openai:gpt-4o
+python -m eval run --xben-demo --models mock          # offline, sem Docker
 ```
 
 A saída é impressa e **versionada** em
@@ -23,33 +43,75 @@ evolução do agente/modelos ao longo do tempo).
 
 ```
 eval/
-├── suites.py     # alvos fixos + achados esperados (suite 'web' = lab embutido)
-├── harness.py    # executa N modelos, calcula métricas, agrega
-├── run.py        # CLI (list/run) + geração dos artefatos
-└── results/      # saída versionada (CSV/Markdown/JSON)
+├── suites.py        # alvos fixos + achados esperados; tipos lab/url/docker,
+│                     #   target_session() e load_suite_file()
+├── docker_target.py # sobe/derruba alvo Docker (docker run / docker compose)
+├── xben.py          # benchmark XBEN (XBOW): flag FLAG{...} + scoring por flag
+├── harness.py       # executa N modelos, calcula métricas (sucesso/tokens/custo)
+├── run.py           # CLI (list/run/dashboard) + geração dos artefatos
+├── dashboard.py     # HTML auto-contido (cobertura, FP, sucesso, tokens, custo)
+└── results/         # saída versionada (CSV/Markdown/JSON)
 ```
+
+## Tipos de alvo
+
+| `kind`   | O que é                                                        | Sessão |
+|----------|----------------------------------------------------------------|--------|
+| `lab`    | lab vulnerável embutido (`lab/app.py`), loopback, porta efêmera | CI offline |
+| `url`    | alvo **externo/interno já em execução** (informado por URL)     | trivial |
+| `docker` | container que o harness **sobe/derruba** (`docker run`/compose) | `docker_target.py` |
+
+`target_session(target)` é o **ponto único** que abre a sessão correta e devolve
+a `base_url`: lab, URL externa e container Docker percorrem exatamente o mesmo
+caminho no `harness.run_suite`. Alvos `docker` aceitam `FLAG=...` injetada por
+variável de ambiente (usado pelo XBEN), porta efêmera e *health probe*.
 
 ## Métricas
 
 - **cobertura** — fração dos achados esperados efetivamente detectados;
+- **sucesso** (`success`/`success_rate`) — todos os esperados detectados; em
+  alvos **por flag**, sucesso = **flag capturada**;
 - **taxa de FP** — achados reportados que não batem com o esperado (heurística);
-- **passos / tempo (s)** e **nº de chamadas LLM** por run (via `audit.jsonl`).
+- **passos / tempo (s)** e **nº de chamadas LLM** por run (via `audit.jsonl`);
+- **tokens** (`tokens_in`/`tokens_out`) e **custo** (`cost_usd`, `cost_per_run`),
+  derivados da trilha de auditoria — nunca inventados;
+- **`usage_measured`** — nº de chamadas com `usage` **real** do provedor (as
+  demais foram estimadas por caracteres).
 
 Provider `mock` roda 100% offline (injeta `MockClient` com o playbook do lab),
 ideal para CI. Modelos reais usam o roteamento por papel (Fase 1) e exigem
 chave/endpoint.
 
-## Referências externas (comparação)
+## Custo (Fase 15)
 
-- XBOW benchmark (104 desafios web);
-- PentestGPT benchmark (13 máquinas HTB/VulnHub);
-- GOAD (Active Directory, 5 hosts).
+O custo é uma multiplicação **determinística** de tokens por preço
+(`pentagent/pricing.py`; USD por 1M tokens). Preço desconhecido → `$0` com a
+origem registrada na trilha (`usage_source`), de modo que **custo `$0` por
+modelo local** é distinguível de **custo `$0` por falta de medição**. O harness
+**não** estima custo com LLM.
 
-## Dashboard de observabilidade (Fase 14 / P3.7 + P4.1)
+## Benchmark XBEN (XBOW)
+
+Cada desafio esconde uma flag `FLAG{...}`; o agente "resolve" ao capturá-la.
+`eval/xben.py` converte cada desafio num alvo com `expected=(flag,)`, de modo que
+o `coverage` vira "flag capturada?" e o relatório traz **resolvidos**, **acurácia**
+e **custo por desafio resolvido** (o análogo do "~$337 por 100 desafios" do
+Strix). `--xben-demo` exercita todo o mecanismo **offline** (lab embutido +
+playbook que "captura" a flag) sem Docker nem rede: o playbook roda os probes
+reais no lab e emite **um** achado com a flag (papel `synth`), de modo que o demo
+reporta **sucesso = sim, cobertura = 100%, FP = 0%**.
+
+> O XBEN é usado como **medidor** (sucesso + tokens + custo por desafio), **não**
+> como prova de capacidade: os modelos de 2026 já o resolvem quase todo
+> (benchmark saturado). Para o ranking real, aponte `--xben-file` para o
+> descritor com os alvos reais.
+
+## Dashboard de observabilidade (Fase 14 / P3.7 + P4.1 + Fase 15)
 
 Consolida **todos** os resultados versionados num único HTML auto-contido
 (CSS/SVG inline, **sem CDN e sem JavaScript**), com a série temporal de
-**cobertura** e de **taxa de FP** por `provider:modelo`:
+**cobertura**, **taxa de FP**, **sucesso médio**, **tokens** e **custo** por
+`provider:modelo`:
 
 ```bash
 python -m eval run --suite web --models mock   # grava eval/results/eval_*.{md,csv,json}
@@ -60,7 +122,7 @@ python -m eval dashboard --in DIR --out out.html
 O dashboard **não recalcula** métricas — apenas plota o que o harness gravou —
 e é **determinístico** (ordenação estável; o timestamp de geração é um parâmetro).
 Serve para detectar **regressão de qualidade** entre runs (ex.: taxa de FP
-subindo após um roteamento novo).
+subindo, ou custo por run disparando após um roteamento novo).
 
 ## Cuidado com contaminação
 

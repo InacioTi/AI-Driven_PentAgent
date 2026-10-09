@@ -1,7 +1,7 @@
 # AI-Driven PentAgent
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-787%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-820%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-77%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -32,6 +32,7 @@ Projeto de estudo inspirado no curso [*AI-Driven Pentest* (AulasHack / Iran Mace
 | [config/scope.example.yaml](config/scope.example.yaml) | escopo estruturado: alvos autorizados/negados (Fase 10) |
 | [config/pentest-types/](config/pentest-types/) | tipos de pentest e checklists customizados (Fase 10) |
 | [docs/MODELOS.md](docs/MODELOS.md) | **provedores e modelos** suportados, roteamento por papel e custo |
+| [eval/README.md](eval/README.md) | **harness de avaliação**: alvos externos/Docker, benchmark XBEN e medição de tokens/custo (Fase 15) |
 | [docs/REVISAO-CLAUDE.md](docs/REVISAO-CLAUDE.md) | **prompt pronto** para pedir revisão/crítica do projeto a outra IA |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | como contribuir: ambiente, testes, lint, Docker e PR |
 | [SECURITY.md](SECURITY.md) | uso autorizado, gestão de segredos e reporte de falhas |
@@ -316,7 +317,7 @@ Edite-os para adaptar metodologia, idioma ou rigor dos parsers de JSON.
 
 ```bash
 python -m pytest tests/ -v                  # detalhado
-python -m pytest -q                         # 787 testes (modo CI)
+python -m pytest -q                         # 820 testes (modo CI)
 python -m ruff check .                      # lint (E9/F) - precisa passar limpo
 python -m pytest -q --cov=pentagent --cov-report=term-missing
 ```
@@ -356,21 +357,30 @@ grafo/RAG/MITRE, auth/sessão + SPA, **MCP**, **harness de avaliação** e
 `test_tools_market.py`):
 
 ```bash
-python -m pytest -q          # 787 testes
+python -m pytest -q          # 820 testes
 ```
 
-**Observabilidade do eval (Fase 14 / P3.7 + P4.1)**: o harness grava a métrica de
-**taxa de FP** (achados reportados que não batem com o esperado) junto de
-cobertura, passos, tempo e nº de chamadas LLM. O dashboard consolida tudo:
+**Harness fora do lab + custo (Fase 15)**: o eval deixou de ser exclusivo do lab
+embutido — agora avalia **alvos externos/internos reais** por URL (`--target`),
+**alvos Docker** (que o harness sobe/derruba; `--suite-file`), e o **benchmark
+XBEN (XBOW) por flag** (`--xben-file`/`--xben-demo`). O harness mede **sucesso**
+(todos os esperados detectados; em alvo por flag = flag capturada), **tokens**
+e **custo (USD)** por run, além de cobertura, taxa de FP, passos, tempo e nº de
+chamadas LLM. O dashboard consolida tudo:
 
 ```bash
+python -m eval run --target https://alvo.interno --expect admin --models openai:gpt-4o --yes
+python -m eval run --xben-file benchmarks/xben.yaml --models openai:gpt-4o
 python -m eval run --suite web --models mock   # grava eval/results/eval_*.json
 python -m eval dashboard                        # gera eval/results/dashboard.html
 ```
 
-O HTML é auto-contido (sem CDN/JS) e mostra a evolução de **cobertura** e
-**taxa de FP** por `provider:modelo` — útil para detectar regressão de qualidade
-entre runs. Detalhes das métricas em [eval/README.md](eval/README.md).
+O HTML é auto-contido (sem CDN/JS) e mostra a evolução de **cobertura**, **taxa
+de FP**, **sucesso médio**, **tokens** e **custo** por `provider:modelo` — útil
+para detectar regressão de qualidade entre runs. O custo é determinístico
+(tokens × tabela de preços em `pentagent/pricing.py`); `$0` pode ser modelo
+local **ou** preço desconhecido (a origem fica na trilha, `usage_source`).
+Detalhes em [eval/README.md](eval/README.md).
 
 ## Roadmap
 
@@ -390,6 +400,7 @@ O plano de evolução por fases (com critérios de aceite e nota de VPS) está e
 - [x] Fase 11 — memória de engajamento (Findings DB), pegada (noise) e engenharia de detecção (`engagement`, `detect`)
 - [x] Fase 12 — tipos customizados + edição de checklist + análise de binário (`types new/add-item/rm-item`, `--type binary`)
 - [x] Fase 13 — ferramentas de mercado (dirsearch/feroxbuster) + wordlists externas (`PENTAGENT_WORDLISTS_DIR`, SecLists)
+- [x] Fase 15 — harness **fora do lab** (alvos externos/internos por URL, Docker `run`/`compose`, descritores `--suite-file`), benchmark **XBEN (XBOW)** por flag (`--xben-file`/`--xben-demo`) e medição de **tokens + custo (USD)** por run (harness + dashboard)
 - [x] Fase 14 — endurecimento + relatório auditável (evidência bruta P3.2, cadeia de ataque P3.3, CVSS determinístico P3.4, export SARIF/DefectDojo/Faraday P3.5, assinatura P3.6, dashboard do eval P4.1, cache do grafo P4.2, MCP do Burp P4.3) + integrações CLI: cliente MCP genérico P2.1 (`mcp-servers list`), viewer web local P2.3 (`viewer`), escopo por diff de CI/CD P2.4 (`ci`) e modo Reteste P5 (`retest`)
 
 Itens menores: SQL injection explícita no playbook de demo (via HITL de

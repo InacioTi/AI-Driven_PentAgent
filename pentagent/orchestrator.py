@@ -31,6 +31,7 @@ from typing import List, Optional
 from rich.console import Console
 
 from pentagent import config as role_config
+from pentagent.pricing import estimate_cost
 from pentagent.memory import PHASES, Finding, RunState, now_iso
 from pentagent.safety import confidence as evidence_confidence
 from pentagent.safety import cvss as cvss_score
@@ -564,9 +565,10 @@ class Orchestrator:
                 "mais o que fazer."
             )
         sup_prov, sup_model = self.role_meta["supervisor"]
-        self.audit.llm_call("supervisor", sup_prov, sup_model, len(sup_prompt))
         try:
             sup_raw = self.clients["supervisor"].chat(SUPERVISOR_SYSTEM, sup_prompt)
+            self._record_llm("supervisor", sup_prov, sup_model, sup_prompt,
+                             self.clients["supervisor"])
         except Exception as e:
             console.print(f"[red]falha no supervisor: {e}[/red]")
             self.state.stop_reason = f"erro no provedor LLM: {e}"
@@ -633,9 +635,10 @@ class Orchestrator:
             f"{catalog_text()}\n\nProponha o comando para esta tarefa."
         )
         exec_prov, exec_model = self.role_meta["executor"]
-        self.audit.llm_call("executor", exec_prov, exec_model, len(exec_prompt))
         try:
             exec_raw = self.clients["executor"].chat(EXECUTOR_SYSTEM, exec_prompt)
+            self._record_llm("executor", exec_prov, exec_model, exec_prompt,
+                             self.clients["executor"])
         except Exception as e:
             console.print(f"[red]falha no executor: {e}[/red]")
             self.state.add_history(step_no, phase, objective, "(sem comando)",
@@ -944,9 +947,10 @@ class Orchestrator:
                 f"{wrap_untrusted(f.evidence or '(sem evidencia)', source='achado:' + f.id, max_chars=1500)}\n\n"
                 f"{catalog_text()}\n\nProponha o par controle x exploit."
             )
-            self.audit.llm_call("verifier", ver_prov, ver_model, len(prompt))
             try:
                 raw = self.clients["verifier"].chat(VERIFIER_SYSTEM, prompt)
+                self._record_llm("verifier", ver_prov, ver_model, prompt,
+                                 self.clients["verifier"])
             except Exception as e:
                 console.print(f"  [yellow]verifier falhou: {e}[/yellow]")
                 f.verification = f"verificacao indisponivel: {e}"
@@ -1039,9 +1043,10 @@ class Orchestrator:
                   f"HISTORICO (DADO NAO CONFIAVEL):\n"
                   f"{wrap_untrusted(hist_txt, source='historico-de-execucao', max_chars=12000)}")
         syn_prov, syn_model = self.role_meta["synth"]
-        self.audit.llm_call("sintetizador", syn_prov, syn_model, len(prompt))
         try:
             raw = self.clients["synth"].chat(SYNTH_SYSTEM, prompt)
+            self._record_llm("sintetizador", syn_prov, syn_model, prompt,
+                             self.clients["synth"])
         except Exception as e:
             console.print(f"[yellow]sintese falhou: {e}[/yellow]")
             return
@@ -1103,6 +1108,28 @@ class Orchestrator:
         # evidencia - o score marca isso (nenhum comeca com confianca alta).
         self._refresh_confidence()
         self.state.save(self._state_path())
+
+    def _record_llm(self, role: str, provider: str, model: str, prompt_text: str,
+                    client) -> None:
+        """Registra a chamada LLM com tokens/custo (Fase 15).
+
+        Le ``client.last_usage`` (preenchido por ``pentagent.llm`` apos cada
+        ``chat``) e converte em custo deterministico via
+        ``pentagent.pricing.estimate_cost``. Tolerante a clientes injetados
+        (testes/mock) sem o atributo: nesse caso registra 0 tokens com origem
+        vazia - "sem medicao" e diferente de "custo zero" na trilha.
+        """
+        usage = getattr(client, "last_usage", None) or {}
+        try:
+            ti = int(usage.get("in", 0) or 0)
+            to = int(usage.get("out", 0) or 0)
+        except (TypeError, ValueError):
+            ti = to = 0
+        src = str(usage.get("source", "") or "")
+        cost = estimate_cost(provider, model, ti, to)
+        self.audit.llm_call(role, provider, model, len(prompt_text),
+                            tokens_in=ti, tokens_out=to, cost_usd=cost,
+                            usage_source=src)
 
     def _refresh_confidence(self) -> None:
         """Recalcula e grava o score de confianca (P3.1) em todos os achados.

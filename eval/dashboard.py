@@ -9,6 +9,7 @@ auto-contido (sem CDN, sem dependencia de rede, sem JavaScript) com:
 
   - serie temporal de COBERTURA media por (provider:modelo);
   - serie temporal da taxa de FALSO-POSITIVO (FP%) por (provider:modelo);
+  - Fase 15: serie de SUCESSO, CUSTO (USD) e TOKENS por (provider:modelo);
   - barras inline (CSS/SVG) para leitura rapida no navegador ou no GitHub Pages.
 
 Decisoes de guardrail:
@@ -36,6 +37,8 @@ from typing import Dict, List, Optional
 
 SERIES_COLOR = "#2563eb"
 FP_COLOR = "#dc2626"
+OK_COLOR = "#16a34a"
+COST_COLOR = "#d97706"
 
 
 # --------------------------------------------------------------------------- #
@@ -73,6 +76,11 @@ def _series(dataset: dict) -> Dict[str, dict]:
                 "label": label_of(a),
                 "coverage": float(a.get("coverage", 0.0) or 0.0),
                 "fp_rate": float(a.get("fp_rate", 0.0) or 0.0),
+                "success_rate": float(a.get("success_rate", 0.0) or 0.0),
+                "cost_usd": float(a.get("cost_usd", 0.0) or 0.0),
+                "cost_per_run": float(a.get("cost_per_run", 0.0) or 0.0),
+                "tokens_in": int(a.get("tokens_in", 0) or 0),
+                "tokens_out": int(a.get("tokens_out", 0) or 0),
                 "findings": int(a.get("findings", 0) or 0),
                 "runs": int(a.get("runs", 0) or 0),
             })
@@ -88,6 +96,13 @@ def _series(dataset: dict) -> Dict[str, dict]:
                                 for x in rs) / n,
                 "fp_rate": sum(float(x.get("fp_rate", 0.0) or 0.0)
                                for x in rs) / n,
+                "success_rate": sum(1 for x in rs if x.get("success")) / n,
+                "cost_usd": sum(float(x.get("cost_usd", 0.0) or 0.0)
+                                for x in rs),
+                "cost_per_run": sum(float(x.get("cost_usd", 0.0) or 0.0)
+                                    for x in rs) / n,
+                "tokens_in": sum(int(x.get("tokens_in", 0) or 0) for x in rs),
+                "tokens_out": sum(int(x.get("tokens_out", 0) or 0) for x in rs),
                 "findings": sum(int(x.get("findings", 0) or 0) for x in rs),
                 "runs": n,
             })
@@ -96,8 +111,13 @@ def _series(dataset: dict) -> Dict[str, dict]:
 
 # --------------------------------------------------------------------------- #
 # Render
-def _bars(points: List[dict], key: str, color: str, scale: float) -> str:
-    """Barras horizontais inline (CSS). ``scale`` = valor que ocupa 100%."""
+def _bars(points: List[dict], key: str, color: str, scale: float,
+          fmt=str) -> str:
+    """Barras horizontais inline (CSS). ``scale`` = valor que ocupa 100%.
+
+    ``fmt`` formata o valor exibido (percentual por default; ``_fmt_cost`` para
+    custo em USD).
+    """
     if not points:
         return "<p class=\"empty\">_sem dados_</p>"
     rows = []
@@ -111,9 +131,17 @@ def _bars(points: List[dict], key: str, color: str, scale: float) -> str:
             "<span class=\"bar-track\">"
             f"<span class=\"bar-fill\" style=\"width:{pct:.1f}%;background:{color}\">"
             "</span></span>"
-            f"<span class=\"bar-val\">{val:.0%}</span>"
+            f"<span class=\"bar-val\">{html.escape(fmt(val))}</span>"
             "</div>")
     return "\n".join(rows)
+
+
+def _fmt_pct(v: float) -> str:
+    return f"{v:.0%}"
+
+
+def _fmt_cost(v: float) -> str:
+    return f"${v:.4f}" if v else "$0"
 
 
 def build_points(datasets: List[dict]) -> List[dict]:
@@ -125,6 +153,11 @@ def build_points(datasets: List[dict]) -> List[dict]:
             points.append({"label": label, "_stamp": stamp,
                            "coverage": row["coverage"],
                            "fp_rate": row["fp_rate"],
+                           "success_rate": row["success_rate"],
+                           "cost_usd": row["cost_usd"],
+                           "cost_per_run": row["cost_per_run"],
+                           "tokens_in": row["tokens_in"],
+                           "tokens_out": row["tokens_out"],
                            "findings": row["findings"]})
     points.sort(key=lambda p: (str(p["_stamp"]), str(p["label"])))
     return points
@@ -162,6 +195,11 @@ def render_html(datasets: List[dict], generated_at: Optional[str] = None) -> str
 
     fp_scale = max([float(p["fp_rate"]) for p in points] + [0.0]) or 1.0
     cov_scale = max([float(p["coverage"]) for p in points] + [0.0]) or 1.0
+    cost_scale = max([float(p["cost_usd"]) for p in points] + [0.0]) or 1.0
+    total_cost = sum(float(p["cost_usd"]) for p in points)
+    total_tokens = sum(int(p["tokens_in"]) + int(p["tokens_out"]) for p in points)
+    avg_success = (sum(float(p["success_rate"]) for p in points) / len(points)
+                   if points else 0.0)
 
     parts = [
         "<!DOCTYPE html>",
@@ -177,15 +215,27 @@ def render_html(datasets: List[dict], generated_at: Optional[str] = None) -> str
         f"<div class=\"kpi\">Runs avaliados<b>{total_runs}</b></div>",
         f"<div class=\"kpi\">Pontos na serie<b>{len(points)}</b></div>",
         f"<div class=\"kpi\">Modelos<b>{len({p['label'] for p in points})}</b></div>",
+        f"<div class=\"kpi\">Sucesso medio<b>{avg_success:.0%}</b></div>",
+        f"<div class=\"kpi\">Tokens (in+out)<b>{total_tokens}</b></div>",
+        f"<div class=\"kpi\">Custo total<b>{_fmt_cost(total_cost)}</b></div>",
         "</div>",
         "<h2>Cobertura media por execucao</h2>",
-        _bars(points, "coverage", SERIES_COLOR, cov_scale),
+        _bars(points, "coverage", SERIES_COLOR, cov_scale, _fmt_pct),
         "<p class=\"legend\">Cobertura = achados esperados detectados / esperados. "
         "Barra larga = maior cobertura (melhor).</p>",
+        "<h2>Sucesso por execucao</h2>",
+        _bars(points, "success_rate", OK_COLOR, 1.0, _fmt_pct),
+        "<p class=\"legend\">Sucesso = runs com todos os esperados detectados "
+        "(alvo por flag = flag capturada).</p>",
         "<h2>Taxa de falso-positivo por execucao</h2>",
-        _bars(points, "fp_rate", FP_COLOR, fp_scale),
+        _bars(points, "fp_rate", FP_COLOR, fp_scale, _fmt_pct),
         "<p class=\"legend\">FP% = achados reportados que nao batem com o esperado "
         "/ reportados. Barra larga = mais ruido (pior).</p>",
+        "<h2>Custo por execucao (USD)</h2>",
+        _bars(points, "cost_usd", COST_COLOR, cost_scale, _fmt_cost),
+        "<p class=\"legend\">Custo = tokens x tabela de precos "
+        "(<code>pentagent/pricing.py</code>). <code>$0</code> pode ser modelo "
+        "local OU preco desconhecido.</p>",
         "<footer>Gerado por <code>python -m eval dashboard</code>. Fonte: JSONs em "
         "eval/results/. Metricas declaradas pelo harness; o dashboard nao "
         "recalcula nem inventa dados.</footer>",

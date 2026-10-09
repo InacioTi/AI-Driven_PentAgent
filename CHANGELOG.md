@@ -239,6 +239,57 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Fase 15 — harness FORA do lab embutido** (alvos externos/internos reais,
+  não só o lab): o harness de avaliação (`eval/`) deixa de ser exclusivo do lab
+  embutido. Novos **tipos de alvo** em `eval/suites.py` (`Target`):
+  - `url` — alvo **já em execução** (pentest externo/interno, container à
+    parte) informado por URL: `python -m eval run --target https://alvo:8443
+    --expect admin --models openai:gpt-4o --yes`;
+  - `docker` — alvo que o **próprio harness sobe/derruba** via `docker run` ou
+    `docker compose` (`eval/docker_target.py`), com flag injetada por variável
+    de ambiente (`FLAG=...`), publicação de porta efêmera e espera de *health
+    probe*;
+  - descritores genéricos em YAML/JSON: `python -m eval run --suite-file
+    alvos.yaml` (`load_suite_file`) — o harness percorre o **mesmo contrato**
+    (`target_session(target)` → `base_url`) para lab, URL e Docker, sem editar
+    código.
+  Nenhum alvo antigo quebra (todos os campos novos têm default).
+- **Fase 15 — benchmark XBEN (XBOW) com flag e medição de custo**
+  (`eval/xben.py`): suite que converte cada desafio em um alvo com
+  `flag: FLAG{...}` embutida (`expected=(flag,)`), de modo que o `coverage` do
+  run vira **"flag capturada?"** e o sucesso é pontuado **por flag**.
+  `load_xben_suite` lê o descritor (YAML/JSON; alvos `url` ou `compose`/`image`,
+  `inject_flag_env` passa `FLAG=...` ao container); `extract_flags`/`parse_flag`
+  reconhecem `FLAG{...}`; `summarize`/`summarize_per_model` devolvem
+  resolvidos/acuracia/**custo** e **custo por desafio resolvido** (o análogo do
+  "~$337 por 100 desafios" do Strix). `--xben-demo` entrega um caminho
+  **offline** (lab embutido + playbook que "captura" a flag) para exercitar o
+  mecanismo no CI **sem Docker nem rede**. O XBEN é usado como **medidor**
+  (sucesso + tokens + custo por desafio), não como prova de capacidade — o
+  benchmark está saturado para os modelos de 2026.
+- **Fase 15 — medição de tokens e CUSTO por run** (`pentagent/pricing.py` +
+  `pentagent/llm.py` + `pentagent/safety/audit.py` + `eval/harness.py`):
+  - tabela de preços (`PRICING`, USD por 1M tokens, casamento exato → prefixo de
+    modelo → default do provedor; locais custam **0**) e `estimate_cost`
+    **determinístico** (tokens × preço), *fail-safe*: preço desconhecido → `0.0`;
+  - `LLMClient` passa a guardar `last_usage` (`in`/`out`/`source`) a partir do
+    `usage` do provedor (vocabulários OpenAI e Anthropic) ou, na ausência dele,
+    por **estimativa de caracteres** — sempre **rotulada** (`provider` /
+    `estimado` / `mock`), para que custo `0` por *não medição* nunca se confunda
+    com custo `0` legítimo (modelo local);
+  - a trilha de auditoria registra `tokens_in`/`tokens_out`/`cost_usd`/
+    `usage_source` no evento `llm_call` (retrocompatível: a assinatura antiga
+    continua válida);
+  - métricas do harness estendidas: `success`/`success_rate`, `tokens_in`/
+    `tokens_out`, `cost_usd`, `cost_per_run` e `usage_measured` (nº de chamadas
+    com `usage` **real** do provedor), por run e por agregado de modelo;
+  - o **dashboard** (`eval/dashboard.py`) ganha KPIs de **sucesso médio**,
+    **tokens** e **custo total**, além de gráficos de tokens e custo por série.
+- **Testes da Fase 15**: `tests/test_p15_pricing_usage.py` (15) cobrindo tabela
+  de preços/`estimate_cost`/captura de `usage`/trilha; `tests/test_p15_xben_targets.py`
+  (18) cobrindo parsing de flag, descritor XBEN, `target_session` genérico,
+  alvo ad-hoc, `load_suite_file`, scoring XBEN, métricas de custo e o **demo
+  XBEN ponta a ponta** (flag capturada → `success`, `coverage=1`, `FP=0`).
 - **Fase 14 — P2.1 cliente MCP genérico** (`pentagent/tools/mcp_client.py`):
   consumidor de servidores **MCP** (Model Context Protocol) por `stdio` ou
   `http`, com descoberta de ferramentas (`discover_bindings`), registro
@@ -331,6 +382,11 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Alterado
 
+- README, `eval/README.md` e roadmap atualizados para a **Fase 15**: harness
+  fora do lab (alvos externos por URL, Docker `run`/`compose` e `--suite-file`),
+  benchmark XBEN por flag, métricas de sucesso/tokens/custo e novos exemplos de
+  `python -m eval`. Contagem de testes **787 → 820** (badge e seções de testes);
+  `ruff check .` limpo.
 - Limpeza de lint: **31 avisos do ruff** (`E9`/`F`) zerados, incluindo imports
   não usados em `pentagent/`, `eval/` e `tests/`. As reexportações públicas de
   `pentagent.tools.base` (`parse_output`, `build_command`,
@@ -348,7 +404,16 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Corrigido
 
-- Nada até o momento.
+- **Demo XBEN offline pontuava 0/1 com 100% de FP** (`eval/xben.py`):
+  `demo_playbook` anexava o achado da flag com papel `executor`, mas o
+  `MockClient` roteia por papel — a entrada era consumida pelo **executor** no
+  meio do loop e nunca chegava ao sintetizador, então a flag não virava
+  `finding` (o harness via 0 detectados e contava as demais saídas como FP).
+  Agora o achado usa o papel **`synth`** (único consumido pelo sintetizador) e a
+  lista de achados do lab é substituída por um **único** achado (a flag),
+  evitando FP espúrio — o demo passa a reportar **sucesso = sim, cobertura =
+  100%, FP = 0%**. Testes: `tests/test_p15_xben_targets.py`
+  (`test_demo_suite_e_playbook_offline`, `test_demo_xben_e2e_offline`).
 
 ## [0.1.0] — 2026-10-08
 

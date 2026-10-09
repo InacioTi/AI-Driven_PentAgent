@@ -48,6 +48,11 @@ class LLMClient:
         self.temperature = temperature
         self.timeout = timeout
         self.max_retries = max_retries
+        # Fase 15: metrica de uso da ULTIMA chamada (tokens de entrada/saida e
+        # a origem do dado). O controller le isso logo apos o `chat` para
+        # registrar tokens/custo na trilha de auditoria. Default: vazio -
+        # "sem informacao" e diferente de "0 token".
+        self.last_usage: dict = {"in": 0, "out": 0, "source": ""}
 
         if self.provider == "anthropic":
             self.base_url = base_url or os.getenv(
@@ -70,9 +75,47 @@ class LLMClient:
     # ------------------------------------------------------------------ #
     def chat(self, system: str, user: str, max_tokens: int = 1600) -> str:
         """Envia uma conversa de turno unico e retorna o texto do assistant."""
+        # Zera o uso antes de cada chamada: se a chamada falhar, o controller
+        # nao deve atribuir tokens/custo de uma chamada ANTERIOR a esta.
+        self.last_usage = {"in": 0, "out": 0, "source": ""}
         if self.provider == "anthropic":
             return self._chat_anthropic(system, user, max_tokens)
         return self._chat_openai_compat(system, user, max_tokens)
+
+    # -- metricas de uso (Fase 15) ------------------------------------- #
+    @staticmethod
+    def _estimate_tokens(*texts) -> int:
+        """Aproximacao grosseira (~4 chars/token) quando o provedor nao informa
+        `usage`. Marcada como ``estimado`` na trilha - nunca como factura."""
+        total = sum(len(t or "") for t in texts)
+        return max(1, total // 4)
+
+    def _record_usage(self, usage, system: str, user: str, content: str,
+                      anthropic: bool = False) -> None:
+        """Normaliza o `usage` do provedor para ``{in, out, source}``.
+
+        Aceita os dois vocabularios observados na pratica
+        (`prompt_tokens`/`completion_tokens` e `input_tokens`/`output_tokens`).
+        Sem `usage` utilizavel, cai para estimativa por caracteres (rotulada).
+        """
+        ti = to = 0
+        source = ""
+        if isinstance(usage, dict):
+            ti = usage.get("prompt_tokens")
+            if ti is None:
+                ti = usage.get("input_tokens")
+            to = usage.get("completion_tokens")
+            if to is None:
+                to = usage.get("output_tokens")
+            ti = int(ti or 0)
+            to = int(to or 0)
+            if ti or to:
+                source = "provider"
+        if not source:
+            ti = self._estimate_tokens(system, user)
+            to = self._estimate_tokens(content)
+            source = "estimado"
+        self.last_usage = {"in": int(ti), "out": int(to), "source": source}
 
     def _chat_openai_compat(self, system: str, user: str, max_tokens: int) -> str:
         url = self.base_url.rstrip("/") + "/chat/completions"
@@ -105,6 +148,8 @@ class LLMClient:
                 content = data["choices"][0]["message"]["content"]
                 if content is None:
                     raise LLMError("Resposta sem conteudo (content=null)")
+                # Fase 15: captura `usage` para medir tokens/custo.
+                self._record_usage(data.get("usage"), system, user, content)
                 return content
             except (httpx.HTTPError, LLMError, KeyError, json.JSONDecodeError) as e:
                 last_err = e
@@ -141,6 +186,9 @@ class LLMClient:
                 )
                 if not text:
                     raise LLMError("Resposta sem blocos de texto")
+                # Fase 15: captura `usage` (input_tokens/output_tokens).
+                self._record_usage(data.get("usage"), system, user, text,
+                                   anthropic=True)
                 return text
             except (httpx.HTTPError, LLMError, KeyError, json.JSONDecodeError) as e:
                 last_err = e
@@ -161,6 +209,10 @@ class MockClient:
     def __init__(self, playbook: List[dict] | None = None):
         self.playbook = list(playbook or [])
         self.calls: List[dict] = []
+        # Fase 15: mantem o mesmo contrato de uso do LLMClient real (custo 0,
+        # origem "mock") para que o controller/harness nao precisem de caso
+        # especial ao ler `last_usage`.
+        self.last_usage: dict = {"in": 0, "out": 0, "source": "mock"}
 
     @staticmethod
     def _role_of(system: str) -> str:
@@ -181,6 +233,7 @@ class MockClient:
 
     def chat(self, system: str, user: str, max_tokens: int = 1600) -> str:
         self.calls.append({"system": system[:200], "user": user[:400]})
+        self.last_usage = {"in": 0, "out": 0, "source": "mock"}
         role = self._role_of(system)
         # consumo exato do papel detectado
         for entry in self.playbook:

@@ -47,9 +47,21 @@ class AuditLog:
         return out
 
     # eventos tipados (conveniencia) ------------------------------------- #
-    def llm_call(self, role: str, provider: str, model: str, prompt_chars: int) -> None:
+    def llm_call(self, role: str, provider: str, model: str, prompt_chars: int,
+                 tokens_in: int = 0, tokens_out: int = 0, cost_usd: float = 0.0,
+                 usage_source: str = "") -> None:
+        """Chamada LLM registrada na trilha (Fase 15: + tokens e custo).
+
+        `usage_source` diz de ONDE veio a contagem: ``provider`` (o provedor
+        devolveu `usage`), ``estimado`` (aproximacao por caracteres) ou
+        ``mock``. Sem isso, um custo 0 por nao-medicao seria indistinguivel de
+        um custo 0 legitimo (modelo local). ``cost_usd`` e deterministico
+        (tokens x tabela de precos em ``pentagent/pricing.py``).
+        """
         self.log("llm_call", role=role, provider=provider, model=model,
-                 prompt_chars=prompt_chars)
+                 prompt_chars=prompt_chars, tokens_in=int(tokens_in),
+                 tokens_out=int(tokens_out), cost_usd=round(float(cost_usd), 6),
+                 usage_source=usage_source)
 
     def command_generated(self, step: int, tool: str, command: str,
                           objective: str) -> None:
