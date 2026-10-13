@@ -9,7 +9,13 @@ memoria) continua guardando o digest da sessao para reuso pelas ferramentas.
 from __future__ import annotations
 
 import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import pytest
+
+from pentagent.llm import MockClient
+from pentagent.orchestrator import Orchestrator, RunConfig
 from pentagent.safety.audit import AuditLog, write_transcript
 from pentagent.safety.redact import REDACTED, contains_secret, redact, redact_obj
 
@@ -124,3 +130,95 @@ def test_transcript_and_audit_keep_plain_data(tmp_path):
     assert "nmap -sV -p 80,443" in raw
     assert "80/tcp open http" in raw
     assert REDACTED not in raw
+
+
+# --------------------------------------------------------------------------- #
+# E2E: fluxo real pelo orquestrador (auth_login contra alvo local)
+#
+# Prova que NENHUM caminho de escrita do pipeline (command_generated, guard,
+# executed, transcript de saida) contorna a redacao. O alvo e um servidor HTTP
+# efemero em loopback que devolve um cookie de sessao secreto - se a redacao
+# falhasse em qualquer ponto, o segredo em claro apareceria no audit/transcript.
+# --------------------------------------------------------------------------- #
+SECRET_PASS = "S3cret-LAB-Pass"
+SECRET_COOKIE = "tok-live-DEADBEEF"
+
+
+class _AuthLab(BaseHTTPRequestHandler):
+    def log_message(self, *a):  # silencia o log do servidor de teste
+        pass
+
+    def do_GET(self):
+        if self.path != "/login":
+            self.send_response(404)
+            self.end_headers()
+            return
+        html = ("<html><body><form method='post' action='/login'>"
+                "<input name='username'><input name='password' type='password'>"
+                "</form></body></html>")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(html.encode("utf-8"))
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        self.rfile.read(length)  # credenciais descartadas (alvo de teste)
+        self.send_response(200)
+        self.send_header("Set-Cookie", f"session={SECRET_COOKIE}; Path=/")
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+
+@pytest.fixture()
+def auth_target():
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _AuthLab)
+    srv.daemon_threads = True
+    port = srv.server_address[1]
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    yield f"http://127.0.0.1:{port}"
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_e2e_auth_login_nao_vaza_credenciais(auth_target, tmp_path):
+    base = auth_target
+    playbook = [
+        {"role": "supervisor", "response":
+            json.dumps({"action": "task", "phase": "test",
+                        "objective": "autenticar no painel local"})},
+        {"role": "executor", "response":
+            json.dumps({"tool": "auth_login",
+                        "command": f"auth_login {base}/login --user admin "
+                                   f"--pass {SECRET_PASS}",
+                        "rationale": "credenciais do alvo de teste autorizado",
+                        "expected_evidence": "cookie de sessao"})},
+        {"role": "supervisor", "response": '{"action":"done"}'},
+    ]
+    cfg = RunConfig(
+        targets=[base], scope_entries=[base], provider="mock", model="mock",
+        mode="auto", max_steps=4, runs_dir=tmp_path, run_id="p11-e2e",
+        auto_yes=True, hitl_steps="off",
+    )
+    orch = Orchestrator(cfg, llm=MockClient(playbook=playbook))
+    orch.run()
+
+    audit_raw = (orch.run_dir / "audit.jsonl").read_text(encoding="utf-8")
+    transcript_raw = (orch.run_dir / "transcript.log").read_text(encoding="utf-8")
+
+    # 1) nenhum segredo em texto claro em QUALQUER arquivo de log
+    for raw in (audit_raw, transcript_raw):
+        assert not contains_secret(raw, SECRET_PASS)
+        assert not contains_secret(raw, SECRET_COOKIE)
+
+    # 2) a redacao DE FATO ocorreu (placeholder presente, nome da flag mantido)
+    assert REDACTED in audit_raw
+    assert "--user" in audit_raw
+
+    # 3) o comando executou de fato (senao o teste passaria por vacuidade)
+    events = AuditLog(orch.run_dir).read_all()
+    assert any(e.get("event") == "executed" for e in events)
+    # a saida ecoou a linha de cookie, que veio redigida (prefixo mantido)
+    assert "cookies:" in transcript_raw
+    assert REDACTED in transcript_raw

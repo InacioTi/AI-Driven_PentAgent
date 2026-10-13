@@ -1,8 +1,8 @@
 # AI-Driven PentAgent
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-820%20passando-brightgreen)
-![Cobertura](https://img.shields.io/badge/cobertura-77%25%20(branch)-yellowgreen)
+![Testes](https://img.shields.io/badge/testes-862%20passando-brightgreen)
+![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
 ![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT-green)
@@ -317,7 +317,7 @@ Edite-os para adaptar metodologia, idioma ou rigor dos parsers de JSON.
 
 ```bash
 python -m pytest tests/ -v                  # detalhado
-python -m pytest -q                         # 820 testes (modo CI)
+python -m pytest -q                         # 862 testes (modo CI)
 python -m ruff check .                      # lint (E9/F) - precisa passar limpo
 python -m pytest -q --cov=pentagent --cov-report=term-missing
 ```
@@ -333,8 +333,11 @@ make demo      # E2E determinístico com provider `mock` (offline)
 
 **CI** (`.github/workflows/ci.yml`): a cada push/PR para `main` roda o lint
 (ruff) e a suíte completa em **Python 3.10, 3.11, 3.12 e 3.13**, exigindo
-cobertura â‰¥ 75% (`--cov-fail-under=75`). O CI usa apenas o provider `mock`, ou
-seja, **não precisa de chave de API nem de rede externa**.
+cobertura global â‰¥ 80% (`--cov-fail-under=80`) **e** um gate dedicado nos
+módulos de segurança (`Scope Guard` + `Risk Guard`, `--fail-under=98` em
+`pentagent/safety/guard.py` e `pentagent/safety/scope.py`, que hoje estão em
+**100%**). O CI usa apenas o provider `mock`, ou seja, **não precisa de chave de
+API nem de rede externa**.
 
 **Docker**:
 
@@ -357,7 +360,7 @@ grafo/RAG/MITRE, auth/sessão + SPA, **MCP**, **harness de avaliação** e
 `test_tools_market.py`):
 
 ```bash
-python -m pytest -q          # 820 testes
+python -m pytest -q          # 862 testes
 ```
 
 **Harness fora do lab + custo (Fase 15)**: o eval deixou de ser exclusivo do lab
@@ -381,6 +384,23 @@ para detectar regressão de qualidade entre runs. O custo é determinístico
 (tokens × tabela de preços em `pentagent/pricing.py`); `$0` pode ser modelo
 local **ou** preço desconhecido (a origem fica na trilha, `usage_source`).
 Detalhes em [eval/README.md](eval/README.md).
+
+## Capacidade validada × capacidade real comprovada
+
+Para não confundir **mecanismo testado** com **resultado comprovado**, este
+projeto separa explicitamente dois níveis de evidência:
+
+| Nível | O que prova | Como é obtido | Status atual |
+|---|---|---|---|
+| **Capacidade validada** | O **mecanismo** funciona ponta-a-ponta (guardrails, loop, relatório, tokens/custo, FP, kill switch) | suíte de testes + provider `mock` + lab embutido, **offline** | ✅ no CI (verde) |
+| **Capacidade real comprovada** | O agente **acha vulnerabilidade real** num alvo real, com provedor real | run com **provedor de nuvem pago** e/ou **XBEN real** (`--xben-file`), em alvo autorizado | ⏳ **não comprovada ainda** nesta máquina |
+
+> O `--xben-demo` (1 desafio, 100% mock) e o lab embutido provam **capacidade
+> validada**, não **capacidade real**: não devem ser lidos como evidência de que
+> o agente encontra vulnerabilidades reais. Para isso, use um provedor real e um
+> alvo fora do lab (`--target`/`--suite-file`/`--xben-file`). A taxa de FP de
+> uma amostra pequena é **inicial**, não conclusiva — sempre leia o número junto
+> do **tamanho da amostra** (`n=`, ver [eval/README.md](eval/README.md)).
 
 ## Roadmap
 

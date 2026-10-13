@@ -290,6 +290,30 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
   (18) cobrindo parsing de flag, descritor XBEN, `target_session` genérico,
   alvo ad-hoc, `load_suite_file`, scoring XBEN, métricas de custo e o **demo
   XBEN ponta a ponta** (flag capturada → `success`, `coverage=1`, `FP=0`).
+- **Fase 15 — P2.3: taxa de falso-positivo com amostra ROTULADA**
+  (`eval/fp_sample.py` + `python -m eval fp-sample`): mede FP sobre uma amostra
+  com **controle positivo** (alvo com defeito conhecido) e **controle negativo**
+  (alvo benigno, `expected=()` → **qualquer** achado é FP por definição). O
+  relatório (`fp_sample_*.md`) **sempre** imprime a linha `Amostra (n)` — nº de
+  alvos (positivos + negativos), runs e achados — junto da taxa de FP, com nota
+  de que amostras pequenas são **iniciais, não conclusivas**. Testes:
+  `tests/test_p23_fp_sample.py` (6).
+- **Fase 15 — medição de TEMPO por run e por etapa**: cada run registra a
+  duração total e o tempo por etapa/chamada LLM (via `audit.jsonl`), de modo que
+  o operador vê quanto tempo o pentest leva para **finalizar** e onde o tempo é
+  gasto (útil para dimensionar orçamento e detectar latência de provedor).
+- **Fase 15 — P3.1: rótulo `usage_source` no RELATÓRIO FINAL**: além da trilha
+  de auditoria, o **relatório visível ao cliente/operador** passa a exibir a
+  origem do custo (`provider`/`estimado`/`mock`), para que um `$0` no relatório
+  não seja lido como "sem custo" quando na verdade é "**não medido**" (ex.:
+  provedor mock ou preço desconhecido).
+- **Fase 15 — P3.3: separação explícita "capacidade validada" × "capacidade
+  real comprovada"**: README (nova seção) e `eval/README.md` deixam explícito
+  que a suíte + provider `mock` + lab embutido provam **capacidade validada**
+  (mecanismo ponta-a-ponta), enquanto um resultado com **provedor real** e/ou
+  **XBEN real** (`--xben-file`) é o que evidencia **capacidade real comprovada**.
+  O `--xben-demo` (1 desafio, 100% mock) e o lab **não** devem ser lidos como
+  prova de descoberta de vulnerabilidade real.
 - **Fase 14 — P2.1 cliente MCP genérico** (`pentagent/tools/mcp_client.py`):
   consumidor de servidores **MCP** (Model Context Protocol) por `stdio` ou
   `http`, com descoberta de ferramentas (`discover_bindings`), registro
@@ -382,11 +406,20 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Alterado
 
+- README e `eval/README.md` passam a documentar o subcomando `fp-sample`
+  (amostra rotulada de FP) e a seção **capacidade validada × real comprovada**
+  (P3.3); badges e contagem de testes atualizados (**862**).
+- **Fase 15 — P3.2: gate de cobertura nos módulos de segurança**: o CI sobe o
+  piso global de `--cov-fail-under` de 75% para **80%** e adiciona um passo
+  dedicado (py3.12) exigindo **≥ 98%** em `pentagent/safety/guard.py` e
+  `pentagent/safety/scope.py` (hoje em **100%** de statements+branch, via
+  `tests/test_p32_guard_scope_coverage.py`, 23 testes).
 - README, `eval/README.md` e roadmap atualizados para a **Fase 15**: harness
   fora do lab (alvos externos por URL, Docker `run`/`compose` e `--suite-file`),
   benchmark XBEN por flag, métricas de sucesso/tokens/custo e novos exemplos de
-  `python -m eval`. Contagem de testes **787 → 820** (badge e seções de testes);
-  `ruff check .` limpo.
+  `python -m eval`. Contagem de testes **787 → 820 → 862** (badge e seções de
+  testes; inclui o gate de cobertura P3.2, a amostra rotulada de FP P2.3 e a
+  medição de tempo por run/etapa); `ruff check .` limpo.
 - Limpeza de lint: **31 avisos do ruff** (`E9`/`F`) zerados, incluindo imports
   não usados em `pentagent/`, `eval/` e `tests/`. As reexportações públicas de
   `pentagent.tools.base` (`parse_output`, `build_command`,

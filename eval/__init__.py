@@ -12,9 +12,10 @@ Uso rapido:
   python -m eval run --suite web --models mock
   python -m eval run --suite web --models ollama:llama3.2 --models openai:gpt-4o
   python -m eval dashboard      # dashboard HTML dos resultados
+  python -m eval fp-sample --models mock   # taxa de falso-positivo (amostra rotulada)
 
 Ver ``eval/README.md`` para detalhes.
 """
 from __future__ import annotations
 
-__all__ = ["suites", "harness", "run", "dashboard"]
+__all__ = ["suites", "harness", "run", "dashboard", "fp_sample"]

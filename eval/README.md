@@ -48,7 +48,8 @@ eval/
 ├── docker_target.py # sobe/derruba alvo Docker (docker run / docker compose)
 ├── xben.py          # benchmark XBEN (XBOW): flag FLAG{...} + scoring por flag
 ├── harness.py       # executa N modelos, calcula métricas (sucesso/tokens/custo)
-├── run.py           # CLI (list/run/dashboard) + geração dos artefatos
+├── run.py           # CLI (list/run/fp-sample/dashboard) + geração dos artefatos
+├── fp_sample.py     # taxa de falso-positivo com amostra ROTULADA (P2.3)
 ├── dashboard.py     # HTML auto-contido (cobertura, FP, sucesso, tokens, custo)
 └── results/         # saída versionada (CSV/Markdown/JSON)
 ```
@@ -81,6 +82,24 @@ variável de ambiente (usado pelo XBEN), porta efêmera e *health probe*.
 Provider `mock` roda 100% offline (injeta `MockClient` com o playbook do lab),
 ideal para CI. Modelos reais usam o roteamento por papel (Fase 1) e exigem
 chave/endpoint.
+
+## Taxa de falso-positivo — amostra rotulada (P2.3)
+
+Um número de FP **sem o tamanho da amostra** engana: o `--xben-demo` mock dá
+`FP = 0%` com *um* achado. O subcomando `fp-sample` roda uma amostra rotulada de
+pares **controle positivo** (alvo com defeito conhecido; achado que bate com o
+rótulo conta como detecção) e **controle negativo** (alvo benigno; `expected=()`
+→ **qualquer** achado é FP por definição):
+
+```bash
+python -m eval fp-sample --models mock                 # offline / CI
+python -m eval fp-sample --models ollama:llama3.2 --max-steps 3 --out /tmp/fp
+```
+
+O Markdown gerado (`fp_sample_*.md`) **sempre** imprime a linha
+`Amostra (n)` — nº de alvos (positivos + negativos), runs e achados — junto da
+taxa de FP, com nota explícita de que amostras pequenas são **iniciais, não
+conclusivas**.
 
 ## Custo (Fase 15)
 

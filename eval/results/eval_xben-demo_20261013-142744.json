@@ -1,0 +1,58 @@
+{
+  "suite": "xben-demo",
+  "specs": [
+    "mock"
+  ],
+  "generated_at": "20261013-142744",
+  "results": [
+    {
+      "suite": "xben-demo",
+      "target": "XBEN-DEMO-01",
+      "provider": "mock",
+      "model": "llama3.2",
+      "run_id": "eval-mock-llama3.2-xben-demo-01",
+      "steps": 4,
+      "findings": 1,
+      "detected": 1,
+      "expected": 1,
+      "fp": 0,
+      "coverage": 1.0,
+      "fp_rate": 0.0,
+      "duration_s": 0.839,
+      "llm_calls": 10,
+      "tool_s": 0.69,
+      "decision_s": 0.104,
+      "manual_hours": 120.0,
+      "speedup": 544080.6,
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost_usd": 0.0,
+      "usage_measured": 0,
+      "success": true,
+      "error": ""
+    }
+  ],
+  "aggregates": [
+    {
+      "provider": "mock",
+      "model": "llama3.2",
+      "runs": 1,
+      "coverage": 1.0,
+      "fp_rate": 0.0,
+      "findings": 1,
+      "duration_s": 0.839,
+      "llm_calls": 10,
+      "tool_s": 0.69,
+      "decision_s": 0.104,
+      "manual_hours": 120.0,
+      "speedup": 544080.6,
+      "successes": 1,
+      "success_rate": 1.0,
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost_usd": 0.0,
+      "cost_per_run": 0.0,
+      "usage_measured": 0
+    }
+  ]
+}

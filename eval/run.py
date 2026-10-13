@@ -207,6 +207,18 @@ def cmd_run(args) -> int:
     return 0
 
 
+def cmd_fp_sample(args) -> int:
+    """Delega a amostra rotulada de falso-positivo (P2.3) para ``eval.fp_sample``."""
+    from eval import fp_sample
+
+    argv = ["--out", args.out, "--max-steps", str(args.max_steps)]
+    for spec in (args.models or []):
+        argv += ["--models", spec]
+    if args.yes:
+        argv.append("--yes")
+    return fp_sample.main(argv)
+
+
 def cmd_dashboard(args) -> int:
     from eval import dashboard
     out = dashboard.build_dashboard(Path(args.in_dir), args.out)
@@ -245,6 +257,15 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--yes", action="store_true",
                     help="auto-aprova comandos CAUTION no run de avaliacao")
     rp.set_defaults(func=cmd_run)
+
+    fp = sub.add_parser("fp-sample",
+                        help="mede a taxa de FP numa amostra rotulada (P2.3)")
+    fp.add_argument("--models", action="append", default=[],
+                    help="provider[:modelo]; repetivel (default: mock)")
+    fp.add_argument("--out", default=str(DEFAULT_OUT))
+    fp.add_argument("--max-steps", type=int, default=12)
+    fp.add_argument("--yes", action="store_true")
+    fp.set_defaults(func=cmd_fp_sample)
 
     dp = sub.add_parser("dashboard", help="gera dashboard HTML dos resultados")
     dp.add_argument("--in", dest="in_dir", default=str(DEFAULT_OUT),

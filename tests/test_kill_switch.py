@@ -64,3 +64,56 @@ def test_normal_command_unaffected(tmp_path):
     assert res.timed_out is False
     assert res.exit_code == 0
     assert "123" in res.output
+
+
+# --------------------------------------------------------------------------- #
+# Fase 15 / P1.2: MEDICAO do tempo do kill switch
+#
+# O operador precisa saber QUANTO tempo o switch leva para derrubar um comando
+# em voo (flag -> processo morto). Medimos de duas formas complementares:
+#   * `kill_latency_s` (instrumentado em `_supervise`): deteccao da flag ate a
+#     arvore do processo estar morta (custo do taskkill/terminate);
+#   * wall-clock do teste: do `write_text(kill.flag)` ate `run_shell` retornar.
+# O limite superior e KILL_POLL_INTERVAL (espera do polling) + folga do SO.
+# --------------------------------------------------------------------------- #
+from pentagent.tools.base import KILL_POLL_INTERVAL  # noqa: E402
+
+
+def test_kill_switch_reporta_latencia_medida(tmp_path):
+    t = _kill_after(tmp_path, 0.6)
+    res = run_shell(SLEEP_CMD, run_dir=tmp_path, timeout=30)
+    t.join(timeout=5)
+
+    assert res.killed is True
+    # latencia medida (>0) e dentro do custo esperado do switch
+    assert res.kill_latency_s > 0.0
+    assert res.kill_latency_s < KILL_POLL_INTERVAL + 5.0, res.kill_latency_s
+
+
+def test_kill_flag_ate_termino_e_rapido(tmp_path):
+    """Wall-clock: do flag escrito ate a funcao retornar fica proximo do poll."""
+    flag = tmp_path / "kill.flag"
+
+    def _go():
+        time.sleep(0.6)
+        flag.write_text("acionado\n", encoding="utf-8")
+
+    th = threading.Thread(target=_go, daemon=True)
+    th.start()
+    res = run_shell(SLEEP_CMD, run_dir=tmp_path, timeout=30)
+    th.join(timeout=5)
+
+    assert res.killed is True
+    # o comando dormia 30s; terminar em < KILL_POLL_INTERVAL + folga prova o kill
+    assert res.duration_s < KILL_POLL_INTERVAL + 5.0, res.duration_s
+
+
+def test_sem_kill_latencia_e_zero(tmp_path):
+    """Sem kill, `kill_latency_s` fica 0.0 (campo so reporta custo real)."""
+    res_timeout = run_shell(SLEEP_CMD, run_dir=tmp_path, timeout=1)
+    assert res_timeout.killed is False
+    assert res_timeout.kill_latency_s == 0.0
+
+    res_ok = run_shell(f'"{sys.executable}" -c "print(1)"',
+                       run_dir=tmp_path, timeout=30)
+    assert res_ok.kill_latency_s == 0.0

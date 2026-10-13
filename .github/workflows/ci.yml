@@ -50,7 +50,15 @@ jobs:
         run: |
           python -m pytest -q \
             --cov=pentagent --cov-report=term-missing \
-            --cov-report=xml --cov-fail-under=75
+            --cov-report=xml --cov-fail-under=80
+      - name: Gate de cobertura - nucleo de seguranca (somente 3.12)
+        if: matrix.python-version == '3.12'
+        run: |
+          # P3.2: os modulos que decidem o que PODE rodar (Scope Guard e Risk
+          # Guard) exigem cobertura quase total - nao apenas o numero global.
+          python -m coverage report \
+            --include="pentagent/safety/guard.py,pentagent/safety/scope.py" \
+            --fail-under=98
       - name: Publicar cobertura (somente 3.12)
         if: matrix.python-version == '3.12'
         uses: actions/upload-artifact@v7

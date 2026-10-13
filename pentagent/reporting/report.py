@@ -32,6 +32,69 @@ _STATUS_PT = {
     "sem_proposta": "sem proposta",
 }
 
+# Fase 15 / P3.1: o `usage_source` de cada chamada LLM precisa aparecer tambem
+# no RELATORIO FINAL (nao so na trilha de auditoria). Sem isso, um `US$ 0` por
+# provider mock / preco desconhecido seria lido como "sem custo" quando, na
+# verdade, significa "nao medido".
+_USAGE_SOURCE_PT = {
+    "provider": "medido no provedor (usage real devolvido pela API)",
+    "estimado": "estimado por caracteres (o provedor nao devolveu usage)",
+    "mock": "mock (provider simulado - sem custo real)",
+}
+
+
+def usage_section(events) -> str:
+    """Secao "Consumo e Custo (LLM)" derivada dos eventos ``llm_call``.
+
+    Determinística: apenas soma o que a trilha registrou (tokens x tabela de
+    precos em ``pentagent/pricing.py``). Torna explicito o ``usage_source``
+    para que um valor ``US$ 0`` nunca seja interpretado como "sem custo"
+    quando, de fato, o custo NAO foi medido (mock ou preco desconhecido).
+    """
+    llm = [e for e in (events or []) if e.get("event") == "llm_call"]
+
+    def _num(v, cast):
+        # Entradas malformadas (None, "abc") nunca podem quebrar o laudo:
+        # viram 0 e a secao segue sendo renderizada.
+        try:
+            return cast(v)
+        except (TypeError, ValueError):
+            return cast(0)
+
+    ti = sum(_num(e.get("tokens_in", 0), int) for e in llm)
+    to = sum(_num(e.get("tokens_out", 0), int) for e in llm)
+    cost = sum(_num(e.get("cost_usd", 0.0), float) for e in llm)
+    srcs = Counter((e.get("usage_source") or "") for e in llm)
+    dominant = srcs.most_common(1)[0][0] if srcs else ""
+
+    md: list = ["## Consumo e Custo (LLM)", ""]
+    if not llm:
+        md.append("_Nenhuma chamada LLM registrada na trilha._")
+        md.append("")
+        return "\n".join(md)
+
+    md.append(f"- Chamadas LLM (eventos `llm_call`): **{len(llm)}**")
+    md.append(f"- Tokens: **{ti}** entrada / **{to}** saida")
+    md.append(f"- Custo estimado: **US$ {cost:.4f}** (tokens x tabela de precos "
+              "`pentagent/pricing.py`)")
+    md.append(f"- **Origem dos tokens (`usage_source`):** "
+              f"{_USAGE_SOURCE_PT.get(dominant, dominant or 'nao medido')}"
+              "  ")
+    md.append("")
+    md.append("| Origem (`usage_source`) | Chamadas | Significado |")
+    md.append("|---|---:|---|")
+    for src, n in sorted(srcs.items(), key=lambda kv: (-kv[1], kv[0])):
+        md.append(f"| `{src or 'nao_medido'}` | {n} | "
+                  f"{_USAGE_SOURCE_PT.get(src, 'origem nao reconhecida')} |")
+    md.append("")
+    if dominant in ("mock", ""):
+        md.append("> **Atencao:** o custo NAO foi medido a partir de um provedor "
+                  f"real (origem `{dominant or 'nao_medido'}`). O valor "
+                  f"`US$ {cost:.4f}` NAO significa \"sem custo\": significa "
+                  "\"nao medido\".")
+        md.append("")
+    return "\n".join(md)
+
 
 def generate_report(state: RunState, run_dir: Path,
                     audit: Optional[AuditLog] = None) -> Path:
@@ -309,6 +372,13 @@ def generate_report(state: RunState, run_dir: Path,
         # Reusa os eventos ja lidos; determinista e sem chamada de LLM.
         from pentagent.reporting import timing as timing_metrics
         md.append(timing_metrics.markdown_section(state, events))
+        md.append("")
+
+        # -------------------------------------------------------------- #
+        # Fase 15 / P3.1: consumo/custo das chamadas LLM com rotulo explicito
+        # de `usage_source`, para que "US$ 0" nunca seja lido como "sem custo"
+        # quando o valor de fato NAO foi medido (mock/preco desconhecido).
+        md.append(usage_section(events))
         md.append("")
 
     # ------------------------------------------------------------------ #

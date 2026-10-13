@@ -753,8 +753,12 @@ class Orchestrator:
         if getattr(result, "killed", False):
             # Fase 14 / P1.2: o kill switch matou um comando em voo.
             status = "morto (kill switch)"
+            # Fase 15 / P1.2: reporta o tempo efetivo entre a deteccao da flag
+            # de kill e o termino da arvore do processo (kill_latency_s).
             self.audit.lifecycle("kill switch em comando em voo",
-                                 step=step_no, command=call.command)
+                                 step=step_no, command=call.command,
+                                 kill_latency_s=getattr(result,
+                                                        "kill_latency_s", 0.0))
         elif result.timed_out:
             status = "timeout"
         elif result.exit_code not in (0, None):

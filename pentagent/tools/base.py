@@ -58,6 +58,11 @@ class ExecResult:
     duration_s: float
     timed_out: bool = False
     killed: bool = False
+    # Fase 15 / P1.2: tempo medido entre a OBSERVACAO da flag de kill e o
+    # efetivo termino da arvore do processo. E o custo do switch (poll +
+    # taskkill/terminate), reportavel de forma deterministica. 0.0 quando nao
+    # houve kill.
+    kill_latency_s: float = 0.0
 
 
 # --------------------------------------------------------------------------- #
@@ -249,8 +254,9 @@ def run_shell(command: str, run_dir: Optional[Path] = None,
         proc = _spawn(command, run_dir, shell=True)
     except OSError as e:
         return ExecResult(127, f"[erro shell] {e}", time.time() - t0)
-    out_b, err_b, killed, timed_out = _supervise(proc, run_dir, timeout, t0)
-    return _build_result(proc, out_b, err_b, t0, timeout, killed, timed_out)
+    out_b, err_b, killed, timed_out, kill_lat = _supervise(proc, run_dir, timeout, t0)
+    return _build_result(proc, out_b, err_b, t0, timeout, killed, timed_out,
+                         kill_lat)
 
 
 def _spawn(popen_args, run_dir: Optional[Path], shell: bool) -> subprocess.Popen:
@@ -293,6 +299,7 @@ def _supervise(proc: subprocess.Popen, run_dir: Optional[Path],
     """
     deadline = (t0 + timeout) if timeout and timeout > 0 else None
     timed_out = killed = False
+    kill_latency_s = 0.0
     while True:
         try:
             out_b, err_b = proc.communicate(timeout=KILL_POLL_INTERVAL)
@@ -300,26 +307,31 @@ def _supervise(proc: subprocess.Popen, run_dir: Optional[Path],
         except subprocess.TimeoutExpired:
             if _kill_requested(run_dir):
                 killed = True
+                # Fase 15 / P1.2: mede o custo do switch = tempo desde a
+                # deteccao da flag ate a arvore do processo estar morta.
+                t_detect = time.time()
                 _terminate_tree(proc)
                 out_b, err_b = proc.communicate()
+                kill_latency_s = round(time.time() - t_detect, 4)
                 break
             if deadline and time.time() > deadline:
                 timed_out = True
                 _terminate_tree(proc)
                 out_b, err_b = proc.communicate()
                 break
-    return out_b, err_b, killed, timed_out
+    return out_b, err_b, killed, timed_out, kill_latency_s
 
 
 def _build_result(proc: subprocess.Popen, out_b: bytes, err_b: bytes, t0: float,
-                  timeout: float, killed: bool, timed_out: bool) -> ExecResult:
+                  timeout: float, killed: bool, timed_out: bool,
+                  kill_latency_s: float = 0.0) -> ExecResult:
     raw = out_b + (b"\n--- stderr ---\n" + err_b if err_b else b"")
     out = _decode(raw)
     dur = time.time() - t0
     if killed:
         return ExecResult(KILL_EXIT_CODE,
                           f"[kill] comando abortado pelo kill switch\n{out}",
-                          dur, False, True)
+                          dur, False, True, kill_latency_s)
     if timed_out:
         return ExecResult(124, f"[timeout] comando excedeu {timeout}s", dur, True)
     return ExecResult(proc.returncode or 0, out, dur)
@@ -340,8 +352,9 @@ def run_argv(argv: List[str], run_dir: Optional[Path] = None,
         proc = _spawn(_resolve_argv(list(argv)), run_dir, shell=False)
     except OSError as e:
         return ExecResult(127, f"[erro exec] {e}", time.time() - t0)
-    out_b, err_b, killed, timed_out = _supervise(proc, run_dir, timeout, t0)
-    return _build_result(proc, out_b, err_b, t0, timeout, killed, timed_out)
+    out_b, err_b, killed, timed_out, kill_lat = _supervise(proc, run_dir, timeout, t0)
+    return _build_result(proc, out_b, err_b, t0, timeout, killed, timed_out,
+                         kill_lat)
 
 
 def _decode(raw: bytes) -> str:
