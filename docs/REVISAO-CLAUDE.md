@@ -1,5 +1,10 @@
 # PROMPT DE REVISÃO — opinião de outra IA sobre o PentAgent
 
+> **HISTÓRICO / superseded:** este documento descreve o estado até a **Fase 13**.
+> Para o status **atual** (Fase 15, com P1/P2/P3 medidos nesta máquina) use
+> **`docs/REVISAO-CLAUDE-FASE15.md`**. Mantido apenas como texto-base histórico;
+> não use os números daqui como estado atual.
+
 Documento pronto para **copiar e colar** num assistente (ex.: Claude) e pedir uma
 revisão crítica. Contém: a ideia original, o que já foi implementado, como o
 sistema funciona, quanto custa rodar em produção (em reais) e o que se espera de

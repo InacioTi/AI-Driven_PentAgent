@@ -14,11 +14,19 @@ AI-Driven_PentAgent/
 │   ├── COMO-FUNCIONA.md      # arquitetura, loop, guardrails e melhorias
 │   ├── COMO-USAR.md          # guia passo a passo de uso
 │   ├── DEPLOY.md             # passo a passo: VPS e qualquer máquina
+│   ├── ESTRUTURA.md          # este arquivo (mapa do projeto)
 │   ├── FERRAMENTAS-MERCADO.md# dirsearch/feroxbuster + wordlists externas (Fase 13)
+│   ├── ANALISE-GRAPH-OF-AGENTS.md # análise crítica do desenho multiagente
+│   ├── GRAU-DE-LIBERDADE.md  # limites de autonomia da IA vs. controle determinístico
 │   ├── MODELOS.md            # provedores, modelos e custo
-│   ├── REVISAO-CLAUDE.md     # prompt pronto para revisão por outra IA
+│   ├── POSICIONAMENTO.md     # posicionamento do produto/público-alvo
+│   ├── PROMPT-ARQUITETURA.md # prompt/base de arquitetura
+│   ├── REVISAO-CLAUDE.md     # prompt pronto para revisão por outra IA (histórico, fases 1-13)
+│   ├── REVISAO-CLAUDE-FASE15.md # resumo de status ATUAL para revisão externa (substitui o acima)
+│   ├── PLANO-P2.md           # plano de design da PRIORIDADE 2 (MCP client / alvo por spec)
+│   ├── PLANO-P5.md           # plano de design da PRIORIDADE 5 (modo de reteste)
 │   ├── ROADMAP.md            # plano de evolução por fases
-│   └── ESTRUTURA.md          # este arquivo (mapa do projeto)
+│   └── (mapa completo nesta árvore)
 │
 ├── config/                   # configuração (não-secreta)
 │   └── roles.example.yaml    # roteamento de modelo por papel (Fase 1)
@@ -29,8 +37,16 @@ AI-Driven_PentAgent/
 │   ├── verify.sh             # valida a instalação (roda a demo + testes)
 │   └── pentagent-lab.service # unit systemd do lab (VPS)
 │
-├── eval/                     # harness de avaliação (Fase 8 — planejado)
-│   └── README.md
+├── eval/                     # harness de avaliação (Fase 8 + Fase 15)
+│   ├── README.md             # uso, tipos de alvo, métricas, FP rotulado, custo
+│   ├── suites.py             # alvos fixos (lab/url/docker) + achados esperados
+│   ├── docker_target.py      # sobe/derruba alvo Docker (docker run / compose)
+│   ├── xben.py               # benchmark XBEN/XBOW (flag FLAG{...} + scoring)
+│   ├── harness.py            # executa N modelos e calcula métricas
+│   ├── run.py                # CLI: list | run | fp-sample | dashboard
+│   ├── fp_sample.py          # taxa de falso-positivo com amostra ROTULADA (P2.3)
+│   ├── dashboard.py          # HTML auto-contido (cobertura/FP/tokens/custo)
+│   └── results/              # artefatos versionados (md/csv/json) das avaliações
 │
 ├── pentagent/                # pacote principal (código do agente)
 │   ├── __init__.py           # versão do pacote

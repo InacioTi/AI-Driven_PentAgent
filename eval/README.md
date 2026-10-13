@@ -39,6 +39,24 @@ A saída é impressa e **versionada** em
 `eval/results/eval_<suite>_<timestamp>.{md,csv,json}` (git-friendly: acompanhe a
 evolução do agente/modelos ao longo do tempo).
 
+### Alvos Docker — validação do mecanismo (P2.2)
+
+O caminho `docker_session()` (**subir → descobrir porta → health probe →
+derrubar**) foi validado nesta máquina nos dois modos:
+
+| modo | exemplo observado |
+|------|-------------------|
+| `docker run` | `neo4j:4.4.42` → porta efêmera descoberta → HTTP 200 → container removido |
+| `docker compose` | `lab/docker-compose.yml` + `juice-shop` → porta 3000 → HTTP 200 (OWASP Juice Shop) → lab derrubado |
+
+Evidência completa em `eval/results/docker_validation_20261013.md`.
+
+**Limitação conhecida:** `container_up()` não emite `--entrypoint`, ou seja, uma
+imagem com `ENTRYPOINT` fixo (ex.: a própria `pentagent:local`) **não** pode ser
+usada como alvo com `command=[...]` — o comando é anexado ao ENTRYPOINT e falha.
+Use uma imagem que já sirva HTTP, ou o caminho `compose`. Correção sugerida:
+campo `entrypoint` em `DockerTargetSpec`.
+
 ## Estrutura
 
 ```

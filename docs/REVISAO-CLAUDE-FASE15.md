@@ -134,26 +134,63 @@ Artefatos gerados: `eval/results/eval_xben-demo_20261013-142744.{md,csv,json}`.
 > Importante: isto exercita o **mecanismo** (agente + scoring por flag) sobre o
 > lab embutido, **sem Docker nem rede**. Não é o XBEN real de 104 desafios.
 
-### 5.2 XBEN real (104 desafios XBOW) — **NÃO executado**
+### 5.2 XBEN real (104 desafios XBOW) — **NÃO executado** (bloqueio mudou)
 
-- **Bloqueio:** o daemon do Docker estava **DOWN** na máquina
-  (`docker version` OK, mas sem daemon). O modo real (`--xben-file`) depende de
-  subir containers; ficou como passo do operador.
+- **Bloqueio atual (2026-10-13, após P2.2):** o Docker **está de pé** agora
+  (Docker Desktop 29.2.1 + Compose v5.0.2) e o caminho Docker do harness foi
+  **validado ponta a ponta** — `docker run` e `docker compose` (seção 5.3 e
+  `eval/results/docker_validation_20261013.md`). O que falta é o **descritor
+  XBEN real**: **não existe** YAML/JSON de desafios no repositório, então
+  `--xben-file` continua sem dados. É conteúdo a obter com o operador/provider.
 - Contexto de referência: o benchmark XBOW está **saturado para os modelos de
   2026** (a própria XBOW avisa que está desatualizado). O Strix reporta ~96%
   (100/104), ~19 min/desafio e ~$337/100 desafios.
 - **Decisão de escopo:** o XBEN é usado como **medidor** (sucesso + tokens +
   custo por desafio), **não** como prova de capacidade.
 
-### 5.3 Suíte de testes — **executado**
+### 5.3 P2.2 — alvos Docker + alvo real (Juice Shop) — **executado (parcial)**
+
+| Verificação | Resultado |
+|---|---|
+| `docker_available()` | **True** (daemon de pé) |
+| `docker run` (imagem local, porta efêmera) | porta descoberta, HTTP **200**, container removido no `finally` |
+| `docker compose` (`lab/docker-compose.yml` + `juice-shop`) | porta **3000**, HTTP **200** (título "OWASP Juice Shop"), lab derrubado |
+| agente contra o alvo real (`ollama:llama3.2`, 6 passos) | **00:10:37**, 5 passos, 12 chamadas LLM (`usage_source: provider` 12/12), 28107/664 tokens, **$0.0000** (modelo local), 1 achado `Info` |
+| Desafios XBEN reais | **não executado** — sem descritor XBEN local (bloqueio, não falha do harness) |
+
+Observações honestas: (a) o modelo local de 3B propôs a **URL crua** como comando
+em 4 de 5 passos (erro de shell), ou seja, o provider local serve para **medir o
+mecanismo**, não para conduzir o loop; (b) o único achado foi `Info`
+(reconhecimento), **não** descoberta de vulnerabilidade real — reforça a separação
+"capacidade validada × real comprovada" (P3.3); (c) **limitação do harness:**
+`container_up()` não emite `--entrypoint`, então imagem com ENTRYPOINT fixo
+(ex.: `pentagent:local`) não pode ser usada como alvo com `command=[...]`.
+Evidência completa: `eval/results/docker_validation_20261013.md`.
+
+### 5.4 Suíte de testes e lint — **executado**
 
 ```
-python -m pytest -q   ->  820 passed in 31.61s
+python -m pytest -q    ->  862 passed
 python -m ruff check . ->  All checks passed!
 ```
 
-Cobertura global ~77% (branch). CI roda em Python 3.10–3.13 com
-`--cov-fail-under=75`, usando apenas o provider `mock` (sem rede/chave).
+Cobertura global ~83% (branch), com **100%** em `pentagent/safety/guard.py` e
+`pentagent/safety/scope.py`. CI roda em Python 3.10–3.13 com
+`--cov-fail-under=80` **mais** um passo dedicado (py3.12) exigindo **≥ 98%**
+nos módulos de Guard/Scope, usando apenas o provider `mock` (sem rede/chave).
+
+### 5.5 Amostra real de falso-positivo (P2.3) — **executado**
+
+```bash
+python -m eval fp-sample --models ollama:llama3.2 --max-steps 3
+```
+
+Amostra **n=2 alvos** (1 controle positivo + 1 controle negativo), 2 runs,
+2 achados, **FP = 100%** — artefato versionado em
+`eval/results/fp_sample_ollama-llama3.2_20261013-193128.md`. Leitura honesta: é
+uma amostra **inicial, não conclusiva**; mostra que com um modelo local de 3B o
+harness erra o achado do controle positivo e ainda inventa achado em alvo
+estático benigno (o FP é do **modelo**, não do mecanismo).
 
 ---
 
@@ -192,20 +229,34 @@ Tabela de referência (USD / 1M tokens, out/2026):
 
 | O que foi executado | Tempo observado |
 |---|---:|
-| Suíte completa de testes (`pytest -q`, 820 testes) | **31.61 s** |
+| Suíte completa de testes (`pytest -q`, 862 testes) | **~42 s** |
 | Lint (`ruff check .`) | < 1 s |
 | Run XBEN demo (1 alvo, 4 passos) | **0.84 s** |
-| XBEN real (104 desafios) | **não medido** (Docker down; Strix refere ~19 min/desafio) |
+| Run real contra alvo Docker (Juice Shop, 5 passos, `ollama:llama3.2`) | **00:10:37** (10.6 min) |
+| Run real contra lab embutido (`ollama:llama3.2`) | **~7,1 s** por chamada de nó (ver P2.1) |
+| XBEN real (104 desafios) | **não medido** (sem descritor XBEN local; Strix refere ~19 min/desafio) |
+
+> O run real mostra o gargalo: ~**105 s por passo** com um modelo **local de 3B**
+> — quase tudo é **tempo de decisão do LLM**, não execução de ferramenta.
 
 ---
 
 ## 8. Estado do repositório
 
-- Branch `main`, último commit **`9e74ef3`** — *"Fase 15: harness fora do lab,
-  benchmark XBEN e medicao de tokens/custo"* (16 arquivos, +1668/−92), **já
-  enviado** para `github.com/InacioTi/AI-Driven_PentAgent`.
-- Documentação atualizada: `README.md`, `eval/README.md`, `CHANGELOG.md`,
-  `docs/COMO-USAR.md`.
+- Branch `main`, já **enviado** para `github.com/InacioTi/AI-Driven_PentAgent`.
+  Commits desta rodada de validação: `9ec7e36` (P2/P3: FP rotulado, gate de
+  cobertura, `usage_source`, tempo) e `1a5c656` (amostra real de FP); o commit
+  desta atualização (validação Docker P2.2 + organização do repo) foi enviado logo
+  depois.
+- `.env.example` foi **saneado** (continha uma chave OpenRouter real em texto
+  claro na *working tree*, **nunca commitada**); a chave foi revertida para vazio
+  e o operador foi orientado a **rotacioná-la**.
+- Documentação atualizada: `README.md`, `CHANGELOG.md`, `eval/README.md`,
+  `docs/REVISAO-CLAUDE-FASE15.md`, `docs/ESTRUTURA.md`, `docs/REVISAO-CLAUDE.md`
+  (marcado como histórico/superado), `eval/results/*`.
+- Duplicados: **nenhum arquivo byte-idêntico** entre os versionados (checado por
+  hash); a confusão de rótulos `P2.x` entre fase 14 e fase 15 foi explicitada na
+  documentação em vez de removida.
 - Fases concluídas: 0–8, 10–15 (todas na seção "Não lançado"/roadmap).
 
 ---
@@ -221,6 +272,7 @@ Com base no exposto, por favor avalie e responda:
    lab embutido** (alvos externos/internos por URL, Docker `run`/`compose`) e
    **medir sucesso + tokens + custo** incluindo benchmark XBEN?
 3. Que **lacunas/riscos** você identifica antes de considerar o projeto maduro?
-   (ex.: XBEN real não executado, taxa de FP, saturação do benchmark, uso em
-   produção, cobertura de testes de 77%.)
+   (ex.: XBEN real não executado, taxa de FP medida com amostra n=2 não
+   conclusiva, saturação do benchmark, uso em produção, cobertura de testes de
+   83%.)
 4. Há algo que **impeça** o uso real em pentest autorizado hoje?

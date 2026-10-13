@@ -314,6 +314,19 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
   **XBEN real** (`--xben-file`) é o que evidencia **capacidade real comprovada**.
   O `--xben-demo` (1 desafio, 100% mock) e o lab **não** devem ser lidos como
   prova de descoberta de vulnerabilidade real.
+- **Fase 15 — P2.2: validação do caminho Docker do harness** (`eval/docker_target.py`):
+  o ciclo `subir → descobrir porta publicada → health probe → derrubar` foi
+  validado nesta máquina (Docker Desktop 29.2.1 + Compose v5.0.2) nos **dois**
+  modos — `docker run` (imagem local, porta efêmera descoberta, HTTP 200,
+  container removido) e `docker compose` (`lab/docker-compose.yml` +
+  `juice-shop`, porta 3000, HTTP 200 com título "OWASP Juice Shop", lab
+  derrubado). Evidência versionada em
+  `eval/results/docker_validation_20261013.md`. **Limitação registrada:**
+  `container_up()` não emite `--entrypoint`, então imagem com ENTRYPOINT fixo
+  (ex.: `pentagent:local`) não serve como alvo com `command=[...]`; a correção
+  sugerida é um campo `entrypoint` em `DockerTargetSpec`. Os **desafios XBEN
+  reais** (`--xben-file`) seguem **bloqueados**: não há descritor XBEN no
+  repositório.
 - **Fase 14 — P2.1 cliente MCP genérico** (`pentagent/tools/mcp_client.py`):
   consumidor de servidores **MCP** (Model Context Protocol) por `stdio` ou
   `http`, com descoberta de ferramentas (`discover_bindings`), registro
