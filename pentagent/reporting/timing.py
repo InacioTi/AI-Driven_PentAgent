@@ -77,6 +77,70 @@ def _tool_of(command: str) -> str:
     return cmd.split(" ", 1)[0]
 
 
+#: Rotulos que marcam INICIO/FIM do run nos eventos ``lifecycle``.
+#: Cobre o `msg` do orquestrador ("run criado"/"run finalizado") e o `action`
+#: usado em trilhas mais antigas ("start"/"stop") e no retest.
+_START_HINTS = ("criado", "start", "inicio")
+_END_HINTS = ("finalizado", "encerrado", "stop", "end")
+
+
+def _lifecycle_kind(event: dict) -> str:
+    """Classifica um evento ``lifecycle`` em ``"start"``, ``"end"`` ou ``""``."""
+    if not isinstance(event, dict) or event.get("event") != "lifecycle":
+        return ""
+    txt = " ".join(str(event.get(k) or "") for k in ("msg", "action"))
+    txt = txt.strip().lower()
+    if any(h in txt for h in _END_HINTS):
+        return "end"
+    if any(h in txt for h in _START_HINTS):
+        return "start"
+    return ""
+
+
+def run_window(events: List[dict]):
+    """Janela ``(inicio, fim)`` do ULTIMO run contido na trilha de auditoria.
+
+    Um diretorio de run pode acumular varias execucoes - o `audit.jsonl` e
+    append-only e o id do run do demo e fixo (`demo-mock`). Medir
+    ``max(ts) - min(ts)`` sobre o arquivo inteiro reporta o TEMPO DE VIDA DO
+    ARQUIVO, nao o tempo do run: isso ja apareceu como **141 h** num demo que
+    levou segundos. Aqui a janela e delimitada pelo ultimo par
+    `lifecycle` inicio/fim; sem pistas de ciclo de vida, caimos no
+    comportamento antigo (min/max dos ``ts``).
+    """
+    start = end = None
+    for e in events or []:
+        kind = _lifecycle_kind(e)
+        if not kind:
+            continue
+        t = _parse_ts(e.get("ts"))
+        if t is None:
+            continue
+        if kind == "start":
+            start, end = t, None      # novo run comeca: descarta o fim anterior
+        else:
+            end = t
+
+    if start is not None and end is not None and end >= start:
+        return start, end
+    all_ts = [t for t in (_parse_ts(e.get("ts")) for e in (events or [])) if t]
+    if not all_ts:
+        return start, end
+    return start or min(all_ts), end or max(all_ts)
+
+
+def _in_window(event: dict, start, end) -> bool:
+    """O evento pertence a janela do run? (evento sem ``ts`` e mantido)."""
+    t = _parse_ts((event or {}).get("ts"))
+    if t is None:
+        return True
+    if start is not None and t < start:
+        return False
+    if end is not None and t > end:
+        return False
+    return True
+
+
 def _fmt_hours(seconds: float) -> str:
     return f"{seconds / 3600.0:.2f} h"
 
@@ -145,7 +209,8 @@ def audit_timing(events: List[dict]) -> dict:
     """Deriva os tempos medidos do run a partir dos eventos de auditoria.
 
     Retorna:
-      - ``total_s``     : tempo de parede do run (ultimo ts - primeiro ts);
+      - ``total_s``     : tempo de parede do run (janela do ultimo ciclo de vida
+        ``lifecycle``; fallback: ultimo ts - primeiro ts);
       - ``tool_s``      : soma de ``duration_s`` dos eventos ``executed``;
       - ``decision_s``  : ``total_s - tool_s`` (LLM + HITL + overhead);
       - ``tasks``       : lista por passo (step, phase, tool, duration_s);
@@ -157,8 +222,12 @@ def audit_timing(events: List[dict]) -> dict:
     (``supervisor_decision``/``controller_fallback``). Sem essa pista, o comando
     e atribuido a ``UNKNOWN_PHASE`` - nao inventamos a fase.
     """
-    ts = [t for t in (_parse_ts(e.get("ts")) for e in events) if t]
-    total_s = (max(ts) - min(ts)).total_seconds() if len(ts) >= 2 else 0.0
+    events = [e for e in (events or []) if isinstance(e, dict)]
+    start, end = run_window(events)
+    total_s = ((end - start).total_seconds() if start is not None
+               and end is not None else 0.0)
+    #: Eventos de execucoes ANTERIORES no mesmo diretorio ficam fora da janela.
+    events = [e for e in events if _in_window(e, start, end)]
 
     step_phase: Dict[object, str] = {}
     for e in events:
@@ -312,6 +381,14 @@ def markdown_section(state, events: List[dict],
                   f"a execucao manual estimada para as mesmas tarefas "
                   f"({eff['manual_hours']:.2f} h manuais vs "
                   f"{eff['run_hours']:.4f} h do agente).")
+        if timing["total_s"] < 1.0:
+            # Run de demo/mock roda em sub-segundo: a RAZAO e matematicamente
+            # valida mas nao representa carga de trabalho real - dizemos isso.
+            md.append("")
+            md.append(f"> **Nao cite este fator:** o run medido durou "
+                      f"{timing['total_s']:.2f} s (demo/mock, sem trabalho "
+                      "real de ferramenta), entao a razao e artificialmente alta "
+                      "e nao descreve nenhuma carga de trabalho real.")
     else:
         md.append("**Ganho de eficiencia:** nao calculavel (sem tempo medido ou "
                   "sem baseline manual para as tarefas executadas).")

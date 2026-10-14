@@ -1,7 +1,7 @@
 # AI-Driven PentAgent
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-862%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-867%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -207,13 +207,31 @@ Flags principais de `run`:
 | `--focus-phase` | restringe a fase (recon/enumerate/test/exploit/verify) |
 | `--timeout` | timeout por comando em segundos (default 90) |
 
+Para medir o tempo de ponta a ponta do run, veja a seção **“[4] Relatório”**
+abaixo: a duração fica registrada no `report.md`, no viewer (`--json`) e na CSV
+do harness (`duration_s`).
+
 ### 4) Relatório
 
 ```bash
 python -m pentagent report --run-dir runs/demo-mock
 ```
 
-Gera `report.md` com resumo executivo, achados com evidência, cobertura por fase, resumo da execução e trilha de auditoria.
+Gera `report.md` com resumo executivo, achados com evidência, cobertura por fase, resumo da execução, **ganho de eficiência (tempo)** e trilha de auditoria.
+
+**Quanto tempo o run levou** — medido de forma determinística a partir do
+`audit.jsonl`, sem estimativa por LLM (`pentagent/reporting/timing.py`):
+
+- no `report.md`, a seção **“Ganho de Eficiência (tempo de execução técnica)”**
+traz *tempo total do run*, *tempo de execução de ferramenta* e *tempo de
+decisão/validação* (LLM + HITL + overhead), além do comparativo com a tabela
+manual do operador (`config/manual_baseline.yaml`);
+- o **viewer** expõe os mesmos números (`python -m pentagent viewer --run-id <id> --json`, campo `timing`);
+- o **harness de avaliação** grava `duration_s` por run e a média por modelo na
+CSV (`eval/results/*.csv`), permitindo comparar provedores;
+- runs **reutilizados** (o id do demo é fixo, `demo-mock`) delimitam a janela
+pelo último ciclo de vida `run criado`/`run finalizado`, então execuções
+anteriores no mesmo diretório não inflam o tempo.
 
 ### 5) Viewer local, escopo de CI, reteste e MCP (Fase 14)
 
@@ -317,7 +335,7 @@ Edite-os para adaptar metodologia, idioma ou rigor dos parsers de JSON.
 
 ```bash
 python -m pytest tests/ -v                  # detalhado
-python -m pytest -q                         # 862 testes (modo CI)
+python -m pytest -q                         # 867 testes (modo CI)
 python -m ruff check .                      # lint (E9/F) - precisa passar limpo
 python -m pytest -q --cov=pentagent --cov-report=term-missing
 ```
@@ -360,7 +378,7 @@ grafo/RAG/MITRE, auth/sessão + SPA, **MCP**, **harness de avaliação** e
 `test_tools_market.py`):
 
 ```bash
-python -m pytest -q          # 862 testes
+python -m pytest -q          # 867 testes
 ```
 
 **Harness fora do lab + custo (Fase 15)**: o eval deixou de ser exclusivo do lab

@@ -264,3 +264,79 @@ def test_funcoes_nunca_lancam(events):
     t = T.audit_timing(events or [])
     T.manual_hours(t, {})
     T.efficiency(t, {})
+
+
+# --------------------------------------------------------------------------- #
+# regressao: diretorio de run REUTILIZADO (audit.jsonl append-only)
+# --------------------------------------------------------------------------- #
+def test_audit_timing_nao_soma_runs_anteriores_do_mesmo_diretorio():
+    """O id do run do demo e fixo: o audit acumula execucoes.
+
+    Medir `max(ts) - min(ts)` no arquivo inteiro reportava o TEMPO DE VIDA DO
+    ARQUIVO (ja observado: 141 h num demo que levou segundos). A janela deve ser
+    a do ULTIMO ciclo de vida, e as execucoes antigas devem sair da conta.
+    """
+    eventos = [
+        # run antigo (dias antes)
+        ev("lifecycle", ts="2026-10-08T10:00:00", msg="run criado"),
+        ev("executed", ts="2026-10-08T10:00:10", step=1, phase="recon",
+           command="nmap antigo", duration_s=99.0),
+        ev("lifecycle", ts="2026-10-08T10:00:20", msg="run finalizado"),
+        # run atual (20 s de parede, 1 comando de 5 s)
+        ev("lifecycle", ts="2026-10-14T11:29:30", msg="run criado"),
+        ev("executed", ts="2026-10-14T11:29:40", step=1, phase="recon",
+           command="nmap atual", duration_s=5.0),
+        ev("lifecycle", ts="2026-10-14T11:29:50", msg="run finalizado"),
+    ]
+    t = T.audit_timing(eventos)
+    assert t["total_s"] == 20.0        # janela do run atual, nao 6 dias
+    assert t["executed"] == 1          # o comando antigo nao conta
+    assert t["tool_s"] == 5.0
+
+
+def test_audit_timing_run_atual_sem_lifecycle_de_fim_usa_ultimo_ts():
+    """Run interrompido (sem `run finalizado`): a janela vai ate o ultimo ts."""
+    eventos = [
+        ev("lifecycle", ts="2026-10-08T10:00:00", msg="run criado"),
+        ev("lifecycle", ts="2026-10-08T10:00:05", msg="run finalizado"),
+        ev("lifecycle", ts="2026-10-14T11:29:30", msg="run criado"),
+        ev("executed", ts="2026-10-14T11:29:40", step=1, phase="recon",
+           command="nmap", duration_s=5.0),
+    ]
+    t = T.audit_timing(eventos)
+    assert t["total_s"] == 10.0
+    assert t["executed"] == 1
+
+
+def test_run_window_reconhece_action_start_stop_de_trilha_antiga():
+    start, end = T.run_window([
+        ev("lifecycle", ts="2026-10-08T10:00:00", action="start"),
+        ev("lifecycle", ts="2026-10-08T10:05:00", action="stop"),
+    ])
+    assert (end - start).total_seconds() == 300.0
+
+
+def test_markdown_section_avisa_fator_irreal_em_run_sub_segundo():
+    """Demo/mock roda em sub-segundo: a razao nao descreve carga real.
+
+    O fator continua sendo calculado (matematica deterministica, sem maquiagem),
+    mas a secao precisa dizer explicitamente para NAO cita-lo.
+    """
+    eventos = [
+        ev("lifecycle", ts="2026-10-14T11:29:50.100", msg="run criado"),
+        ev("executed", ts="2026-10-14T11:29:50.200", step=1, phase="recon",
+           command="http_probe alvo.local", duration_s=0.1),
+        ev("lifecycle", ts="2026-10-14T11:29:50.400", msg="run finalizado"),
+    ]
+    md = T.markdown_section(None, eventos,
+                            baseline={"mode": "per_activity",
+                                      "min_hours_per_activity": 40.0})
+    assert "Nao cite este fator" in md
+
+
+def test_markdown_section_nao_avisa_fator_em_run_real():
+    """Run real (>1 s) nao recebe o aviso - o fator segue utilizavel."""
+    md = T.markdown_section(None, run_events(),
+                            baseline={"mode": "per_activity",
+                                      "min_hours_per_activity": 40.0})
+    assert "Nao cite este fator" not in md

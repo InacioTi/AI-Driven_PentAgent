@@ -450,6 +450,19 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Corrigido
 
+- **Tempo do run somava execuções anteriores do mesmo diretório**
+  (`pentagent/reporting/timing.py`): o `audit.jsonl` é *append-only* e alguns
+  diretórios são reutilizados (o `demo-mock` tem id fixo), então
+  `max(ts) - min(ts)` sobre o arquivo inteiro media o **tempo de vida do
+  arquivo**, não o do run — já observado como **141 h** num demo que levou
+  segundos, com comandos antigos contados duas vezes na seção "Ganho de
+  Eficiência". Agora a janela é delimitada pelo **último par `lifecycle`**
+  ("run criado" → "run finalizado", com *fallback* para min/max quando a
+  trilha não traz ciclo de vida) e os eventos fora da janela são descartados.
+  A seção também passa a avisar que o fator não deve ser citado em runs
+  sub-segundo (demo/mock, sem trabalho real). Testes:
+  `tests/test_p4_timing.py` (26). Suíte total: **867 testes**.
+
 - **Demo XBEN offline pontuava 0/1 com 100% de FP** (`eval/xben.py`):
   `demo_playbook` anexava o achado da flag com papel `executor`, mas o
   `MockClient` roteia por papel — a entrada era consumida pelo **executor** no
