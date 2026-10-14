@@ -20,7 +20,8 @@ AI-Driven_PentAgent/
 │   ├── GRAU-DE-LIBERDADE.md  # limites de autonomia da IA vs. controle determinístico
 │   ├── MODELOS.md            # provedores, modelos e custo
 │   ├── POSICIONAMENTO.md     # posicionamento do produto/público-alvo
-│   ├── PROMPT-ARQUITETURA.md # prompt/base de arquitetura
+│   ├── PROMPT-ARQUITETURA.md # prompt para gerar os DIAGRAMAS de arquitetura
+│   ├── PROMPT-DOCUMENTACAO.md # prompt (com contexto do sistema) para gerar a documentacao completa
 │   ├── REVISAO-CLAUDE.md     # prompt pronto para revisão por outra IA (histórico, fases 1-13)
 │   ├── REVISAO-CLAUDE-FASE15.md # resumo de status ATUAL para revisão externa (substitui o acima)
 │   ├── PLANO-P2.md           # plano de design da PRIORIDADE 2 (MCP client / alvo por spec)

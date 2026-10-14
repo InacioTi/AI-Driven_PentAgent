@@ -239,6 +239,19 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **`docs/PROMPT-DOCUMENTACAO.md` — prompt para gerar a documentação completa**
+  do projeto: prompt pronto para copiar e colar, com o **contexto técnico
+  verificado** do sistema (invariante "a IA nunca é a autoridade", 4 papéis de
+  LLM, loop e stall guard, camada de segurança, catálogo de ferramentas,
+  artefatos por run, CLI, pacotes, subsistemas `eval`/`benchmarks`/`lab`/
+  `engagements`) e a instrução de ler o código antes de escrever. Inclui regra
+  explícita de **curadoria** (consolidar ~55 itens candidatos em ~20 documentos,
+  descartar o inaplicável e justificar), tabela de consolidação item → documento,
+  marcações de honestidade (`[VALIDADO]` / `[IMPLEMENTADO]` / `[PLANEJADO]` /
+  `[A CONFIRMAR]`), convenções de saída (Mermaid, formato de ADR, cabeçalho
+  padrão) e ordem de entrega por prioridade. Complementa
+  `docs/PROMPT-ARQUITETURA.md` (que pede apenas os diagramas).
+
 - **`benchmarks/` versionado — descritores de alvo/desafio prontos para uso**:
   o diretório era citado por 4 documentos (`README.md`, `eval/README.md`,
   `docs/COMO-USAR.md`, `docs/REVISAO-CLAUDE-FASE15.md`) mas **não existia**, logo
