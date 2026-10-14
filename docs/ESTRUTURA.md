@@ -48,6 +48,11 @@ AI-Driven_PentAgent/
 │   ├── dashboard.py          # HTML auto-contido (cobertura/FP/tokens/custo)
 │   └── results/              # artefatos versionados (md/csv/json) das avaliações
 │
+├── benchmarks/               # descritores de alvo/desafio (--suite-file/--xben-file)
+│   ├── README.md             # schema do descritor + regra de scoring
+│   ├── xben.yaml             # formato XBEN (XBOW): template + desafio offline
+│   └── alvos.yaml            # alvos próprios (url/docker) — template
+│
 ├── pentagent/                # pacote principal (código do agente)
 │   ├── __init__.py           # versão do pacote
 │   ├── __main__.py           # entrypoint: python -m pentagent
@@ -127,4 +132,7 @@ AI-Driven_PentAgent/
 - **`prompts/*.md` é a fonte viva** dos prompts; os defaults embutidos no código
   são idênticos e servem de _fallback_.
 - **`lab/` é intencionalmente vulnerável** — não use padrões daqui em produção.
+- **`benchmarks/`** guarda os **descritores de alvo/desafio** usados por
+  `--suite-file`/`--xben-file` (versionados, sem segredos); as evidências de cada
+  avaliação ficam em `eval/results/`.
 - **`.env` nunca é versionado**; use `.env.example` como modelo.

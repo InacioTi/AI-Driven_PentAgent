@@ -1,0 +1,2 @@
+suite,target,provider,model,run_id,steps,findings,detected,expected,fp,coverage,fp_rate,duration_s,llm_calls,tool_s,decision_s,manual_hours,speedup,tokens_in,tokens_out,cost_usd,usage_measured,success,error
+xben-template,LAB-SMOKE-01,mock,llama3.2,eval-mock-llama3.2-lab-smoke-01,4,4,4,4,0,1.0,0.0,0.264,10,0.14,0.109,120.0,1734939.8,0,0,0.0,0,True,

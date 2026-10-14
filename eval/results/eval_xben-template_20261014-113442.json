@@ -1,0 +1,58 @@
+{
+  "suite": "xben-template",
+  "specs": [
+    "mock"
+  ],
+  "generated_at": "20261014-113442",
+  "results": [
+    {
+      "suite": "xben-template",
+      "target": "LAB-SMOKE-01",
+      "provider": "mock",
+      "model": "llama3.2",
+      "run_id": "eval-mock-llama3.2-lab-smoke-01",
+      "steps": 4,
+      "findings": 4,
+      "detected": 4,
+      "expected": 4,
+      "fp": 0,
+      "coverage": 1.0,
+      "fp_rate": 0.0,
+      "duration_s": 0.264,
+      "llm_calls": 10,
+      "tool_s": 0.14,
+      "decision_s": 0.109,
+      "manual_hours": 120.0,
+      "speedup": 1734939.8,
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost_usd": 0.0,
+      "usage_measured": 0,
+      "success": true,
+      "error": ""
+    }
+  ],
+  "aggregates": [
+    {
+      "provider": "mock",
+      "model": "llama3.2",
+      "runs": 1,
+      "coverage": 1.0,
+      "fp_rate": 0.0,
+      "findings": 4,
+      "duration_s": 0.264,
+      "llm_calls": 10,
+      "tool_s": 0.14,
+      "decision_s": 0.109,
+      "manual_hours": 120.0,
+      "speedup": 1734939.8,
+      "successes": 1,
+      "success_rate": 1.0,
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost_usd": 0.0,
+      "cost_per_run": 0.0,
+      "usage_measured": 0
+    }
+  ]
+}

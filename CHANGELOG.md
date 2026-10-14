@@ -239,6 +239,20 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **`benchmarks/` versionado — descritores de alvo/desafio prontos para uso**:
+  o diretório era citado por 4 documentos (`README.md`, `eval/README.md`,
+  `docs/COMO-USAR.md`, `docs/REVISAO-CLAUDE-FASE15.md`) mas **não existia**, logo
+  os comandos documentados (`--suite-file benchmarks/alvos.yaml`,
+  `--xben-file benchmarks/xben.yaml`) falhavam por **arquivo ausente**. Agora há
+  `benchmarks/README.md` (schema do descritor + regra de scoring),
+  `benchmarks/xben.yaml` (formato XBEN com **um desafio rodável offline** contra o
+  lab embutido + template comentado de desafio real) e `benchmarks/alvos.yaml`
+  (alvos próprios). Ambos validados com `--models mock` (sucesso 1/1, cobertura
+  100%, FP 0%): `eval/results/eval_xben-template_20261014-113442.*` e
+  `eval/results/eval_alvos-exemplo_20261014-113447.*`. Os descritores XBEN
+  **reais** (compose + flag oficial) continuam ausentes — o XBEN real segue
+  **não executado**.
+
 - **Fase 15 — harness FORA do lab embutido** (alvos externos/internos reais,
   não só o lab): o harness de avaliação (`eval/`) deixa de ser exclusivo do lab
   embutido. Novos **tipos de alvo** em `eval/suites.py` (`Target`):
@@ -449,6 +463,11 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
   corrigidos em `pentagent/retest/`).
 
 ### Corrigido
+
+- **Referências inconsistentes ao descritor de alvos**: `eval/run.py` citava
+  `benchmarks/targets.yaml` (inexistente) e `docs/COMO-USAR.md` /
+  `docs/REVISAO-CLAUDE-FASE15.md` citavam `alvos.yaml` sem o diretório — todos
+  alinhados para `benchmarks/alvos.yaml`, que agora existe.
 
 - **Tempo do run somava execuções anteriores do mesmo diretório**
   (`pentagent/reporting/timing.py`): o `audit.jsonl` é *append-only* e alguns

@@ -93,7 +93,7 @@ python -m eval dashboard            # gera dashboard.html
 # 5) Alvos FORA do lab (Fase 15)
 python -m eval run --target https://alvo.interno --expect admin \
     --models openai:gpt-4o --yes
-python -m eval run --suite-file alvos.yaml --models ollama:llama3.2
+python -m eval run --suite-file benchmarks/alvos.yaml --models ollama:llama3.2
 
 # 6) Benchmark XBEN (XBOW) por flag
 python -m eval run --xben-demo --models mock                 # offline (CI)
@@ -140,8 +140,10 @@ Artefatos gerados: `eval/results/eval_xben-demo_20261013-142744.{md,csv,json}`.
   (Docker Desktop 29.2.1 + Compose v5.0.2) e o caminho Docker do harness foi
   **validado ponta a ponta** — `docker run` e `docker compose` (seção 5.3 e
   `eval/results/docker_validation_20261013.md`). O que falta é o **descritor
-  XBEN real**: **não existe** YAML/JSON de desafios no repositório, então
-  `--xben-file` continua sem dados. É conteúdo a obter com o operador/provider.
+  XBEN real**: não há YAML/JSON dos desafios 104 do XBOW no repositório, então
+  `--xben-file` segue **sem dados reais** — só existe o template
+  (`benchmarks/xben.yaml`, com um desafio rodável offline contra o lab embutido).
+  É conteúdo a obter com o operador/provider.
 - Contexto de referência: o benchmark XBOW está **saturado para os modelos de
   2026** (a própria XBOW avisa que está desatualizado). O Strix reporta ~96%
   (100/104), ~19 min/desafio e ~$337/100 desafios.
@@ -170,7 +172,7 @@ Evidência completa: `eval/results/docker_validation_20261013.md`.
 ### 5.4 Suíte de testes e lint — **executado**
 
 ```
-python -m pytest -q    ->  862 passed
+python -m pytest -q    ->  867 passed
 python -m ruff check . ->  All checks passed!
 ```
 
@@ -229,7 +231,7 @@ Tabela de referência (USD / 1M tokens, out/2026):
 
 | O que foi executado | Tempo observado |
 |---|---:|
-| Suíte completa de testes (`pytest -q`, 862 testes) | **~42 s** |
+| Suíte completa de testes (`pytest -q`, 867 testes) | **~39 s** |
 | Lint (`ruff check .`) | < 1 s |
 | Run XBEN demo (1 alvo, 4 passos) | **0.84 s** |
 | Run real contra alvo Docker (Juice Shop, 5 passos, `ollama:llama3.2`) | **00:10:37** (10.6 min) |

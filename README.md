@@ -116,6 +116,7 @@ AI-Driven_PentAgent/
 ├── lab/app.py            app vulnerável embutido (stdlib puro, sem Docker)
 ├── lab/docker-compose.yml  opção Juice Shop (Docker)
 ├── prompts/              prompts customizáveis (supervisor/executor/synth)
+├── benchmarks/           descritores de alvo/desafio do harness (XBEN + alvos)
 ├── tests/                guardrails (unitário) + E2E com mock
 ├── runs/                 artefatos de cada run (audit, state, transcript, report)
 ├── requirements.txt      httpx, rich, pytest
@@ -392,6 +393,7 @@ chamadas LLM. O dashboard consolida tudo:
 ```bash
 python -m eval run --target https://alvo.interno --expect admin --models openai:gpt-4o --yes
 python -m eval run --xben-file benchmarks/xben.yaml --models openai:gpt-4o
+python -m eval run --xben-file benchmarks/xben.yaml --models mock --yes  # offline (lab embutido)
 python -m eval run --suite web --models mock   # grava eval/results/eval_*.json
 python -m eval dashboard                        # gera eval/results/dashboard.html
 ```

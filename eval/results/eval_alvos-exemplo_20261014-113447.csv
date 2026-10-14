@@ -1,0 +1,2 @@
+suite,target,provider,model,run_id,steps,findings,detected,expected,fp,coverage,fp_rate,duration_s,llm_calls,tool_s,decision_s,manual_hours,speedup,tokens_in,tokens_out,cost_usd,usage_measured,success,error
+alvos-exemplo,lab-embutido,mock,llama3.2,eval-mock-llama3.2-lab-embutido,4,4,4,4,0,1.0,0.0,0.306,30,0.19,0.101,120.0,1484536.1,0,0,0.0,0,True,

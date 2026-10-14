@@ -427,7 +427,7 @@ embutido:
 python -m eval run --target https://app.interno.local --expect admin \
     --models openai:gpt-4o --yes
 # alvos descritos em YAML/JSON (url/docker/compose) — o harness sobe/derruba
-python -m eval run --suite-file alvos.yaml --models ollama:llama3.2
+python -m eval run --suite-file benchmarks/alvos.yaml --models ollama:llama3.2
 # benchmark XBEN (XBOW) por flag: sucesso = flag capturada
 python -m eval run --xben-file benchmarks/xben.yaml --models openai:gpt-4o
 python -m eval run --xben-demo --models mock       # offline, sem Docker

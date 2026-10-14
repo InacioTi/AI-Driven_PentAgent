@@ -13,7 +13,7 @@ Alvos externos (Fase 15) - o harness roda FORA do lab embutido:
 
   # alvos que o harness sobe/derruba via Docker (docker run/compose),
   # descritos em YAML (mesmo formato do XBEN: url/compose/image)
-  python -m eval run --suite-file benchmarks/targets.yaml --models ollama:llama3.2
+  python -m eval run --suite-file benchmarks/alvos.yaml --models ollama:llama3.2
 
   # benchmark XBEN (XBOW) por flag
   python -m eval run --xben-file benchmarks/xben.yaml --models openai:gpt-4o
