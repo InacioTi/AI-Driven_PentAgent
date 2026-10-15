@@ -426,6 +426,45 @@ projeto separa explicitamente dois níveis de evidência:
 > uma amostra pequena é **inicial**, não conclusiva — sempre leia o número junto
 > do **tamanho da amostra** (`n=`, ver [eval/README.md](eval/README.md)).
 
+## Prontidão para uso em pentest autorizado real
+
+Avaliação honesta, baseada em revisão de código (não só da descrição do
+projeto): o que já está pronto para engajamento real, o que foi corrigido
+agora e o que ainda é uma limitação conhecida.
+
+**Hardening aplicado nesta revisão:**
+
+- **`PENTAGENT_DISABLE_SHELL_CMD=1`** — desliga a ferramenta `cmd` (shell
+  genérico, `shell=True`). Em produção, recomendado deixar sempre ativo e
+  habilitar `cmd` só quando uma ferramenta tipada não cobrir o caso.
+- **Guard eleva para `CAUTION` comandos que encadeiam/substituem** (`;`,
+  `&&`, `||`, pipe, crase, `$(...)`), mesmo quando nenhum padrão individual
+  (`sqlmap`, `hydra`...) casa. Antes, um comando podia combinar duas ações
+  via shell e ser avaliado como se fosse uma só string — agora qualquer
+  encadeamento força aprovação humana.
+- **`--yes` nunca é silencioso** — ao desligar o HITL para `CAUTION`, o
+  console emite um aviso explícito e a trilha de auditoria grava um evento
+  dedicado (`auto_yes_caution_bypass_ativo`) e o campo `auto_yes_caution_bypass`
+  no lifecycle `run criado`, para que o relatório final deixe claro se o run
+  teve ou não o gate humano ativo.
+
+**O que já funciona bem (confirmado em código, não só em descrição):**
+escopo allowlist/denylist com precedência, kill switch que derruba a árvore
+de processo mesmo com subprocess ativo, redação de credenciais determinística
+antes de qualquer escrita em `audit.jsonl`/`transcript.log`, e Verifier que
+compara controle × exploit por similaridade de texto (não é o LLM se
+autoavaliando).
+
+**Limitações conhecidas (ainda abertas):**
+
+- A classificação de risco (`SAFE`/`CAUTION`/`BLOCKED`) é uma lista de regex.
+  Cobre bem o catálogo de ferramentas atual, mas qualquer binário ou sintaxe
+  fora da lista passa como `SAFE` por omissão — não é análise semântica.
+- `--yes` ainda é tudo-ou-nada por run (desliga HITL para toda `CAUTION`, não
+  por classe de ação). Use apenas em laboratório/CI.
+- XBEN real (104 desafios) e taxa de FP em amostra grande continuam **não
+  executados** nesta máquina (ver seção de capacidade real acima).
+
 ## Roadmap
 
 O plano de evolução por fases (com critérios de aceite e nota de VPS) está em

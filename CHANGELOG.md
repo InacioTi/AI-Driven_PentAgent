@@ -8,6 +8,22 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Segurança
 
+- **P-HARDEN — endurecimento para produção (revisão Claude com acesso ao
+  código, 2026-10-15)**: dois riscos reais identificados por revisão direta
+  do código (não só da descrição do projeto). Testes:
+  `tests/test_p_harden_producao.py` (13 casos).
+  - **P-HARDEN1 — `--yes` nunca é silencioso + `cmd` pode ser desligado**:
+    `--yes` passava a auto-aprovar `CAUTION` sem deixar rastro explícito; agora
+    emite aviso no console e grava `auto_yes_caution_bypass_ativo` +
+    `auto_yes_caution_bypass` na auditoria. Nova variável
+    `PENTAGENT_DISABLE_SHELL_CMD=1` desliga a ferramenta `cmd` (shell
+    genérico, `shell=True`), recomendada para engajamento real.
+  - **P-HARDEN2 — Guard eleva para CAUTION comandos encadeados/substituídos**:
+    `;`, `&&`, `||`, pipe, crase e `$(...)` passam a forçar `CAUTION` mesmo
+    quando nenhum padrão individual (`sqlmap`, `hydra`...) casa — fecha uma
+    via de evasão do caminho de shell legado via encadeamento de comandos.
+
+
 - **Fase 14 — endurecimento (hardening) do agente**: itens de segurança que
   fecham brechas de guardrail encontradas numa revisão crítica. Todos com
   teste de regressão dedicado (suíte: **787 testes**).

@@ -70,7 +70,12 @@ nem para "provar" a vulnerabilidade.
 - Escopo explícito: `--target`/`--scope`, ou `config/scope.yaml`
   (allowlist + denylist).
 - Aprovação humana ligada por padrão (`--mode interactive`); `--yes` apenas com
-  plena consciência do que será auto-aprovado (`CAUTION`).
+  plena consciência do que será auto-aprovado (`CAUTION`) — o run fica
+  marcado na auditoria (`auto_yes_caution_bypass_ativo`) para não ser
+  silencioso.
+- Em engajamento real, defina `PENTAGENT_DISABLE_SHELL_CMD=1` para desligar a
+  ferramenta `cmd` (shell genérico, `shell=True`) e restringir a execução às
+  ferramentas tipadas/nativas com schema validado.
 - Kill switch conhecido: crie `runs/<run_id>/kill.flag` para parar no próximo
   passo.
 - Preserve `runs/<run_id>/audit.jsonl` e `transcript.log`: são a evidência de

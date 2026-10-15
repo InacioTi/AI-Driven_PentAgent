@@ -66,6 +66,28 @@ _CAUTION_PATTERNS = [
     r"\b\d{3,}\s*(?=\s*(?:-t|-p))|\b-t\s*(5[1-9]|[6-9]\d)\b",  # paralelismo alto
 ]
 
+# --------------------------------------------------------------------------- #
+# P-HARDEN2: operadores de encadeamento/substituicao de shell.
+#
+# O catalogo acima casa BINARIOS e flags conhecidos. Mas qualquer um deles
+# pode ser combinado com outro comando via `;`, `&&`, `||`, pipe ou
+# substituicao de comando (crase / `$(...)`) no caminho de shell legado
+# (ferramenta `cmd`, shell=True) - nesse caso um segundo comando roda sem ter
+# sido avaliado pelo Guard como unidade, so o texto completo foi escaneado
+# contra os padroes acima. Isso NAO bloqueia (um falso positivo aqui seria
+# `cmd curl -s url | jq .algo`, uso legitimo): eleva para CAUTION, exigindo
+# aprovacao humana sempre que o comando encadeia/substitui, mesmo que nenhum
+# padrao individual tenha casado. BLOCKED continua tendo precedencia (ja
+# verificado antes deste ponto em `evaluate`).
+_CHAIN_PATTERNS = [
+    r"&&",                       # AND logico
+    r"\|\|",                     # OR logico
+    r";\s*\S",                   # separador de comandos (ignora ';' sozinho/trailing)
+    r"`[^`]*`",                  # substituicao de comando via crase
+    r"\$\([^)]*\)",              # substituicao de comando via $(...)
+    r"(?<!\|)\|(?!\|)",          # pipe simples para outro binario
+]
+
 SAFE = "safe"
 CAUTION = "caution"
 BLOCKED = "blocked"
@@ -86,6 +108,7 @@ class Guard:
         self.scope = scope
         self._block = [re.compile(p, re.IGNORECASE) for p in _BLOCK_PATTERNS]
         self._caution = [re.compile(p, re.IGNORECASE) for p in _CAUTION_PATTERNS]
+        self._chain = [re.compile(p) for p in _CHAIN_PATTERNS]
         if extra_block:
             self._block += [re.compile(p, re.IGNORECASE) for p in extra_block]
         if extra_caution:
@@ -109,6 +132,16 @@ class Guard:
             m = rx.search(command)
             if m:
                 return GuardDecision(CAUTION, f"intrusivo: '{m.group(0)}'")
+        # P-HARDEN2: nenhum padrao individual casou, mas o comando encadeia ou
+        # substitui outro comando (;, &&, ||, pipe, crase, $(...)) - cada
+        # metade isolada pode parecer SAFE enquanto o conjunto nao e avaliado
+        # como unidade. Eleva para CAUTION em vez de deixar passar como SAFE.
+        for rx in self._chain:
+            m = rx.search(command)
+            if m:
+                return GuardDecision(
+                    CAUTION, f"comando encadeado/substituido: '{m.group(0).strip()}'"
+                )
         return GuardDecision(SAFE, "somente leitura/scan nao intrusivo")
 
     # ------------------------------------------------------------------ #

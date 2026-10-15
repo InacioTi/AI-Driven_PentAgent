@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import os
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -180,6 +181,18 @@ class Orchestrator:
             self.risk_policy = {"safe": "never", "caution": "never", "blocked": "never"}
         elif cfg.auto_yes:
             self.risk_policy["caution"] = "auto"
+            # Producao / P-HARDEN1: --yes remove o unico gate humano do run
+            # (TODO comando CAUTION passa a executar sem aprovacao, nao so os
+            # que o operador ja viu). Isso nunca pode ser silencioso: a trilha
+            # de auditoria registra o bypass (severidade warning) e o console
+            # exibe um aviso visivel ANTES do primeiro passo, para que o
+            # operador saiba exatamente o que abriu mao ao usar a flag.
+            console.print(
+                "[bold red]AVISO:[/bold red] --yes esta ativo - todo comando "
+                "classificado CAUTION (sqlmap, hydra, auth_login, etc.) vai "
+                "executar [bold]sem aprovacao humana[/bold] neste run. "
+                "Use apenas em laboratorio/CI; nao recomendado em engajamento real."
+            )
 
         # Roteamento por papel (Fase 1): um cliente LLM por papel.
         # Precedencia: clients explicitos > llm unico injetado (testes/mock) >
@@ -233,7 +246,14 @@ class Orchestrator:
                              scope_deny=list(cfg.scope_deny or []),
                              hitl_steps=cfg.hitl_steps,
                              box_mode=state.box_mode or "(nao informado)",
-                             box_mode_source=state.box_mode_source or "")
+                             box_mode_source=state.box_mode_source or "",
+                             auto_yes_caution_bypass=bool(cfg.auto_yes))
+        if cfg.auto_yes:
+            # Evento dedicado (alem do campo acima no lifecycle "run criado"):
+            # facilita filtrar/alertar sobre runs sem gate HITL sem precisar
+            # reparsear o lifecycle inteiro.
+            self.audit.lifecycle("auto_yes_caution_bypass_ativo",
+                                 detalhe="--yes ativo: CAUTION executa sem HITL neste run")
         # Skills: estado do Registry entra na trilha uma vez por run (modo,
         # proveniencia pinada, contagens e erros de carga/hash).
         self._audit_skills_loaded()
@@ -812,6 +832,27 @@ class Orchestrator:
             self.state.save(self._state_path())
             return
         call = parse_call(exec_raw)
+
+        # ---------------- P-HARDEN1: desabilitar shell generico ------ #
+        # `cmd <linha>` e o unico caminho que roda com shell=True (Guard
+        # continua avaliando a string, mas regex contra sintaxe de shell e
+        # evadivel - ver P-HARDEN2 abaixo). Em engajamentos de producao o
+        # operador pode fechar essa porta via PENTAGENT_DISABLE_SHELL_CMD=1,
+        # restringindo a execucao as ferramentas tipadas/nativas com schema.
+        if call.tool == "cmd" and os.getenv("PENTAGENT_DISABLE_SHELL_CMD"):
+            console.print(
+                "  [red]BLOQUEADO[/red] ferramenta 'cmd' desabilitada "
+                "(PENTAGENT_DISABLE_SHELL_CMD ativo nesta configuracao)"
+            )
+            self.audit.log("tool_disabled", step=step_no, tool=call.tool,
+                           command=call.command,
+                           motivo="PENTAGENT_DISABLE_SHELL_CMD")
+            self.state.add_history(step_no, phase, objective, call.command,
+                                   "bloqueado",
+                                   "cmd desabilitado por configuracao (producao)")
+            self.state.steps_done = step_no
+            self.state.save(self._state_path())
+            return
 
         # ---------------- FERRAMENTA TIPADA (Fase 3) ---------------- #
         # Se o executor propos uma chamada estruturada {tool, params}, os
