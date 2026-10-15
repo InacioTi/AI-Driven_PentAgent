@@ -1,7 +1,7 @@
 # AI-Driven PentAgent
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-867%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-897%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -27,6 +27,7 @@ Projeto de estudo inspirado no curso [*AI-Driven Pentest* (AulasHack / Iran Mace
 | [docs/POSICIONAMENTO.md](docs/POSICIONAMENTO.md) | **posicionamento** do projeto vs. XBOW, PentestGPT e CAI (Fase 14) |
 | [docs/PLANO-P2.md](docs/PLANO-P2.md) | **plano P2** (MCP genérico, viewer local, escopo de CI/CD) e critérios de aceite (Fase 14) |
 | [docs/PLANO-P5.md](docs/PLANO-P5.md) | **plano P5** (modo Reteste: reexecutar achados de um laudo anterior) e critérios de aceite |
+| [docs/SKILLS.md](docs/SKILLS.md) | **skills externas** (Claude-Red): importar/atualizar/desabilitar/auditar, seletor e compatibilidade |
 | [docs/ESTRUTURA.md](docs/ESTRUTURA.md) | mapa de arquivos e "onde mexer para cada objetivo" |
 | [config/roles.example.yaml](config/roles.example.yaml) | roteamento de modelo por papel (Fase 1) |
 | [config/scope.example.yaml](config/scope.example.yaml) | escopo estruturado: alvos autorizados/negados (Fase 10) |
@@ -98,7 +99,7 @@ A filosofia do curso é que **a IA nunca é a autoridade**. Aqui isso vira arqui
 AI-Driven_PentAgent/
 ├── pentagent/
 │   ├── cli.py            CLI: run | report | lab | demo | viewer | ci |
-│   │                     retest | mcp-servers | types | engagement | ...
+│   │                     retest | skills | mcp-servers | types | ...
 │   ├── orchestrator.py   controller determinístico (loop principal)
 │   ├── supervisor.py     papel SUPERVISOR + parser de decisão
 │   ├── executor.py       papel EXECUTOR/SINTETIZADOR + parsers
@@ -112,6 +113,9 @@ AI-Driven_PentAgent/
 │   ├── tools/
 │   │   ├── base.py       catálogo + despacho (nativas vs shell)
 │   │   └── http.py       http_probe e dirfuzz (httpx, somente GET)
+│   ├── skills/           skills externas vendorizadas (Claude-Red v0.3.0):
+│   │   │                 registry (hash/pin), seletor, compat, contexto
+│   │   └── vendor/       conteúdo pinado + manifest.json (proveniência)
 │   └── reporting/report.py  relatório Markdown com trilha de auditoria
 ├── lab/app.py            app vulnerável embutido (stdlib puro, sem Docker)
 ├── lab/docker-compose.yml  opção Juice Shop (Docker)
@@ -336,7 +340,7 @@ Edite-os para adaptar metodologia, idioma ou rigor dos parsers de JSON.
 
 ```bash
 python -m pytest tests/ -v                  # detalhado
-python -m pytest -q                         # 867 testes (modo CI)
+python -m pytest -q                         # 897 testes (modo CI)
 python -m ruff check .                      # lint (E9/F) - precisa passar limpo
 python -m pytest -q --cov=pentagent --cov-report=term-missing
 ```
@@ -379,7 +383,7 @@ grafo/RAG/MITRE, auth/sessão + SPA, **MCP**, **harness de avaliação** e
 `test_tools_market.py`):
 
 ```bash
-python -m pytest -q          # 867 testes
+python -m pytest -q          # 897 testes
 ```
 
 **Harness fora do lab + custo (Fase 15)**: o eval deixou de ser exclusivo do lab
@@ -441,6 +445,7 @@ O plano de evolução por fases (com critérios de aceite e nota de VPS) está e
 - [x] Fase 12 — tipos customizados + edição de checklist + análise de binário (`types new/add-item/rm-item`, `--type binary`)
 - [x] Fase 13 — ferramentas de mercado (dirsearch/feroxbuster) + wordlists externas (`PENTAGENT_WORDLISTS_DIR`, SecLists)
 - [x] Fase 15 — harness **fora do lab** (alvos externos/internos por URL, Docker `run`/`compose`, descritores `--suite-file`), benchmark **XBEN (XBOW)** por flag (`--xben-file`/`--xben-demo`) e medição de **tokens + custo (USD)** por run (harness + dashboard)
+- [x] **Skills externas** — metodologia consultiva vendorizada do [Claude-Red](https://github.com/SnailSploit/Claude-Red) pinado em `v0.3.0` (registry com hash/proveniência + kill switch granular, seletor determinístico, validador de compatibilidade com o catálogo e contexto delimitado; CLI `skills list/show/verify/select/context/scan/import`, `run --skills on`)
 - [x] Fase 14 — endurecimento + relatório auditável (evidência bruta P3.2, cadeia de ataque P3.3, CVSS determinístico P3.4, export SARIF/DefectDojo/Faraday P3.5, assinatura P3.6, dashboard do eval P4.1, cache do grafo P4.2, MCP do Burp P4.3) + integrações CLI: cliente MCP genérico P2.1 (`mcp-servers list`), viewer web local P2.3 (`viewer`), escopo por diff de CI/CD P2.4 (`ci`) e modo Reteste P5 (`retest`)
 
 Itens menores: SQL injection explícita no playbook de demo (via HITL de

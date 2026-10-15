@@ -26,6 +26,7 @@ AI-Driven_PentAgent/
 │   ├── REVISAO-CLAUDE-FASE15.md # resumo de status ATUAL para revisão externa (substitui o acima)
 │   ├── PLANO-P2.md           # plano de design da PRIORIDADE 2 (MCP client / alvo por spec)
 │   ├── PLANO-P5.md           # plano de design da PRIORIDADE 5 (modo de reteste)
+│   ├── SKILLS.md             # skills externas: importar/atualizar/desabilitar/auditar
 │   ├── ROADMAP.md            # plano de evolução por fases
 │   └── (mapa completo nesta árvore)
 │
@@ -74,11 +75,20 @@ AI-Driven_PentAgent/
 │   │   ├── scope.py          # allowlist de alvos (escopo)
 │   │   ├── guard.py          # veredito SAFE/CAUTION/BLOCKED + HITL
 │   │   └── audit.py          # auditoria JSONL + transcript
-│   └── tools/
-│       ├── __init__.py       # catálogo + dispatch
-│       ├── base.py           # contrato de ferramenta + shell genérico + bin_hash
-│       ├── spec.py           # ToolSpec: ferramentas tipadas, pegada (noise) e binário (Fases 3/11/12)
-│       └── http.py           # http_probe e dirfuzz (nativas, httpx)
+│   ├── tools/
+│   │   ├── __init__.py       # catálogo + dispatch
+│   │   ├── base.py           # contrato de ferramenta + shell genérico + bin_hash
+│   │   ├── spec.py           # ToolSpec: ferramentas tipadas, pegada (noise) e binário (Fases 3/11/12)
+│   │   └── http.py           # http_probe e dirfuzz (nativas, httpx)
+│   └── skills/               # skills externas (metodologia consultiva)
+│       ├── registry.py       # carga: manifesto, hash, kill switch, resumo
+│       ├── selector.py       # seletor determinístico (relevância + fase)
+│       ├── compat.py         # skill -> ferramentas reais do catálogo
+│       ├── context.py        # bloco delimitado + scan de manipulação
+│       ├── importer.py       # vendoriza fonte externa por tag/commit
+│       ├── frontmatter.py    # parser tolerante de frontmatter
+│       ├── model.py          # Skill/SkillCompat/RegistryError + sha256
+│       └── vendor/           # conteúdo pinado + manifest.json (proveniência)
 │
 ├── prompts/                  # prompts sobrescrevíveis (mesmo nome = override)
 │   ├── supervisor.md
@@ -95,7 +105,8 @@ AI-Driven_PentAgent/
 │   ├── test_guardrails.py    # escopo, guard, kill switch, parsers
 │   ├── test_e2e.py           # pipeline completo (auto, dry, stall guard)
 │   ├── test_binary_fase12.py # análise de binário/artefato (Fase 12)
-│   └── test_tools_market.py  # dirsearch/feroxbuster + wordlists (Fase 13)
+│   ├── test_tools_market.py  # dirsearch/feroxbuster + wordlists (Fase 13)
+│   └── test_p44_skills.py    # skills externas: registry/seletor/compat/CLI
 │
 └── runs/                     # artefatos gerados por execução (não versionar)
     └── <run_id>/
@@ -124,6 +135,10 @@ AI-Driven_PentAgent/
 | adicionar ferramentas de análise de binário/artefato | `pentagent/tools/spec.py` + `pentagent/safety/scope.py` |
 | usar/ajustar ferramentas de mercado (dirsearch/feroxbuster) ou wordlists externas | `pentagent/tools/spec.py` + `pentagent/safety/scope.py` (ver `docs/FERRAMENTAS-MERCADO.md`) |
 | rotear modelo por papel (planejado) | `config/roles.example.yaml` + `pentagent/config.py` |
+| adicionar/atualizar/desabilitar skills externas | `pentagent/skills/` (CLI `skills import/list/show/verify`; ver `docs/SKILLS.md`) |
+| mudar a relevância/teto da seleção de skills | `pentagent/skills/selector.py` (`MIN_SCORE`, `MAX_SKILLS`, política v1) |
+| mudar o mapeamento skill -> ferramentas | `pentagent/skills/compat.py` |
+| mudar o texto/limites do bloco consultivo | `pentagent/skills/context.py` (preâmbulo, caps, `SKILL_SYSTEM_RULE`) |
 
 ## Regras de organização
 

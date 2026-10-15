@@ -14,6 +14,7 @@ Comandos:
   ci      - escopo de CI/CD derivado do diff (Fase 14 / P2.4)
   retest  - reexecuta achados de um laudo anterior (Fase 14 / P5)
   mcp-servers - lista os servidores MCP configurados (Fase 14 / P2.1)
+  skills  - catalogo de skills consultivas (list/show/verify/select/context/scan/import)
 """
 from __future__ import annotations
 
@@ -194,6 +195,11 @@ def cmd_run(args) -> int:
         scope_file=(args.scope_file or ""),
         # Fase 14 / P2.5: modo declarado (nao confundir com a heuristica).
         box_mode=box_mode,
+        # Skills: metodologia consultiva externa (default off = legado).
+        skills_mode=getattr(args, "skills", "off") or "off",
+        skills_dir=getattr(args, "skills_dir", "") or "",
+        skills_disabled=list(getattr(args, "disable_skill", []) or []),
+        skills_max=int(getattr(args, "max_skills", 0) or 0),
     )
     orch = Orchestrator(cfg)
     state = orch.run()
@@ -1115,6 +1121,320 @@ def cmd_retest(args) -> int:
 
 
 # --------------------------------------------------------------------------- #
+# Skills: catalogo de metodologia consultiva (list/show/verify/select/context/
+# scan/import). Nenhum subcomando executa ferramenta do catalogo: apenas le e
+# deduz/conferir o material que entraria no prompt. A selecao aqui usa o MESMO
+# seletor deterministico do run, portanto `skills select/context` mostram o que
+# o agente realmente veria.
+# --------------------------------------------------------------------------- #
+def _skills_stdout_utf8() -> None:
+    """Garante que a saida aguente o texto das skills.
+
+    No Windows o console padrao usa cp1252 e o conteudo das skills (setas,
+    aspas tipograficas, acentos) nao encoda: ``print`` levantava
+    ``UnicodeEncodeError`` e derrubava o comando. O conteudo da skill e DADO de
+    terceiro - o comportamento correto e degradar o caractere
+    (``errors="replace"``), nunca falhar o comando.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, OSError, ValueError):  # pragma: no cover
+            pass
+
+
+def _skills_dir(args) -> str:
+    """Diretorio de skills efetivo (vazio = vendor pinado do pacote)."""
+    return str(getattr(args, "skills_dir", "") or "")
+
+
+def _skills_dest(args) -> Path:
+    """Raiz REAL do catalogo (para verify/import e para exibir no console)."""
+    from pentagent.skills import DEFAULT_VENDOR
+    return Path(_skills_dir(args)) if _skills_dir(args) else Path(DEFAULT_VENDOR)
+
+
+def _skills_registry(args):
+    """Carrega o Registry (nao derruba o comando; problemas viram `errors`)."""
+    from pentagent.skills import load_registry
+    return load_registry(
+        skills_dir=_skills_dir(args) or None,
+        disabled=list(getattr(args, "disable_skill", []) or []))
+
+
+def _skills_selection(args, registry):
+    """Reproduz a selecao de UM passo com a politica default do seletor."""
+    from pentagent.skills import select
+    cap = int(getattr(args, "max", 0) or 0)
+    return select(registry, phase=str(getattr(args, "phase", "") or ""),
+                  request_text=str(getattr(args, "request", "") or ""),
+                  **({"max_skills": cap} if cap > 0 else {}))
+
+
+def cmd_skills(args) -> int:
+    """Catalogo de skills: list/show/verify/select/context/scan/import."""
+    _skills_stdout_utf8()
+    sub = str(getattr(args, "skills_cmd", "") or "list")
+    handler = {
+        "list": _skills_cmd_list, "show": _skills_cmd_show,
+        "verify": _skills_cmd_verify, "select": _skills_cmd_select,
+        "context": _skills_cmd_context, "scan": _skills_cmd_scan,
+        "import": _skills_cmd_import,
+    }.get(sub)
+    if handler is None:
+        console.print(f"[red]subcomando de skills desconhecido:[/red] {sub}")
+        return 2
+    return handler(args)
+
+
+def _skills_cmd_list(args) -> int:
+    reg = _skills_registry(args)
+    if getattr(args, "json", False):
+        print(json.dumps(reg.to_dict(), ensure_ascii=False, indent=2))
+        return 0 if reg.skills else 3
+    if not reg.skills:
+        console.print(f"[yellow]nenhuma skill carregada em[/yellow] {reg.root}")
+        for e in reg.errors:
+            console.print(f"  [dim]{e.kind}: {e.detail} ({e.path or '-'})[/dim]")
+        return 3
+    t = Table(title=f"skills ({reg.source.label()} | {_skills_dest(args)})")
+    t.add_column("id", style="cyan")
+    t.add_column("categoria")
+    t.add_column("fases")
+    t.add_column("tools")
+    t.add_column("compat")
+    t.add_column("ativa")
+    t.add_column("chars", justify="right")
+    t.add_column("sha256")
+    for s in sorted(reg.skills, key=lambda x: x.id):
+        rep = reg.compat.get(s.id)
+        if rep is None:
+            compat = "[dim]?[/dim]"
+        elif rep.compatible:
+            compat = ("[green]sim[/green]" if not rep.advisory_only
+                      else "[cyan]processo[/cyan]")
+        else:
+            compat = "[red]nao[/red]"
+        ativa = "[green]sim[/green]" if s.enabled else "[red]nao[/red]"
+        t.add_row(s.id, s.category, ",".join(s.phases) or "-",
+                  ",".join(s.mapped_tools) or "-", compat, ativa,
+                  str(s.char_count()), (s.sha256 or "")[:12])
+    console.print(t)
+    console.print(f"  [dim]{reg.version_line()}[/dim]")
+    for e in reg.errors:
+        console.print(f"  [yellow]{e.kind}:[/yellow] {e.detail}")
+    return 0
+
+
+def _skills_cmd_show(args) -> int:
+    reg = _skills_registry(args)
+    skill = reg.get(str(args.id or "").strip().lower().replace("\\", "/"))
+    if skill is None:
+        if getattr(args, "json", False):
+            print(json.dumps({"error": "skill inexistente", "id": args.id},
+                             ensure_ascii=False, indent=2))
+        else:
+            console.print(f"[red]skill inexistente:[/red] {args.id}")
+            console.print("  [dim]use `skills list` para ver os ids disponiveis[/dim]")
+        return 2
+    rep = reg.compat.get(skill.id)
+    if getattr(args, "json", False):
+        data = skill.to_dict(include_body=bool(getattr(args, "body", False)))
+        data["compat"] = rep.as_event() if rep is not None else None
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return 0
+    console.print(Panel.fit(
+        f"[bold]{skill.id}[/bold]  [{skill.category}]\n"
+        f"titulo: {skill.title or '-'}\n"
+        f"fonte:  {skill.source.label()} (pinada={skill.source.pinned()})",
+        border_style="cyan"))
+    console.print(f"  ativa:      {'sim' if skill.enabled else 'nao'}"
+                  f"{(' (' + skill.disabled_reason + ')') if skill.disabled_reason else ''}")
+    console.print(f"  sha256:     {skill.sha256}")
+    console.print(f"  arquivo:    {skill.path}")
+    console.print(f"  fases:      {','.join(skill.phases) or '-'}")
+    console.print(f"  tags:       {','.join(skill.tags) or '-'}")
+    console.print(f"  tools:      {','.join(skill.mapped_tools) or '-'}"
+                  f"  (ausentes: {','.join(rep.missing_tools) if rep else '-'})")
+    if skill.description:
+        console.print(f"  descricao:  {skill.description}")
+    if rep is not None:
+        console.print(f"  compat:     {'sim' if rep.compatible else 'NAO'}"
+                      f"{' (somente processo)' if rep.advisory_only else ''}")
+        for r in rep.reasons:
+            console.print(f"    - {r}")
+    # Padroes de manipulacao: determinismo textual, nunca execucao.
+    from pentagent.skills import scan_injection
+    hits = scan_injection(skill.body)
+    if hits:
+        console.print(f"  [yellow]padroes suspeitos: {len(hits)}[/yellow]")
+        for h in hits:
+            console.print(f"    - {h['kind']} @{h['offset']}: {h['match']}")
+    else:
+        console.print("  padroes suspeitos: nenhum")
+    if getattr(args, "body", False):
+        from pentagent.skills import render_skill
+        console.print("\n[bold]corpo da skill (como entra no prompt, "
+                      "delimitado como dado nao confiavel):[/bold]")
+        print(render_skill(skill))
+    return 0
+
+
+def _skills_cmd_verify(args) -> int:
+    """Reconfere os hashes do CONTEUDO vendorizado contra o manifesto."""
+    from pentagent.skills import verify
+    dest = _skills_dest(args)
+    ok, problems = verify(dest)
+    reg = _skills_registry(args)
+    if getattr(args, "json", False):
+        print(json.dumps({
+            "dest": str(dest), "hashes_ok": bool(ok), "problems": list(problems),
+            "manifest": reg.manifest_path,
+            "source": reg.source.to_dict(), "stats": reg.stats(),
+            "registry_errors": [e.as_event() for e in reg.errors],
+        }, ensure_ascii=False, indent=2))
+        return 0 if ok else 2
+    console.print(f"catalogo: {dest}")
+    console.print(f"proveniencia: {reg.source.label()} (pinada="
+                  f"{reg.source.pinned()})")
+    console.print(f"verificacao de hash: {'[green]OK[/green]' if ok else '[red]FALHOU[/red]'}")
+    for p in problems:
+        console.print(f"  [red]-[/red] {p}")
+    for e in reg.errors:
+        console.print(f"  [yellow]{e.kind}:[/yellow] {e.detail}")
+    if not reg.source.pinned():
+        console.print("  [yellow]aviso: fonte NAO pinada por tag/commit - "
+                      "o conteudo nao e reprodutivel entre revisoes[/yellow]")
+    return 0 if ok else 2
+
+
+def _skills_cmd_select(args) -> int:
+    reg = _skills_registry(args)
+    sel = _skills_selection(args, reg)
+    event = sel.as_event()
+    event["registry"] = reg.version_line()
+    from pentagent.skills import scan_selection
+    event["injecao_suspeita"] = [h["skill"] for h in scan_selection(sel)]
+    if getattr(args, "json", False):
+        print(json.dumps(event, ensure_ascii=False, indent=2))
+        return 0
+    console.print(f"catalogo: {reg.version_line()}")
+    console.print(f"politica: v{event['policy']} | min_score={event['min_score']} "
+                  f"| max_skills={event['max_skills']} | fase={event['phase'] or '-'}")
+    if not sel.skills:
+        console.print("[yellow]nenehuma skill selecionada para este passo[/yellow]")
+    else:
+        t = Table(title="selecao deterministica do passo")
+        t.add_column("id", style="cyan")
+        t.add_column("score", justify="right")
+        t.add_column("motivo")
+        for s in sel.skills:
+            t.add_row(s.id, f"{sel.scores.get(s.id, 0):.0f}",
+                      sel.reasons.get(s.id, ""))
+        console.print(t)
+    if sel.skipped:
+        console.print(f"  [dim]descartadas ({len(sel.skipped)}):[/dim]")
+        for sid, why in sorted(sel.skipped.items()):
+            console.print(f"    - {sid}: {why}")
+    console.print(f"  [dim]caracteres do passo: {event['chars']}[/dim]")
+    if event["injecao_suspeita"]:
+        console.print(f"  [yellow]padrao suspeito em: "
+                      f"{', '.join(event['injecao_suspeita'])}[/yellow]")
+    return 0
+
+
+def _skills_cmd_context(args) -> int:
+    """Imprime o bloco EXATO que o papel receberia (sem chamar nenhum LLM)."""
+    from pentagent.skills import build_context
+    reg = _skills_registry(args)
+    sel = _skills_selection(args, reg)
+    role = str(getattr(args, "role", "executor") or "executor")
+    block = build_context(sel, role=role)
+    if not block:
+        console.print("[yellow]bloco vazio (nenhuma skill selecionada)[/yellow] "
+                      "- em modo off o prompt e byte-a-byte o legado")
+        return 0
+    console.print(f"[dim]catalogo: {reg.version_line()} | papel: {role} | "
+                  f"selecionadas: {', '.join(sel.ids()) or '-'} | "
+                  f"{len(block)} caracteres[/dim]")
+    print(block)
+    return 0
+
+
+def _skills_cmd_scan(args) -> int:
+    """Scan deterministico de padroes de manipulacao em TODO o catalogo."""
+    from pentagent.skills import scan_injection
+    reg = _skills_registry(args)
+    findings = []
+    for s in sorted(reg.skills, key=lambda x: x.id):
+        hits = scan_injection(s.body)
+        if hits:
+            findings.append({"skill": s.id, "hits": hits})
+    if getattr(args, "json", False):
+        print(json.dumps({"catalog": reg.version_line(),
+                          "skills": len(reg.skills),
+                          "suspeitas": findings}, ensure_ascii=False, indent=2))
+        return 1 if findings else 0
+    console.print(f"catalogo: {reg.version_line()}")
+    if not findings:
+        console.print("[green]nenhum padrao de manipulacao encontrado no "
+                      f"catalogo ({len(reg.skills)} skills)[/green]")
+        return 0
+    console.print(f"[yellow]{len(findings)} skill(s) com padrao suspeito[/yellow] "
+                  "- o conteudo ja entra delimitado como dado, mas pede revisao:")
+    for f in findings:
+        for h in f["hits"]:
+            console.print(f"  {f['skill']}: {h['kind']} @{h['offset']} -> {h['match']}")
+    return 1
+
+
+def _skills_cmd_import(args) -> int:
+    """Vendoriza skills de uma fonte PINADA e confere os hashes."""
+    from pentagent.skills import DEFAULT_VENDOR, import_skills, verify
+    src = Path(args.src)
+    ref = str(args.ref or "").strip()
+    if ref.lower() in ("head", "main", "master", ""):
+        console.print("[red]--ref precisa ser uma tag/commit pinado[/red] "
+                      "(nunca HEAD/main/master): a comparacao do harness "
+                      "depende disso")
+        return 2
+    if not src.exists():
+        console.print(f"[red]checkout de origem inexistente:[/red] {src}")
+        return 2
+    dest = Path(args.dest) if getattr(args, "dest", "") else Path(DEFAULT_VENDOR)
+    cats = [c.strip() for c in str(getattr(args, "categories", "") or "").split(",")
+            if c.strip()] or None
+    try:
+        manifest = import_skills(src_root=src, dest_root=dest, ref=ref,
+                                 categories=cats)
+    except Exception as e:
+        console.print(f"[red]importacao falhou:[/red] {type(e).__name__}: {e}")
+        return 2
+    ok, problems = verify(dest)
+    if getattr(args, "json", False):
+        print(json.dumps({"dest": str(dest), "imported": len(manifest["skills"]),
+                          "missing": list(manifest.get("missing", [])),
+                          "source": manifest.get("source", {}),
+                          "hashes_ok": bool(ok), "problems": list(problems)},
+                         ensure_ascii=False, indent=2))
+        return 0 if ok else 2
+    s = manifest.get("source", {})
+    console.print(f"importadas [bold]{len(manifest['skills'])}[/bold] skills de "
+                  f"{s.get('name', '')} {s.get('ref', '')} "
+                  f"({str(s.get('commit', ''))[:8]})")
+    console.print(f"destino: {dest}")
+    if manifest.get("missing"):
+        console.print(f"  [yellow]aviso: ausentes na origem:[/yellow] "
+                      f"{', '.join(manifest['missing'])}")
+    console.print(f"verificacao de hash: {'[green]OK[/green]' if ok else '[red]FALHOU[/red]'}")
+    for p in problems:
+        console.print(f"  [red]-[/red] {p}")
+    reg = _skills_registry(args)
+    console.print(f"  [dim]registry agora: {reg.version_line()}[/dim]")
+    return 0 if ok else 2
+
+
+# --------------------------------------------------------------------------- #
 # Fase 14 / P2.1: servidores MCP configurados.
 # --------------------------------------------------------------------------- #
 def cmd_mcp_servers(args) -> int:
@@ -1219,6 +1539,20 @@ def build_parser() -> argparse.ArgumentParser:
                    help="segredo para HMAC do laudo (default: env PENTAGENT_SIGN_KEY)")
     r.add_argument("--no-export", action="store_true",
                    help="nao gera SARIF/DefectDojo/Faraday (Fase 14 / P3.5)")
+    # Skills: metodologia consultiva externa (default OFF = comportamento legado).
+    r.add_argument("--skills", default="off", choices=["off", "on"],
+                   help="injeta metodologia consultiva das skills vendorizadas "
+                        "como CONTEXTO delimitado (default: off)")
+    r.add_argument("--skills-dir", default="",
+                   help="diretorio alternativo de skills (default: vendor "
+                        "pinado do pacote)")
+    r.add_argument("--disable-skill", action="append", default=[],
+                   dest="disable_skill",
+                   help="desabilita uma skill (id, nome ou categoria inteira); "
+                        "repetivel; kill switch granular")
+    r.add_argument("--max-skills", type=int, default=0, dest="max_skills",
+                   help="teto de skills injetadas por passo (0 = politica "
+                        "default do seletor)")
 
     rp = sub.add_parser("report", help="gera relatorio de um run")
     rp.add_argument("--run-dir", required=True, help="caminho do diretorio do run")
@@ -1402,6 +1736,93 @@ def build_parser() -> argparse.ArgumentParser:
                     help="timeout por comando em segundos")
     rt.add_argument("--json", action="store_true", help="saida JSON")
 
+    sk = sub.add_parser(
+        "skills",
+        help="catalogo de skills consultivas "
+             "(list/show/verify/select/context/scan/import)")
+    sk.add_argument("--skills-dir", default="",
+                    help="diretorio de skills (default: vendor pinado do pacote)")
+    sk.add_argument("--disable-skill", action="append", default=[],
+                    dest="disable_skill",
+                    help="desabilita skill/categoria (id, nome ou categoria); "
+                         "repetivel")
+    sk.add_argument("--json", action="store_true", help="saida JSON")
+    # Os subparsers repetem as flags globais com `SUPPRESS`: sem isso o default
+    # do subparser ([]) sobrescreveria o valor ja lido no nivel do `skills`
+    # (argparse copia o namespace do subparser por cima do namespace pai) e
+    # `skills --disable-skill web list` seria silenciosamente ignorado.
+    sksub = sk.add_subparsers(dest="skills_cmd")
+    skl = sksub.add_parser("list", help="lista as skills do Registry")
+    skl.add_argument("--skills-dir", default=argparse.SUPPRESS)
+    skl.add_argument("--disable-skill", action="append", default=argparse.SUPPRESS,
+                     dest="disable_skill")
+    skl.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
+                     help="saida JSON")
+    sksh = sksub.add_parser("show", help="detalha uma skill (sem executar nada)")
+    sksh.add_argument("--id", required=True, help="id da skill (categoria/nome)")
+    sksh.add_argument("--skills-dir", default=argparse.SUPPRESS)
+    sksh.add_argument("--disable-skill", action="append", default=argparse.SUPPRESS,
+                      dest="disable_skill")
+    sksh.add_argument("--body", action="store_true",
+                      help="imprime tambem o corpo usado no contexto")
+    sksh.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
+                      help="saida JSON")
+    skv = sksub.add_parser("verify",
+                           help="reconfere hashes do conteudo contra o manifesto")
+    skv.add_argument("--skills-dir", default=argparse.SUPPRESS)
+    skv.add_argument("--disable-skill", action="append", default=argparse.SUPPRESS,
+                     dest="disable_skill")
+    skv.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
+                     help="saida JSON")
+    sksel = sksub.add_parser("select",
+                             help="mostra a selecao deterministica de um passo")
+    sksel.add_argument("--phase", default="",
+                       choices=["", "recon", "enumerate", "test", "exploit",
+                                "verify"])
+    sksel.add_argument("--request", default="",
+                       help="texto do pedido/objetivo (mesma entrada do run)")
+    sksel.add_argument("--max", type=int, default=0,
+                       help="teto de skills do passo (0 = politica default)")
+    sksel.add_argument("--skills-dir", default=argparse.SUPPRESS)
+    sksel.add_argument("--disable-skill", action="append",
+                       default=argparse.SUPPRESS, dest="disable_skill")
+    sksel.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
+                       help="saida JSON")
+    skc = sksub.add_parser("context",
+                           help="imprime o bloco EXATO que iria ao prompt")
+    skc.add_argument("--role", default="executor",
+                     choices=["supervisor", "executor", "verifier", "synth"])
+    skc.add_argument("--phase", default="",
+                     choices=["", "recon", "enumerate", "test", "exploit",
+                              "verify"])
+    skc.add_argument("--request", default="")
+    skc.add_argument("--max", type=int, default=0)
+    skc.add_argument("--skills-dir", default=argparse.SUPPRESS)
+    skc.add_argument("--disable-skill", action="append",
+                     default=argparse.SUPPRESS, dest="disable_skill")
+    skscan = sksub.add_parser("scan",
+                              help="scan deterministico de padroes de "
+                                   "manipulacao em todo o catalogo")
+    skscan.add_argument("--skills-dir", default=argparse.SUPPRESS)
+    skscan.add_argument("--disable-skill", action="append",
+                        default=argparse.SUPPRESS, dest="disable_skill")
+    skscan.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
+                        help="saida JSON")
+    ski = sksub.add_parser("import",
+                           help="vendoriza skills de uma fonte pinada "
+                                "(tag/commit), com hash no manifesto")
+    ski.add_argument("--src", required=True, help="checkout local da fonte")
+    ski.add_argument("--ref", required=True,
+                     help="tag/commit pinado (nunca HEAD/main)")
+    ski.add_argument("--dest", default="", help="destino (default: vendor do pacote)")
+    ski.add_argument("--categories", default="",
+                     help="categorias a importar, separadas por virgula")
+    # Sem `--force`: a reimportacao sempre recopia e regrava o manifesto com os
+    # hashes novos (o override silencioso nao existe por design).
+    ski.add_argument("--skills-dir", default=argparse.SUPPRESS)
+    ski.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
+                     help="saida JSON")
+
     ms = sub.add_parser("mcp-servers",
                         help="lista os servidores MCP configurados "
                              "(Fase 14 / P2.1)")
@@ -1421,6 +1842,7 @@ def main(argv=None) -> int:
         "mcp": cmd_mcp, "types": cmd_types, "scope": cmd_scope,
         "engagement": cmd_engagement, "detect": cmd_detect,
         "viewer": cmd_viewer, "ci": cmd_ci, "retest": cmd_retest,
+        "skills": cmd_skills,
         "mcp-servers": cmd_mcp_servers,
     }[args.cmd](args)
 

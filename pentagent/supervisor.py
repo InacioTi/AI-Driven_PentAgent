@@ -8,7 +8,7 @@ decisao antes de agir - o plano nunca vem so do modelo.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -77,6 +77,23 @@ class SupervisorDecision:
     action: str                 # task | done | update_findings
     phase: str = ""
     objective: str = ""
+    # Skills (opcional): PEDIDO de apoio metodologico. O Supervisor pode pedir
+    # ids especificos ou uma categoria inteira; o controller confere o pedido
+    # contra o Registry (habilitada + compativel + teto) antes de injetar
+    # qualquer material. Sem skills no run, os campos ficam vazios e nada muda.
+    skills: list = field(default_factory=list)
+    skill_category: str = ""
+
+
+def _as_skill_list(value) -> list:
+    """Normaliza o pedido de skills (lista, string com virgulas ou ausente)."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [x.strip() for x in value.split(",") if x.strip()]
+    if isinstance(value, (list, tuple, set)):
+        return [str(x).strip() for x in value if str(x).strip()]
+    return []
 
 
 def parse_decision(text: str) -> SupervisorDecision:
@@ -91,6 +108,8 @@ def parse_decision(text: str) -> SupervisorDecision:
         action=action,
         phase=str(data.get("phase", "recon")).lower().strip(),
         objective=str(data.get("objective", "")).strip(),
+        skills=_as_skill_list(data.get("skills")),
+        skill_category=str(data.get("skill_category", "") or "").strip().lower(),
     )
 
 

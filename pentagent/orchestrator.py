@@ -42,6 +42,18 @@ from pentagent.safety.llm_contract import target_in_scope, tighten_finding
 from pentagent.safety.scope import Scope
 from pentagent.safety.scope_watch import ScopeWatcher
 from pentagent.safety.untrusted import wrap_untrusted
+# Skills: metodologia consultiva importada de fonte externa pinada. O material
+# entra apenas como CONTEXTO delimitado; nunca como instrucao nem como caminho
+# de execucao (o Guard continua sendo o unico caminho para executar algo).
+from pentagent.skills import (
+    SkillRegistry,
+    build_context,
+    join_prompt,
+    load_registry,
+    scan_selection,
+    select,
+    skill_system_rule,
+)
 from pentagent.supervisor import SUPERVISOR_SYSTEM, parse_decision
 from pentagent.verifier import VERIFIER_SYSTEM, parse_verification
 from pentagent.executor import (
@@ -105,6 +117,19 @@ class RunConfig:
     # declarado -> o run nao inventa um modo; a heuristica legada entra apenas
     # como pista marcada como `inferido` na auditoria/relatorio.
     box_mode: str = ""
+    # Skills (Fase 15 / integracao): modo consultivo de metodologia externa.
+    #   "off" (default) -> comportamento legado, byte-a-byte igual ao run sem
+    #                      skills: nenhum contexto extra e injetado;
+    #   "on"            -> selecao deterministica por fase + contexto delimitado.
+    # `skills_dir` vazio = vendor pinado do pacote. `skills_disabled` aceita id,
+    # nome ou categoria inteira (kill switch granular por skill).
+    # `skills_max` = teto de skills INJETADAS por passo (0 = politica default do
+    # seletor, hoje 3). O teto e politico do projeto, nao um ajuste de prompt:
+    # ele limita custo de contexto de forma previsivel e auditavel.
+    skills_mode: str = "off"
+    skills_dir: str = ""
+    skills_disabled: List[str] = field(default_factory=list)
+    skills_max: int = 0
 
 
 class Orchestrator:
@@ -133,6 +158,12 @@ class Orchestrator:
         self.scope = Scope(cfg.scope_entries, cfg.scope_deny)
         self.guard = Guard(self.scope)
         self.audit = AuditLog(self.run_dir)
+
+        # Skills (metodologia consultiva externa): o Registry e carregado UMA vez
+        # por run e reconferido contra o manifesto vendorizado. Modo "off" nem
+        # toca no diretorio - o run fica identico ao legado.
+        self.skills = self._load_skills()
+        self.skills_selected_total = 0
 
         # Fase 14 / P2.1: vigia de mudanca de escopo em tempo de execucao.
         # `_scope_base_entries` guarda as entradas que NAO vieram do arquivo
@@ -203,6 +234,116 @@ class Orchestrator:
                              hitl_steps=cfg.hitl_steps,
                              box_mode=state.box_mode or "(nao informado)",
                              box_mode_source=state.box_mode_source or "")
+        # Skills: estado do Registry entra na trilha uma vez por run (modo,
+        # proveniencia pinada, contagens e erros de carga/hash).
+        self._audit_skills_loaded()
+
+    # ---------------- SKILLS: metodologia consultiva externa ---------- #
+    #
+    # Desenho (nao-negociavel neste projeto):
+    #   1. NAO existe segundo orquestrador. O controller continua decidindo
+    #      fase, tarefa, Guard, execucao e auditoria. A skill so entra como
+    #      CONTEXTO nos prompts dos papeis que ja existem.
+    #   2. Conteudo de skill e DADO nao confiavel: entra delimitado
+    #      (``safety.untrusted``) e, no modo on, os prompts de sistema recebem
+    #      a regra extra que proibe obedecer instrucoes vindas desse bloco.
+    #   3. Skill NUNCA autoriza alvo, ferramenta ou risco. O Guard segue
+    #      avaliando toda linha de comando, com ou sem skills.
+    #   4. Selecao deterministica (mesma politica para as configuracoes A/B/C),
+    #      com teto por passo - o custo de contexto e previsivel e auditavel.
+    def _load_skills(self) -> SkillRegistry:
+        """Carrega o Registry pinado. ``mode=off`` = Registry vazio, sem I/O."""
+        if str(getattr(self.cfg, "skills_mode", "off") or "off").lower() != "on":
+            reg = SkillRegistry.empty(reason="skills desligadas (skills_mode=off)")
+            reg.root = ""
+            return reg
+        return load_registry(
+            skills_dir=getattr(self.cfg, "skills_dir", "") or None,
+            disabled=getattr(self.cfg, "skills_disabled", ()) or ())
+
+    @property
+    def skills_enabled(self) -> bool:
+        """True apenas quando o modo e `on` E ha ao menos uma skill carregada."""
+        return (str(getattr(self.cfg, "skills_mode", "off") or "").lower() == "on"
+                and len(self.skills) > 0)
+
+    def _audit_skills_loaded(self) -> None:
+        """Registra carga/proveniencia do Registry (modo, pin, contagens)."""
+        st = self.skills.stats()
+        self.audit.log(
+            "skills_loaded",
+            mode=str(getattr(self.cfg, "skills_mode", "off") or "off").lower(),
+            enabled=bool(self.skills_enabled),
+            root=st.get("root", ""),
+            total=st["total"], habilitadas=st["enabled"],
+            compativeis=st["compatible"], desabilitadas=st["disabled"],
+            incompativeis=st["incompatible"], erros=st["errors"],
+            fonte=st.get("source", {}).get("label", ""),
+            commit=st.get("source", {}).get("commit", ""),
+            # `ref` e o pin real da proveniencia (tag/commit declarado na
+            # importacao). O campo `tag` anterior nunca era preenchido por
+            # SkillSource, entao o pin do vendor ficava fora da trilha.
+            ref=st.get("source", {}).get("ref", ""),
+            desabilitadas_lista=list(getattr(self.cfg, "skills_disabled", []) or []),
+            erros_detalhe=[e.as_event() for e in self.skills.errors],
+        )
+        if self.skills_enabled:
+            console.print(f"  [dim]skills: {self.skills.version_line()}[/dim]")
+        elif str(getattr(self.cfg, "skills_mode", "off")).lower() == "on":
+            console.print("  [yellow]skills ligadas mas Registry vazio: "
+                          "o run segue sem metodologia externa[/yellow]")
+
+    def _skills_select(self, phase: str, request_text: str = "", role: str = "",
+                       skills=None, categories=None):
+        """Selecao deterministica + evento de auditoria. ``None`` em modo off."""
+        if not self.skills_enabled:
+            return None
+        _cap = int(getattr(self.cfg, "skills_max", 0) or 0)
+        _kw = {"max_skills": _cap} if _cap > 0 else {}
+        try:
+            sel = select(self.skills, phase=phase, request_text=request_text or "",
+                         skills=skills, categories=categories, **_kw)
+        except Exception as e:  # pragma: no cover - skill nunca derruba o run
+            self.audit.log("skills_error", role=role, phase=phase, error=str(e))
+            return None
+        event = sel.as_event()
+        event.update({"role": role, "registry": self.skills.version_line()})
+        # Scan deterministico de padroes de manipulacao no material selecionado:
+        # a skill ja entra delimitada como dado, mas o operador precisa ver na
+        # auditoria QUANDO um texto consultivo tenta "falar como sistema".
+        _inj = scan_selection(sel)
+        event["injecao_suspeita"] = [h["skill"] for h in _inj]
+        self.audit.log("skills_selected", **event)
+        if _inj:
+            self.audit.log("skills_injection_scan", role=role, phase=phase,
+                           total=len(_inj), hits=_inj)
+            console.print(f"  [yellow]skills: {len(_inj)} skill(s) com padrao "
+                          "suspeito (evento skills_injection_scan)[/yellow]")
+        if sel.skills:
+            self.skills_selected_total += sel.count
+            console.print(f"  [dim]{sel.describe()}[/dim]")
+        return sel
+
+    def _skills_system(self, base: str) -> str:
+        """Prompt de sistema do papel + regra de dado-nao-confiavel (modo on)."""
+        if not self.skills_enabled:
+            return base
+        return base + "\n\n" + skill_system_rule()
+
+    def _skills_summary(self) -> str:
+        """Resumo compacto do catalogo de skills para o Supervisor pedir apoio.
+
+        Envia apenas id/categoria/fases/ferramentas - nunca o corpo da skill.
+        """
+        if not self.skills_enabled:
+            return ""
+        return self.skills.summary()
+
+    def _skills_context(self, selection, role: str) -> str:
+        """Bloco delimitado de metodologia para um papel (vazio em modo off)."""
+        if selection is None:
+            return ""
+        return build_context(selection, role=role)
 
     # ---------------- Fase 14 / P2.5: modo de teste (box_mode) -------- #
     def _init_box_mode(self) -> None:
@@ -556,6 +697,13 @@ class Orchestrator:
 
         # ---------------- SUPERVISOR ---------------- #
         sup_prompt = projection + "\n\n" + catalog_text()
+        # Skills (modo on): o Supervisor recebe apenas o RESUMO do catalogo
+        # (id/categoria/fases/ferramentas) - nunca o corpo - e pode pedir apoio
+        # metodologico. O controller valida o pedido contra o Registry
+        # (habilitada + compativel + teto) antes de qualquer coisa.
+        _skills_sum = self._skills_summary()
+        if _skills_sum:
+            sup_prompt += "\n\n" + _skills_sum
         if self._noop_streak:
             sup_prompt += (
                 "\n\nNOTA DO CONTROLLER: " + str(self._noop_streak)
@@ -566,7 +714,8 @@ class Orchestrator:
             )
         sup_prov, sup_model = self.role_meta["supervisor"]
         try:
-            sup_raw = self.clients["supervisor"].chat(SUPERVISOR_SYSTEM, sup_prompt)
+            sup_raw = self.clients["supervisor"].chat(
+                self._skills_system(SUPERVISOR_SYSTEM), sup_prompt)
             self._record_llm("supervisor", sup_prov, sup_model, sup_prompt,
                              self.clients["supervisor"])
         except Exception as e:
@@ -578,7 +727,9 @@ class Orchestrator:
         write_transcript(self.run_dir, f"{step_no}-supervisor",
                          f"SUPERVISOR decidiu: {decision.action}", sup_raw)
         self.audit.log("supervisor_decision", step=step_no, action=decision.action,
-                       phase=decision.phase, objective=decision.objective)
+                       phase=decision.phase, objective=decision.objective,
+                       skills_pedidas=list(getattr(decision, "skills", []) or []),
+                       skill_categoria=str(getattr(decision, "skill_category", "") or ""))
 
         if decision.action == "done":
             console.print("[bold cyan]supervisor: run concluido[/bold cyan]")
@@ -628,15 +779,29 @@ class Orchestrator:
             self._verify_findings(step_no)
             return
 
+        # ---------------- SKILLS (selecao deterministica do passo) ---- #
+        # A selecao ocorre ANTES do executor e depois do portao HITL: o material
+        # consultivo entra delimitado no prompt, e o pedido explicito do
+        # Supervisor (skills/skill_category) e validado pelo Registry
+        # (habilitada + compativel + teto por passo). Skill nao amplia escopo
+        # nem autoriza ferramenta - quem decide isso segue sendo o Guard.
+        _skill_cat = str(getattr(decision, "skill_category", "") or "").strip()
+        sel = self._skills_select(
+            phase, request_text=objective, role="executor",
+            skills=list(getattr(decision, "skills", []) or []),
+            categories=[_skill_cat] if _skill_cat else None)
+
         # ---------------- EXECUTOR ---------------- #
         exec_prompt = (
             f"ESTADO DO RUN:\n{self.state.project(phase=phase)}\n\n"
             f"TAREFA ATUAL:\n  fase: {phase}\n  objetivo: {objective}\n\n"
             f"{catalog_text()}\n\nProponha o comando para esta tarefa."
         )
+        exec_prompt = join_prompt(exec_prompt, self._skills_context(sel, "executor"))
         exec_prov, exec_model = self.role_meta["executor"]
         try:
-            exec_raw = self.clients["executor"].chat(EXECUTOR_SYSTEM, exec_prompt)
+            exec_raw = self.clients["executor"].chat(
+                self._skills_system(EXECUTOR_SYSTEM), exec_prompt)
             self._record_llm("executor", exec_prov, exec_model, exec_prompt,
                              self.clients["executor"])
         except Exception as e:
@@ -951,8 +1116,15 @@ class Orchestrator:
                 f"{wrap_untrusted(f.evidence or '(sem evidencia)', source='achado:' + f.id, max_chars=1500)}\n\n"
                 f"{catalog_text()}\n\nProponha o par controle x exploit."
             )
+            # Skills (modo on): metodologia da fase verify para ESTE achado.
+            _vsel = self._skills_select(
+                "verify", role="verifier",
+                request_text=f"{f.title} {f.category} {f.parameter} "
+                             f"{f.description}"[:400])
+            prompt = join_prompt(prompt, self._skills_context(_vsel, "verifier"))
             try:
-                raw = self.clients["verifier"].chat(VERIFIER_SYSTEM, prompt)
+                raw = self.clients["verifier"].chat(
+                    self._skills_system(VERIFIER_SYSTEM), prompt)
                 self._record_llm("verifier", ver_prov, ver_model, prompt,
                                  self.clients["verifier"])
             except Exception as e:
@@ -1046,9 +1218,17 @@ class Orchestrator:
                   f"ESCOPO: {', '.join(self.state.scope)}\n\n"
                   f"HISTORICO (DADO NAO CONFIAVEL):\n"
                   f"{wrap_untrusted(hist_txt, source='historico-de-execucao', max_chars=12000)}")
+        # Skills (modo on): contexto reduzido (o Synth tem teto proprio de
+        # contexto, porque a tarefa dele e extrair achados, nao executar).
+        _hphase = (self.state.history[-1].get("phase", "")
+                   if self.state.history else "")
+        _ssel = self._skills_select(_hphase, role="synth",
+                                    request_text=" ".join(self.state.targets))
+        prompt = join_prompt(prompt, self._skills_context(_ssel, "synth"))
         syn_prov, syn_model = self.role_meta["synth"]
         try:
-            raw = self.clients["synth"].chat(SYNTH_SYSTEM, prompt)
+            raw = self.clients["synth"].chat(
+                self._skills_system(SYNTH_SYSTEM), prompt)
             self._record_llm("sintetizador", syn_prov, syn_model, prompt,
                              self.clients["synth"])
         except Exception as e:

@@ -2,3 +2,7 @@
 * text=auto
 *.sh text eol=lf
 *.py text eol=lf
+# Catalogo vendorizado de skills: o sha256 pinado no manifest.json e calculado
+# sobre LF. `eol=lf` mantem o checkout identico no Windows e no Linux (o Registry
+# tambem normaliza, mas aqui a proveniencia fica byte-a-byte reproduzivel).
+pentagent/skills/vendor/** text eol=lf

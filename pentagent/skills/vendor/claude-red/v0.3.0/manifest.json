@@ -1,0 +1,258 @@
+{
+  "manifest_version": 1,
+  "importer_version": 1,
+  "imported_at": "2026-10-15T13:29:23+00:00",
+  "source": {
+    "name": "claude-red",
+    "repo": "https://github.com/SnailSploit/Claude-Red.git",
+    "ref": "v0.3.0",
+    "commit": "24d7968bab4b883e7f13477afe0fd91f2df3b722",
+    "license": "MIT",
+    "homepage": "https://github.com/SnailSploit/Claude-Red.git"
+  },
+  "selection": {
+    "categories": [
+      "api",
+      "auth",
+      "recon",
+      "utility",
+      "web"
+    ],
+    "count": 14
+  },
+  "missing": [],
+  "skills": [
+    {
+      "id": "web/offensive-sqli",
+      "category": "web",
+      "name": "offensive-sqli",
+      "title": "SQL Injection — Offensive Testing Methodology",
+      "description": "SQL injection testing skill for offensive security assessments and bug bounty hunting. Covers error-based, UNION-based, boolean/time-based blind, out-of-band, second-order, NoSQL, GraphQL, WebSocket, and JSON-operator SQLi. Includes WAF bypass techniques, database-specific exploitation (MySQL, MSSQL, PostgreSQL, Oracle), cloud-native attack paths, ORM CVE tracking, and SQLmap automation. Use when performing web application SQL injection testing, database enumeration, privilege escalation via SQLi, or assessing injection vectors in APIs and modern stacks.",
+      "tags": [],
+      "path": "web/offensive-sqli/SKILL.md",
+      "sha256": "9ec1284bbee39aa3c0c82a3047fbebdd000aad569c11a02da67d9720f3ce3b3c",
+      "chars": 9239
+    },
+    {
+      "id": "web/offensive-xss",
+      "category": "web",
+      "name": "offensive-xss",
+      "title": "Cross-Site Scripting (XSS)",
+      "description": "Cross-Site Scripting testing checklist: stored/reflected/DOM/blind XSS discovery, polyglot payloads, CSP bypass, XSS filter bypass, event handler injection, DOM clobbering, mutation XSS, and impact escalation (session hijack, phishing, keylogging). Use for web app XSS testing and bug bounty.",
+      "tags": [
+        "XSS",
+        "cross-site scripting",
+        "stored XSS",
+        "reflected XSS",
+        "DOM XSS",
+        "blind XSS",
+        "CSP bypass",
+        "XSS filter bypass",
+        "polyglot",
+        "DOM clobbering",
+        "mutation XSS",
+        "event handler injection"
+      ],
+      "path": "web/offensive-xss/SKILL.md",
+      "sha256": "309d8dcbd988686ab138837a44c225d3d1a38039c720ec16ab9e5e34111fd179",
+      "chars": 24793
+    },
+    {
+      "id": "web/offensive-idor",
+      "category": "web",
+      "name": "offensive-idor",
+      "title": "Insecure Direct Object References (IDOR)",
+      "description": "IDOR (Insecure Direct Object Reference) testing checklist: object ID enumeration, horizontal/vertical privilege escalation, GUID predictability, indirect references via hashes, chained IDOR, and API endpoint IDOR. Use for web app pentests and bug bounty IDOR discovery.",
+      "tags": [
+        "IDOR",
+        "insecure direct object reference",
+        "horizontal privilege escalation",
+        "vertical privilege escalation",
+        "object enumeration",
+        "GUID",
+        "API IDOR",
+        "mass assignment",
+        "broken access control"
+      ],
+      "path": "web/offensive-idor/SKILL.md",
+      "sha256": "0d0a5c63055f8e39057a49a48021869bacf1b5fc3af56db008f1cbefa05b9b86",
+      "chars": 25550
+    },
+    {
+      "id": "web/offensive-ssrf",
+      "category": "web",
+      "name": "offensive-ssrf",
+      "title": "Server-Side Request Forgery (SSRF)",
+      "description": "Server-Side Request Forgery testing checklist: SSRF discovery, blind SSRF with out-of-band, cloud metadata endpoints (AWS/GCP/Azure), SSRF filter bypass techniques (IP encoding, DNS rebinding, redirect chains), and SSRF to RCE escalation. Use for web app SSRF testing and bug bounty.",
+      "tags": [
+        "SSRF",
+        "server-side request forgery",
+        "blind SSRF",
+        "cloud metadata",
+        "AWS metadata",
+        "GCP metadata",
+        "SSRF bypass",
+        "DNS rebinding",
+        "redirect chain",
+        "SSRF RCE",
+        "internal port scan"
+      ],
+      "path": "web/offensive-ssrf/SKILL.md",
+      "sha256": "b6fa5bbc76262e37d158176992d130d5598399dc48bfb1d69c7a43da9aa00b9e",
+      "chars": 25828
+    },
+    {
+      "id": "web/offensive-file-upload",
+      "category": "web",
+      "name": "offensive-file-upload",
+      "title": "File Upload Vulnerabilities",
+      "description": "File upload vulnerability checklist: MIME type bypass, extension bypass, magic byte manipulation, path traversal in filenames, stored XSS via SVG/HTML upload, server-side processing attacks, and race conditions. Use for assessing file upload endpoints in web app pentests or bug bounty.",
+      "tags": [
+        "file upload",
+        "MIME bypass",
+        "extension bypass",
+        "magic byte",
+        "path traversal upload",
+        "SVG XSS",
+        "polyglot",
+        "upload bypass",
+        "malicious upload",
+        "web shell upload"
+      ],
+      "path": "web/offensive-file-upload/SKILL.md",
+      "sha256": "265e69c012a1f8c0620e843c63de58d8ad77d3f2c24285090fd7f4c85ddb4f9c",
+      "chars": 30672
+    },
+    {
+      "id": "web/offensive-graphql",
+      "category": "web",
+      "name": "offensive-graphql",
+      "title": "Offensive GraphQL",
+      "description": "Offensive methodology for attacking GraphQL APIs during penetration tests and bug bounty engagements. Covers the full attack lifecycle: endpoint discovery, introspection abuse and blind schema reconstruction when introspection is disabled, authentication and authorization bypass through Relay node IDs and nested object traversal, injection via variables and directives, query batching for brute force and OTP bypass, denial of service through depth bombs and alias amplification, WebSocket subscription hijacking, information disclosure through verbose errors and field suggestion oracles, and file upload abuse via the multipart GraphQL specification. Includes tool-specific guidance for InQL, graphql-cop, CrackQL, BatchQL, Altair, GraphQL Voyager, and clairvoyance. Trigger on: GraphQL, graphql, introspection query, batching attack, query depth, GraphQL injection, GraphQL IDOR, field suggestion, GraphQL auth bypass, GraphQL DoS, GraphQL security, graphql-cop, InQL, CrackQL, BatchQL, Relay node, alias amplification, subscription abuse, multipart upload GraphQL, schema enumeration, __schema, __type.",
+      "tags": [],
+      "path": "web/offensive-graphql/SKILL.md",
+      "sha256": "f8812a7aca315743c664ea179c59acebb7c92ff3aab9827271a8e9cb9755ff28",
+      "chars": 20706
+    },
+    {
+      "id": "api/offensive-api-security",
+      "category": "api",
+      "name": "offensive-api-security",
+      "title": "Offensive API Security Testing",
+      "description": "Comprehensive API security testing methodology covering REST, gRPC, and WebSocket attack surfaces. Addresses the full OWASP API Security Top 10 2023 including BOLA/IDOR, broken authentication, excessive data exposure, rate limiting bypass, BFLA, mass assignment, SSRF, and security misconfiguration. Includes REST-specific attacks such as HTTP verb tampering, content-type switching, and parameter pollution. Covers gRPC exploitation through protobuf interception, reflection API enumeration, and metadata injection. Addresses WebSocket vulnerabilities including origin bypass, message injection, and cross-site WebSocket hijacking. Provides tooling guidance for Burp Suite, Postman, grpcurl, websocat, and mitmproxy. Each technique includes detection signatures and defensive indicators so you understand what artifacts your testing leaves behind. Designed for authorized penetration testing engagements against API-driven architectures.",
+      "tags": [],
+      "path": "api/offensive-api-security/SKILL.md",
+      "sha256": "3ad6b502d20cd78af99ab36e3ede2194763394e6ff04becb3d109b43bbaa1c1b",
+      "chars": 18829
+    },
+    {
+      "id": "api/offensive-api-abuse",
+      "category": "api",
+      "name": "offensive-api-abuse",
+      "title": "Offensive API Abuse and Advanced Exploitation",
+      "description": "Advanced API exploitation methodology focused on business logic abuse and sophisticated attack patterns that bypass traditional security controls. Covers business logic bypass through API call chaining and workflow manipulation. Addresses GraphQL-specific attacks including batching for credential brute-force, query depth exploitation, and introspection abuse. Includes pagination exploitation for data exfiltration, webhook hijacking for SSRF and data interception, and resource exhaustion through algorithmic complexity attacks. Covers race conditions in API transactions using parallel request techniques. Provides comprehensive JWT manipulation including algorithm confusion, kid injection, jku/x5u abuse, and claim tampering. Details API key leakage detection across source repositories, client-side code, and error messages. Covers undocumented endpoint discovery through predictable naming, debug routes, and source map analysis. Tooling includes Arjun, ParamSpider, jwt_tool, and GraphQL Voyager. Designed for authorized penetration testers targeting business logic layers that automated scanners miss.",
+      "tags": [],
+      "path": "api/offensive-api-abuse/SKILL.md",
+      "sha256": "53c8bcd97f7f431b4da2aa9606417816595fdecd3d4957e5ff660f8ae1fe9a93",
+      "chars": 21220
+    },
+    {
+      "id": "auth/offensive-jwt",
+      "category": "auth",
+      "name": "offensive-jwt",
+      "title": "JWT attack methodology for penetration testers",
+      "description": "JWT attack methodology for penetration testers. Covers algorithm confusion (alg:none, RS256→HS256), weak HMAC secret brute force, kid parameter injection (SQLi, path traversal), jku/x5u/jwk header injection, JWKS cache poisoning, JWS/JWE confusion, timing attacks, and mobile JWT storage extraction. Use when testing JWT-based authentication, hunting auth bypass via token manipulation, or evaluating JWT implementation security in web or mobile apps.",
+      "tags": [],
+      "path": "auth/offensive-jwt/SKILL.md",
+      "sha256": "b040d35209456c369ed373fa29a0eb62836f7fbc1082713ebea3d4dcf3d3b70f",
+      "chars": 10180
+    },
+    {
+      "id": "auth/offensive-oauth",
+      "category": "auth",
+      "name": "offensive-oauth",
+      "title": "OAuth Security Testing",
+      "description": "OAuth 2.0 attack checklist: authorization code interception, redirect_uri bypass, CSRF on OAuth flow, state parameter abuse, open redirector chaining, token leakage via Referer, PKCE bypass, and scope escalation. Use when testing OAuth implementations in web apps or bug bounty.",
+      "tags": [
+        "OAuth",
+        "OAuth 2.0",
+        "authorization code",
+        "redirect_uri bypass",
+        "OAuth CSRF",
+        "state parameter",
+        "PKCE bypass",
+        "scope escalation",
+        "token leakage",
+        "open redirector",
+        "OAuth attack"
+      ],
+      "path": "auth/offensive-oauth/SKILL.md",
+      "sha256": "fab0a1bf3955e1013523893dc0d77383297e7139e1f99db0d88075c79c2f65e8",
+      "chars": 15005
+    },
+    {
+      "id": "recon/offensive-osint",
+      "category": "recon",
+      "name": "offensive-osint",
+      "title": "Offensive OSINT Methodology",
+      "description": "Comprehensive OSINT methodology skill for offensive security, red team intelligence gathering, and bug bounty reconnaissance. Covers domain recon, email harvesting, social media profiling, GitHub/code leaks, Shodan/Censys enumeration, breach data lookup, employee profiling, infrastructure mapping, cryptocurrency tracing, geospatial intelligence, and AI-assisted analysis workflows. Use when performing reconnaissance against a target domain or organization, investigating a person or entity, tracing cryptocurrency flows, geolocating images or events, or building an attack-surface map.",
+      "tags": [],
+      "path": "recon/offensive-osint/SKILL.md",
+      "sha256": "c8403ad618ffccb787a454b01b32f4800141ea19b71a4e0e1d4e700492ecd178",
+      "chars": 21629
+    },
+    {
+      "id": "recon/offensive-osint-methodology",
+      "category": "recon",
+      "name": "offensive-osint-methodology",
+      "title": "OSINT Methodology",
+      "description": "Structured OSINT methodology framework: target definition, source selection, collection workflows, data correlation, timeline reconstruction, and reporting. Use to guide systematic OSINT campaigns or teach OSINT methodology.",
+      "tags": [
+        "OSINT methodology",
+        "open source intelligence",
+        "target profiling",
+        "data correlation",
+        "OSINT workflow",
+        "intelligence collection",
+        "OSINT campaign",
+        "recon methodology"
+      ],
+      "path": "recon/offensive-osint-methodology/SKILL.md",
+      "sha256": "d564e79988e4c71308caa0c61aad7bc21147b8c141342f594f78ef7667966c8c",
+      "chars": 22714
+    },
+    {
+      "id": "utility/offensive-reporting",
+      "category": "utility",
+      "name": "offensive-reporting",
+      "title": "Penetration Test Reporting — Professional Methodology",
+      "description": "Penetration test and red team report writing methodology. Covers executive summary structuring (risk-led narrative for non-technical readers), technical finding format (title, severity, affected scope, narrative, reproduction steps, impact, remediation, references), CVSS v3.1 / v4.0 scoring with vector justification, OWASP risk rating, evidence hygiene (redacting credentials, hashing client data, time-stamping every action), screenshot and PoC artifact management, finding chain narratives, scope/limitations/assumptions documentation, retest evidence and remediation tracking, deliverable formats (PDF, DOCX, HTML, JSON for SIEM ingestion), client-customer-deliverable separation, and common report mistakes (over-CVSSing, undermining the triager, missing the 'so what'). Use at the end of an engagement when authoring a deliverable, when restructuring a draft for executive readability, or when establishing a reusable report template for a consulting practice.",
+      "tags": [],
+      "path": "utility/offensive-reporting/SKILL.md",
+      "sha256": "0d220a265927cbd9eb3cbb838cbd60be6d9605cdeccbd561e0346ed66cc7667c",
+      "chars": 13596
+    },
+    {
+      "id": "utility/offensive-fast-checking",
+      "category": "utility",
+      "name": "offensive-fast-checking",
+      "title": "Fast Testing Checklist",
+      "description": "Speed-optimized offensive checklist for rapid assessment: quick-win vulnerability patterns, fast recon shortcuts, automated scanner configurations, and triage shortcuts. Use for time-boxed assessments, CTF-speed engagements, or initial rapid surface mapping.",
+      "tags": [
+        "fast check",
+        "quick recon",
+        "rapid assessment",
+        "quick wins",
+        "fast triage",
+        "speed checklist",
+        "time-boxed",
+        "CTF",
+        "fast scan",
+        "quick vulnerability"
+      ],
+      "path": "utility/offensive-fast-checking/SKILL.md",
+      "sha256": "7ca386a26ee956e996d0fa63f2c64c98fcf22002b57ac3dac661119cfd68e443",
+      "chars": 23830
+    }
+  ]
+}

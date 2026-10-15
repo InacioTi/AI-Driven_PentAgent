@@ -239,6 +239,60 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Skills externas: metodologia consultiva importada do Claude-Red (v0.3.0)**
+  — integração das skills do repositório
+  `SnailSploit/Claude-Red` como **contexto consultivo delimitado**, sem dar à
+  IA qualquer autoridade nova (escopo, risco, catálogo de ferramentas e teto de
+  passos continuam no `Guard`/controller).
+  - **Importação vendorizada e pinada** (`pentagent/skills/importer.py`): 14
+    skills em 5 categorias (`api`, `auth`, `recon`, `utility`, `web`), copiadas
+    de um checkout em **tag/commit** (`v0.3.0` → commit
+    `24d7968bab4b883e7f13477afe0fd91f2df3b722`); `HEAD`/`main`/`master` são
+    recusados. O manifesto (`vendor/claude-red/v0.3.0/manifest.json`) registra
+    proveniência (repo, ref, commit, licença) e `sha256` por arquivo.
+  - **Skill Registry** (`pentagent/skills/registry.py`): carga que nunca levanta
+    exceção (falha vira `RegistryError` auditável e o run segue sem metodologia
+    externa), conferência de hash a cada carga, kill switch granular (id, nome
+    ou categoria) e `summary()` compacto para o menu do Supervisor — com
+    **rodízio por categoria**, de modo que nenhuma categoria seja empurrada
+    para fora do teto de caracteres.
+  - **Seletor determinístico** (`pentagent/skills/selector.py`, política v1):
+    no máximo 3 skills por passo, pedido explícito do Supervisor com prioridade,
+    defaults declarados por fase, relevância por termo com vocabulário fechado
+    (`MIN_SCORE = 4.0`) e desempate por fase. Tudo auditado com os **valores
+    efetivos** do passo.
+  - **Validador de compatibilidade** (`pentagent/skills/compat.py`): mapeia cada
+    skill para ferramentas reais do catálogo; ferramenta citada sem
+    correspondente vira `unmapped_tools` reportado na auditoria — o agente
+    **não inventa** ferramenta nem relaxa risco para operacionalizar a skill.
+  - **Contexto delimitado** (`pentagent/skills/context.py`): bloco
+    `<<<UNTRUSTED-TOOL-OUTPUT:BEGIN source=skill:<id> ... END>>>` com preâmbulo
+    consultivo, regra de sistema (`SKILL_SYSTEM_RULE`), caps de tamanho
+    (4000/skill, 12000/passo) e scan determinístico de padrões de manipulação
+    (`skills scan`).
+  - **CLI** `skills list/show/verify/select/context/scan/import` e flags
+    `run --skills off|on --skills-dir --disable-skill --max-skills` (default
+    **off** = comportamento legado byte a byte).
+  - **Auditoria**: eventos `skills_loaded` (com `ref`/`commit` pinados e erros),
+    `skills_selected`, `skills_injection_scan` e `skills_error`.
+  - **Documentação**: `docs/SKILLS.md` (como adicionar/atualizar/desabilitar/
+    auditar, política do seletor, compatibilidade, modelo de segurança).
+  - **Normalização de fim de linha no catálogo**: o `sha256` pinado no
+    manifesto é calculado sobre o corpo **canônico** (LF, sem BOM, sem espaço
+    nas pontas), inclusive para as skills **sem frontmatter** — nas quais o
+    corpo é o arquivo inteiro. Sem isso, um checkout com CRLF (Windows, onde
+    `* text=auto` converte os `SKILL.md`) marcaria as 14 skills como
+    `hash_divergente` e o agente ficaria sem metodologia externa. Além da
+    normalização, `.gitattributes` fixa `eol=lf` para
+    `pentagent/skills/vendor/**`, mantendo o catálogo byte a byte igual em
+    qualquer sistema.
+  - **Título**: derivado do `title` do frontmatter → **H1 de topo** do corpo
+    (limpando o prefixo `SKILL:` de parte das fontes) → primeira frase da
+    descrição → nome da pasta humanizado; um `#` no meio do arquivo nunca é
+    usado como título.
+  - **Testes**: `tests/test_p44_skills.py` (31 testes, offline, sem LLM),
+    incluindo regressão de checkout CRLF. Suíte total: **898 testes**.
+
 - **`docs/PROMPT-DOCUMENTACAO.md` — prompt para gerar a documentação completa**
   do projeto: prompt pronto para copiar e colar, com o **contexto técnico
   verificado** do sistema (invariante "a IA nunca é a autoridade", 4 papéis de
@@ -476,6 +530,49 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
   corrigidos em `pentagent/retest/`).
 
 ### Corrigido
+
+- **Skills externas — cinco defeitos achados na revisão da integração** (todos
+  com teste de regressão em `tests/test_p44_skills.py`):
+  - **Proveniência não auditada** (`pentagent/orchestrator.py`): o evento
+    `skills_loaded` escrevia um campo `tag` que não existia no registro da
+    fonte — o pin real (`ref`, ex.: `v0.3.0`) nunca era gravado, e a trilha não
+    permitia provar *qual* revisão do repositório externo orientou o run. Agora
+    o evento grava `ref` (pin real do manifesto).
+  - **Política default no lugar do valor efetivo**
+    (`pentagent/skills/selector.py`): `SkillSelection.as_event()` reportava as constantes
+    `MAX_SKILLS` (3) e `MIN_SCORE`, ignorando o teto vindo de `--max-skills`. O
+    evento de seleção informava um corte que não era o aplicado ao passo. Agora
+    `max_skills`/`min_score` efetivos são campos da seleção e aparecem na
+    auditoria (e no `skills select --json`).
+  - **Categoria inteira sumia do resumo** (`pentagent/skills/registry.py`):
+    `summary()` ordenava por id (alfabético) e aplicava o teto de 2400 chars;
+    com 5 categorias, `web/*` era empurrada para fora e **nenhuma** skill de
+    web aparecia no menu do Supervisor — que, sem ver a categoria, nunca pedia
+    apoio nela. Ordenação agora é **rodízio por categoria** (determinístico),
+    garantindo que toda categoria apareça antes de qualquer outra repetir.
+  - **Guard de compatibilidade furado em dois caminhos**
+    (`pentagent/skills/selector.py`): a checagem de compatibilidade só existia
+    no pedido explícito por id. Uma skill que exigia ferramenta ausente do
+    catálogo voltava a ser injetada pelo caminho de **relevância por termo** ou
+    pelo pedido por **categoria**: com um Registry carregado sobre um catálogo
+    estreito (`tools=["nmap_scan"]`), a metodologia de SQLi continuava entrando
+    no prompt mesmo sem `sqlmap_run` disponível. A compatibilidade passou a ser
+    pré-requisito de **todos** os caminhos, com o motivo em `skipped`.
+  - **Título da skill vinha de um H1 interno** (`pentagent/skills/importer.py`):
+    o rótulo de uma skill sem frontmatter era o **primeiro H1 de qualquer lugar
+    do arquivo**, e não o título do topo. A skill de JWT (que abre com
+    `## Overview`) aparecia no menu do Supervisor como
+    "Android — check SharedPreferences", um `#` de **seção** no meio do
+    documento — rótulo enganoso justamente no menu que orienta a escolha de
+    apoio metodológico. O título agora é derivado nesta ordem: `title` do
+    frontmatter → H1 de **topo** (limpando o prefixo `SKILL:`) → primeira frase
+    da descrição → nome humanizado (`offensive-jwt` → `Offensive Jwt`). O
+    catálogo foi reimportado do **mesmo pin** e os `sha256` dos corpos ficaram
+    **idênticos** (mudou só metadado de apresentação). Testes de regressão:
+    `test_titulo_nao_vem_de_h1_de_secao_no_meio_do_corpo`,
+    `test_titulo_h1_de_topo_e_limpo_do_prefixo_skill`,
+    `test_titulo_cai_para_o_nome_quando_nao_ha_titulo_nem_descricao`,
+    `test_titulos_do_vendor_pinado_nao_sao_heading_interno`.
 
 - **Referências inconsistentes ao descritor de alvos**: `eval/run.py` citava
   `benchmarks/targets.yaml` (inexistente) e `docs/COMO-USAR.md` /
