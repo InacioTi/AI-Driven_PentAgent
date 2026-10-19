@@ -1,7 +1,7 @@
 # AI-Driven PentAgent
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-897%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-916%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -12,6 +12,50 @@
 Projeto de estudo inspirado no curso [*AI-Driven Pentest* (AulasHack / Iran Macedo, CC BY 4.0)](https://github.com/ifmacedo/AI-Driven_Pentest) — o curso define a filosofia e a metodologia; este repositório **implementa o código** que operacionaliza essa filosofia. Licença do código: MIT (ver `LICENSE`).
 
 > ⚠️ **Uso restrito a laboratório e alvos autorizados.** Execute apenas contra o lab local embutido ou contra sistemas para os quais você tenha **autorização explícita e documentada**. O projeto foi desenhado para *impedir* que a IA saia do escopo — use-o dentro da lei e do contrato do teste.
+
+---
+
+## Em 30 segundos
+
+Você escreve o **escopo** (quais alvos são permitidos) e dá o comando `pentagent run`.
+A partir daí:
+
+1. Uma IA (via Ollama local, OpenAI, Anthropic, Groq ou OpenRouter) **propõe** o próximo
+   passo do pentest (reconhecimento, enumeração, teste, exploração, verificação).
+2. Um controlador **determinístico em Python** — não a IA — decide se o comando roda:
+   compara contra o escopo, classifica o risco (`SAFE`/`CAUTION`/`BLOCKED`) e, se for
+   `CAUTION`, **pede sua aprovação** antes de executar.
+3. Tudo é registrado em `runs/<run_id>/audit.jsonl`: cada decisão, chamada de IA, comando
+   e achado — com credenciais sempre redigidas.
+4. No final, um **relatório** (`report.md`/`.sarif`/DefectDojo/Faraday) é gerado a partir
+   dos dados de auditoria, não da narrativa livre da IA — e só vale como laudo depois de
+   **assinado por um humano** (`pentagent report --approver "seu nome"`).
+
+A regra que organiza tudo isso: **a IA nunca é a autoridade** — ela só propõe JSON; quem
+decide e executa é código determinístico que você pode ler e auditar.
+
+Primeira vez? Vá direto para **[docs/COMO-USAR.md](docs/COMO-USAR.md)** (passo a passo) ou
+para a seção [Uso rápido](#uso-rápido) abaixo.
+
+## Sumário
+
+- [Em 30 segundos](#em-30-segundos)
+- [Documentação](#documentação)
+- [Por que "humano no loop"?](#por-que-humano-no-loop)
+- [Arquitetura](#arquitetura)
+- [Estrutura do projeto](#estrutura-do-projeto)
+- [Instalação](#instalação)
+- [Uso rápido](#uso-rápido)
+- [Guardrails em detalhe](#guardrails-em-detalhe)
+- [Robustez do loop (stall guard)](#robustez-do-loop-stall-guard)
+- [Ferramentas disponíveis para o Executor](#ferramentas-disponíveis-para-o-executor)
+- [Prompts customizáveis](#prompts-customizáveis)
+- [Testes, lint e CI](#testes-lint-e-ci)
+- [Capacidade validada × capacidade real comprovada](#capacidade-validada--capacidade-real-comprovada)
+- [Prontidão para uso em pentest autorizado real](#prontidão-para-uso-em-pentest-autorizado-real)
+- [Roadmap](#roadmap)
+- [Referências](#referências)
+- [Aviso legal](#aviso-legal)
 
 ---
 
