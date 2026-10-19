@@ -42,6 +42,14 @@ PRICING: Dict[str, Dict[str, float]] = {
     "openrouter:deepseek": {"in": 0.27, "out": 1.10},
     "openrouter:qwen": {"in": 0.20, "out": 0.60},
     "openrouter:google/gemini": {"in": 0.30, "out": 2.50},
+    # Modelos Anthropic via OpenRouter (pass-through, mesma ordem de preco da
+    # API direta). Casamento por substring cobre variantes de versao (ex.:
+    # "anthropic/claude-sonnet-4.5", "anthropic/claude-sonnet-4") - ver
+    # revisao de 2026-10-19: rodar sem isso reporta custo $0.00 mesmo com
+    # tokens reais medidos pelo provedor (usage_source=provider).
+    "openrouter:anthropic/claude-opus": {"in": 15.00, "out": 75.00},
+    "openrouter:anthropic/claude-sonnet": {"in": 3.00, "out": 15.00},
+    "openrouter:anthropic/claude-haiku": {"in": 0.80, "out": 4.00},
     # --- Groq ---
     "groq:llama": {"in": 0.05, "out": 0.08},
     # --- Locais / offline: custo zero ---

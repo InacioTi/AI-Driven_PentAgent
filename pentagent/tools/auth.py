@@ -109,7 +109,14 @@ def _looks_authenticated(resp: httpx.Response, cookies: dict) -> bool:
         return True
     if cookies and not _has_password_field(resp.text or ""):
         return True
-    return not _has_password_field(resp.text or "")
+    # Fix 2026-10-19: a AUSENCIA de campo de senha, por si so, NAO e evidencia
+    # de autenticacao (pode ser uma pagina de erro, uma SPA que renderiza o
+    # formulario via JS, ou qualquer pagina sem formulario nenhum). Sem
+    # cookie de sessao E sem keyword de logout/dashboard no corpo, nao ha
+    # evidencia positiva de login - o default seguro e False. Bug real
+    # confirmado no run run-20261016-150714-0ccf71: "login: OK" foi reportado
+    # com cookies vazio, so por ausencia de campo de senha na resposta.
+    return False
 
 
 def _parse_flags(toks: List[str]) -> Dict[str, str]:

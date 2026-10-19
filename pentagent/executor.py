@@ -71,9 +71,30 @@ def parse_call(text: str) -> ExecutorCall:
         return ExecutorCall(tool="none", command="", rationale="resposta ilegivel")
     raw_params = data.get("params")
     params = raw_params if isinstance(raw_params, dict) else {}
+    raw_command = data.get("command", "")
+    # Fix 2026-10-19: o Executor (LLM) as vezes viola o contrato do prompt e
+    # devolve um OBJETO JSON em "command" em vez de uma string (ex.:
+    # {"command": {"url": "...", "method": "POST"}}). Antes,
+    # str(dict) virava o repr Python ("{'url': ..., 'method': 'POST'}") e
+    # esse texto era shell-executado literalmente pelo dispatch() - causando
+    # erros como "'post' nao e reconhecido como um comando interno" (visto
+    # no run run-20261016-150714-0ccf71, ~7 passos perdidos). Em vez de
+    # shell-executar o repr, promove o objeto para "params" (quando o
+    # Executor nao mandou params explicitos) para que o orquestrador monte
+    # o comando real via ToolSpec/build_command. Uma lista e um ultimo
+    # recurso tolerante: junta os elementos como texto (nao e um dict, nao ha
+    # como virar params). Qualquer outro tipo volta ao comportamento antigo.
+    if isinstance(raw_command, dict):
+        if not params:
+            params = {str(k): v for k, v in raw_command.items()}
+        command = ""
+    elif isinstance(raw_command, list):
+        command = " ".join(str(x) for x in raw_command).strip()
+    else:
+        command = str(raw_command or "").strip()
     return ExecutorCall(
         tool=str(data.get("tool", "cmd")).lower().strip(),
-        command=str(data.get("command", "") or "").strip(),
+        command=command,
         rationale=str(data.get("rationale", "")).strip(),
         expected_evidence=str(data.get("expected_evidence", "")).strip(),
         params=params,

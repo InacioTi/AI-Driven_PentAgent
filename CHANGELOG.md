@@ -6,6 +6,40 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+### Corrigido
+
+- **Três bugs reais encontrados por análise forense de um run de validação
+  real** (alvo de teste via VPN, OpenRouter `anthropic/claude-sonnet-4.5`,
+  run `run-20261016-150714-0ccf71`, 2026-10-16/19) — confirmados cruzando o
+  `report.md` gerado com os dados de verdade em `audit.jsonl`/`state.json`.
+  Testes: `tests/test_p_fix_openrouter_auth_dispatch.py` (12 casos).
+  - **Custo OpenRouter sempre US$ 0,0000**: `pentagent/pricing.py` não tinha
+    nenhuma entrada para modelos Anthropic via OpenRouter
+    (`openrouter:anthropic/...`), então todo run nesse provedor/modelo
+    reportava custo zero mesmo com tokens reais medidos pelo provedor
+    (`usage_source=provider`). Adicionadas entradas
+    `openrouter:anthropic/claude-{opus,sonnet,haiku}` (casamento por prefixo,
+    cobre qualquer versão: `-4`, `-4.5`, etc.), usando como referência o
+    preço da própria API Anthropic — aproximação razoável do *pass-through*
+    do OpenRouter, não um valor exato cobrado.
+  - **Falso positivo de login bem-sucedido**:
+    `pentagent/tools/auth.py::_looks_authenticated()` declarava "autenticado"
+    só pela AUSÊNCIA de campo de senha na resposta, mesmo sem cookie de
+    sessão e sem nenhuma palavra-chave de logout/dashboard no corpo — foi
+    exatamente o que aconteceu no run acima (`login: OK` com `cookies: -`).
+    Agora o fallback final retorna `False`: sem cookie e sem evidência
+    textual positiva, não há evidência de autenticação.
+  - **Comando malformado do Executor virava texto de shell perigoso**:
+    quando o Executor (LLM) violava o contrato do prompt e devolvia um
+    OBJETO JSON no campo `"command"` (em vez de string), `parse_call()`
+    fazia `str(dict)` — um repr Python tipo `{'url': ..., 'method': 'POST'}`
+    — que era shell-executado literalmente por `dispatch()`, gerando erros
+    como `'post' não é reconhecido como um comando interno` (~7 passos
+    perdidos no run acima). Agora o objeto é promovido para `params` (quando
+    o Executor não mandou `params` explícitos), deixando o orquestrador
+    montar o comando real via `ToolSpec`/`build_command` em vez de
+    shell-executar o repr.
+
 ### Segurança
 
 - **P-HARDEN — endurecimento para produção (revisão Claude com acesso ao
