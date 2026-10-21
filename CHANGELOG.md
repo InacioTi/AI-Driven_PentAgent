@@ -6,6 +6,29 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+### Adicionado
+
+- **Aprovacao HITL por TAREFA, nao so por comando (2026-10-21)**: no modo
+  interativo, cada comando CAUTION pedia aprovacao individual, mesmo quando
+  varios comandos pertenciam a mesma tarefa/objetivo escolhida pelo
+  Supervisor - isso tornava o processo moroso e exigia o analista colado na
+  tela. Agora, ao responder a um gate CAUTION:
+  - "t" aprova toda a tarefa atual (fase+objetivo); os proximos comandos
+    CAUTION da mesma tarefa executam sem perguntar de novo, ate o Supervisor
+    mudar de objetivo/fase ou o teto de reusos (--task-approval-cap, padrao
+    15) ser atingido - ai volta a perguntar.
+  - "a" (aprovar todos os CAUTION do run) agora funciona de fato - antes era
+    so texto no prompt: Guard.request_approval() devolvia um bool simples,
+    descartando qual tecla foi digitada, entao "a" se comportava igual a
+    "s" (aprovava so aquele comando, sem nenhum efeito futuro). Bug
+    corrigido.
+  - Toda aprovacao por tarefa/run fica explicita na auditoria
+    (task_approval_granted, task_approval_reused,
+    task_approval_teto_atingido) - nunca e um bypass silencioso.
+  - BLOCKED e o escopo (allow/deny) continuam absolutos: essa logica so toca
+    o nivel CAUTION; Guard.evaluate() roda antes e nao e afetada.
+  - Testes: tests/test_hitl_aprovacao_por_tarefa.py (10 casos).
+
 ### Corrigido
 
 - **Comando malformado para ferramenta tipada derrubava o processo inteiro

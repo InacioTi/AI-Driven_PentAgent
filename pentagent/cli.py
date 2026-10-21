@@ -190,6 +190,7 @@ def cmd_run(args) -> int:
         run_id=args.run_id or "", pentest_type=pentest_type,
         engagement=engagement, standard=standard, scope_deny=scope_deny,
         hitl_steps=args.hitl_steps,
+        task_approval_max_reuse=getattr(args, 'task_approval_cap', 15),
         # Fase 14 / P2.1: o arquivo de escopo passa a ser vigiado durante o run
         # (edicao em tempo real vira evento auditavel e reaplica o escopo).
         scope_file=(args.scope_file or ""),
@@ -1528,6 +1529,10 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--hitl-steps", default="phase",
                    choices=["off", "phase", "item"],
                    help="validacao humana: off | phase (por fase) | item (por item)")
+    r.add_argument("--task-approval-cap", type=int, default=15,
+                   help="durante aprovacao interativa, resposta 't' aprova toda "
+                        "a tarefa (fase+objetivo) atual sem perguntar de novo, "
+                        "ate este numero de reusos (0 desativa o reuso)")
     r.add_argument("--box-mode", default="",
                    choices=["", "black", "gray", "white"],
                    help="modo de teste DECLARADO (black|gray|white). Vazio = "

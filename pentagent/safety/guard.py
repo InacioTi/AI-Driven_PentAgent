@@ -156,12 +156,25 @@ class Guard:
 
     @staticmethod
     def request_approval(command: str, decision: GuardDecision, risk_policy: dict,
-                         noise: str = "") -> bool:
+                         noise: str = "", scope_sink: Optional[list] = None) -> bool:
         """
         Porta de aprovacao humana.
         risk_policy: {"safe": "auto", "caution": "ask", "blocked": "never"}
         noise: pegada da ferramenta (quiet|moderate|loud) exibida ao operador
         (Fase 11). Em modo nao-interativo (stdin fechado), caution e negado.
+
+        scope_sink (2026-10-21): lista mutavel opcional onde, quando a
+        aprovacao vem de uma decisao HUMANA interativa (nao de politica
+        auto/never), este metodo registra o ESCOPO escolhido:
+          "once" - so este comando (resposta 's')
+          "task" - toda a tarefa/objetivo atual, sem perguntar de novo
+                   enquanto o Supervisor nao mudar de objetivo (resposta 't')
+          "run"  - todo CAUTION do run daqui em diante (resposta 'a')
+        Isso substitui o comportamento anterior, em que a opcao 'a' era
+        aceita no prompt mas NUNCA lida pelo chamador - aprovava so aquele
+        comando, igual a 's', sem nenhum efeito futuro (bug corrigido aqui).
+        Quem decide o que fazer com o escopo escolhido e o chamador (o
+        orquestrador); este metodo so relata a escolha.
         """
         if decision.verdict == BLOCKED:
             return False
@@ -179,7 +192,18 @@ class Guard:
             print(f"  [APROVACAO] risco={decision.verdict}{noise_txt} "
                   f"motivo: {decision.reason}")
             print(f"  comando: {command}")
-            ans = input("  aprovar execucao? [s/N/a(aprovar todos caution daqui em diante)] ").strip().lower()
+            ans = input(
+                "  aprovar execucao? "
+                "[s/N/t(aprovar esta TAREFA)/a(aprovar TODOS caution do run)] "
+            ).strip().lower()
         except (EOFError, OSError):
             return False
-        return ans in ("s", "sim", "y", "yes", "a")
+        approved = ans in ("s", "sim", "y", "yes", "t", "a")
+        if approved and scope_sink is not None:
+            if ans == "a":
+                scope_sink.append("run")
+            elif ans == "t":
+                scope_sink.append("task")
+            else:
+                scope_sink.append("once")
+        return approved

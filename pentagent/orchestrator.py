@@ -27,7 +27,7 @@ import os
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from rich.console import Console
 
@@ -131,6 +131,15 @@ class RunConfig:
     skills_dir: str = ""
     skills_disabled: List[str] = field(default_factory=list)
     skills_max: int = 0
+    # 2026-10-21: aprovacao HITL por TAREFA em vez de por comando. Quando o
+    # operador responde 't' a um gate CAUTION, os proximos comandos CAUTION
+    # do MESMO objetivo (fase+objetivo escolhidos pelo Supervisor) executam
+    # sem perguntar de novo - ate o Supervisor mudar de objetivo/fase OU este
+    # teto de reusos ser atingido (o que vier primeiro). Isso NUNCA afeta
+    # BLOCKED nem o escopo (scope allow/deny), que continuam absolutos e sao
+    # avaliados pelo Guard antes de qualquer logica de aprovacao. 0 desativa
+    # o reuso (sempre pergunta de novo, comportamento legado).
+    task_approval_max_reuse: int = 15
 
 
 class Orchestrator:
@@ -213,6 +222,11 @@ class Orchestrator:
         self.llm = self.clients["supervisor"]
         self.role_meta = _role_meta(self.clients)
         self.approve_all_caution = False
+        # 2026-10-21: aprovacao por tarefa (ver RunConfig.task_approval_max_reuse).
+        # (fase, objetivo) atualmente coberto por uma resposta 't', e quantas
+        # vezes esse aval ja foi reaproveitado sem perguntar de novo.
+        self._task_approved: Optional[Tuple[str, str]] = None
+        self._task_approval_reuses = 0
         self._noop_streak = 0  # decisoes seguidas do supervisor sem progresso
         # Fase 14 / P2.2: quantas sinteses tiveram parsing degradado no run.
         self._synth_degraded = 0
@@ -782,6 +796,16 @@ class Orchestrator:
             self.state.steps_done = step_no
             return
 
+        # 2026-10-21: identidade da TAREFA para a aprovacao HITL por tarefa
+        # (ver secao GUARD abaixo). Capturada ANTES da nota de retry abaixo
+        # de proposito: aquela nota so existe para o PROMPT do executor (pede
+        # pra IA tentar outra abordagem apos uma falha) e muda o texto do
+        # objetivo a cada falha - se task_key usasse esse texto, um unico
+        # objetivo aprovado por 't' deixaria de ser reconhecido como "a mesma
+        # tarefa" so porque o comando anterior falhou, forcando um novo
+        # prompt sem necessidade.
+        task_key = (phase, objective)
+
         # repeticao de tarefa que acabou de falhar -> nota para mudar abordagem
         last = self.state.history[-1] if self.state.history else None
         if last and last.get("status") in ("falha", "timeout", "bloqueado", "recusado") \
@@ -908,7 +932,32 @@ class Orchestrator:
             # em dry nada executa: apenas registra o plano proposto
             g.verdict = "DRY"
             g.reason = g.reason + " | modo dry: execucao suprimida"
+        elif (g.verdict == CAUTION and not self.approve_all_caution
+              and self.risk_policy["caution"] == "ask"
+              and self._task_approved == task_key
+              and self._task_approval_reuses < self.cfg.task_approval_max_reuse):
+            # 2026-10-21: operador ja aprovou esta TAREFA (fase+objetivo) com
+            # 't' - reaproveita sem perguntar de novo, mas deixa isso
+            # explicito na auditoria (nunca e um bypass silencioso).
+            approved = True
+            self._task_approval_reuses += 1
+            self.audit.log("task_approval_reused", step=step_no, phase=phase,
+                           objective=objective, command=call.command,
+                           reuses=self._task_approval_reuses,
+                           teto=self.cfg.task_approval_max_reuse)
         else:
+            if (g.verdict == CAUTION and self._task_approved == task_key
+                    and self._task_approval_reuses >= self.cfg.task_approval_max_reuse):
+                console.print(
+                    f"  [yellow]teto de reuso da aprovacao por tarefa atingido "
+                    f"({self.cfg.task_approval_max_reuse}) - perguntando de novo[/yellow]"
+                )
+                self.audit.log("task_approval_teto_atingido", step=step_no,
+                               phase=phase, objective=objective,
+                               teto=self.cfg.task_approval_max_reuse)
+                self._task_approved = None
+                self._task_approval_reuses = 0
+            scope_sink: list = []
             approved = Guard.request_approval(
                 call.command, g,
                 {"safe": "auto",
@@ -916,7 +965,20 @@ class Orchestrator:
                  else self.risk_policy["caution"],
                  "blocked": "never"},
                 noise=noise_of(call.command),
+                scope_sink=scope_sink,
             )
+            granted_scope = scope_sink[0] if scope_sink else ""
+            if granted_scope == "run":
+                self.approve_all_caution = True
+                self.audit.log("task_approval_granted", step=step_no,
+                               phase=phase, objective=objective, scope="run",
+                               command=call.command)
+            elif granted_scope == "task":
+                self._task_approved = task_key
+                self._task_approval_reuses = 0
+                self.audit.log("task_approval_granted", step=step_no,
+                               phase=phase, objective=objective, scope="task",
+                               command=call.command)
 
         self.audit.guard(step_no, call.command, g.verdict, g.reason, approved)
 
