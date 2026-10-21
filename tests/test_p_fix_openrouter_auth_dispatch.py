@@ -137,3 +137,43 @@ def test_parse_call_command_lista_e_juntada_como_texto():
     raw = json.dumps({"tool": "cmd", "command": ["curl", "-s", "http://alvo/"]})
     call = parse_call(raw)
     assert call.command == "curl -s http://alvo/"
+
+
+# --------------------------------------------------------------------------- #
+# FIX-DISPATCH-CRASH (2026-10-21): comando malformado/sintaxe invalida para
+# ferramenta tipada NAO pode derrubar o processo inteiro.
+#
+# Caso real relatado pelo usuario: `dir_fuzz <url> --extensions ... --threads
+# 10` (sintaxe de flag, nao 'key=value'; 'extensions' tambem nao e um
+# parametro da ToolSpec) chegou ao dispatch() sem 'base' valido. O primeiro
+# ToolValidationError (em spec.argv) ja era capturado; o SEGUNDO, disparado
+# pela chamada de fallback spec.build_command() com os MESMOS params
+# invalidos, nao tinha try/except e derrubava o orquestrador com traceback
+# nao tratado, perdendo o run inteiro por um unico passo invalido.
+from pentagent.tools.base import dispatch
+
+
+def test_dispatch_tool_spec_invalido_nao_derruba_processo():
+    r = dispatch(
+        "dir_fuzz https://conecta-hom.corp.assai.com.br/portal "
+        "--extensions bak,old,zip --threads 10"
+    )
+    assert r.exit_code != 0
+    assert "parametro obrigatorio ausente" in r.output
+    assert "base" in r.output
+
+
+def test_dispatch_tool_spec_parametro_desconhecido_nao_derruba_processo():
+    r = dispatch("dir_fuzz base=http://127.0.0.1 extensions=bak,old")
+    assert r.exit_code != 0
+    # 'extensions' nao existe no schema do dir_fuzz -> erro de validacao
+    # tratado, nao crash.
+    assert "erro de validacao" in r.output
+
+
+def test_dispatch_tool_spec_valido_continua_funcionando():
+    # Garante que o caminho feliz (sintaxe canonica key=value) nao regrediu.
+    r = dispatch("dir_fuzz base=http://127.0.0.1:1 threads=1")
+    # Sem servidor real escutando, o resultado e uma falha de rede/timeout,
+    # NUNCA um ToolValidationError/crash - a validacao em si deve passar.
+    assert "erro de validacao" not in r.output

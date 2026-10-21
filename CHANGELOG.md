@@ -8,6 +8,20 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Corrigido
 
+- **Comando malformado para ferramenta tipada derrubava o processo inteiro
+  (crash real relatado pelo usuário, 2026-10-21)**: em
+  `pentagent/tools/base.py::dispatch()`, quando um comando para uma
+  ferramenta tipada (ex.: `dir_fuzz`) usava sintaxe inválida (flags em vez de
+  `key=value`, ou um parâmetro inexistente no schema — caso real: `dir_fuzz
+  <url> --extensions ... --threads 10`), a validação falhava DUAS vezes: a
+  primeira (`spec.argv()`) já era capturada, mas a segunda, no caminho de
+  *fallback* (`spec.build_command()`), não tinha `try/except` e derrubava o
+  orquestrador com um `ToolValidationError` não tratado — perdendo o run
+  inteiro por um único passo inválido. Agora esse erro falha só o passo
+  (`ExecResult` com a mensagem de validação e a sintaxe canônica esperada),
+  igual a qualquer outra falha de execução. Testes:
+  `tests/test_p_fix_openrouter_auth_dispatch.py` (3 casos adicionais).
+
 - **Três bugs reais encontrados por análise forense de um run de validação
   real** (alvo de teste via VPN, OpenRouter `anthropic/claude-sonnet-4.5`,
   run `run-20261016-150714-0ccf71`, 2026-10-16/19) — confirmados cruzando o

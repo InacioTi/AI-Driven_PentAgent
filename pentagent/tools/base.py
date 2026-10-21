@@ -395,7 +395,24 @@ def dispatch(command: str, run_dir: Optional[Path] = None,
                 built_argv = None
             if built_argv:
                 return run_argv(built_argv, run_dir=run_dir, timeout=timeout)
-            built = spec.build_command(params)
+            try:
+                built = spec.build_command(params)
+            except ToolValidationError as e:
+                # Fix 2026-10-21: esta chamada repete a MESMA validacao do
+                # spec.argv() acima (que ja falhou e foi capturada) - sem
+                # este except, um comando mal formado ou com parametro
+                # desconhecido (ex.: 'dir_fuzz <url> --extensions ... '
+                # usando sintaxe de flag/chave desconhecida em vez de
+                # 'base=<url>') derrubava o processo inteiro com traceback
+                # nao tratado, perdendo o run completo por UM passo invalido.
+                # Agora falha so esse passo: devolve ExecResult de erro,
+                # igual a qualquer outra falha de execucao.
+                return ExecResult(
+                    exit_code=2,
+                    output=(f"erro de validacao da ferramenta '{tool}': {e}\n"
+                            f"use a sintaxe canonica: {spec.schema_text()}"),
+                    duration_s=0.0,
+                )
         else:
             built = command
         return run_shell(built, run_dir=run_dir, timeout=timeout)
