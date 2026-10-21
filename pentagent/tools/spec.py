@@ -27,7 +27,10 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
-from pentagent.tools.cloud import parse_cloud_s3_probe
+from pentagent.tools.cloud import (
+    parse_cloud_s3_probe, parse_cloud_azure_blob_probe,
+    parse_cloud_gcs_probe,
+)
 
 
 class ToolValidationError(ValueError):
@@ -311,6 +314,22 @@ def _b_cloud_s3_probe(p: Dict[str, Any]) -> str:
     cmd = f"cloud_s3_probe {p['bucket']}"
     if p.get("region"):
         cmd += f" --region {p['region']}"
+    if p.get("max_keys"):
+        cmd += f" --max-keys {p['max_keys']}"
+    return cmd
+
+
+def _b_cloud_azure_blob_probe(p: Dict[str, Any]) -> str:
+    """Monta 'cloud_azure_blob_probe <account>/<container> [--max-results N]'."""
+    cmd = f"cloud_azure_blob_probe {p['account']}/{p['container']}"
+    if p.get("max_results"):
+        cmd += f" --max-results {p['max_results']}"
+    return cmd
+
+
+def _b_cloud_gcs_probe(p: Dict[str, Any]) -> str:
+    """Monta 'cloud_gcs_probe <bucket> [--max-keys N]'."""
+    cmd = f"cloud_gcs_probe {p['bucket']}"
     if p.get("max_keys"):
         cmd += f" --max-keys {p['max_keys']}"
     return cmd
@@ -909,6 +928,55 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
         postconditions=("dict {bucket, region, public, object_count, objects, "
                         "error}"),
     ),
+    "cloud_azure_blob_probe": ToolSpec(
+        name="cloud_azure_blob_probe",
+        summary=("Enumeracao ANONIMA de um container Azure Blob Storage via "
+                 "REST publico (sem SDK/credenciais): lista blobs quando o "
+                 "container permite acesso anonimo. SAFE - somente leitura."),
+        risk="safe",
+        noise="quiet",
+        params=[
+            ParamSpec("account", "str", pattern=r"^[a-z0-9]{3,24}$",
+                      help="nome da storage account Azure"),
+            ParamSpec("container", "str",
+                      pattern=r"^[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]$",
+                      help="nome do container (ex: public-container)"),
+            ParamSpec("max_results", "int", required=False, default=50,
+                      minimum=1, maximum=5000,
+                      help="limite de blobs retornados (1-5000)"),
+        ],
+        build=_b_cloud_azure_blob_probe,
+        parse=parse_cloud_azure_blob_probe,
+        example=('{"tool":"cloud_azure_blob_probe",'
+                 '"params":{"account":"ALVO","container":"public"}}'),
+        preconditions=("\"account/container\" no escopo (allowlist) - ver "
+                       "CLOUD_RESOURCE_TOOLS"),
+        postconditions=("dict {account, container, public, object_count, "
+                        "objects, error}"),
+    ),
+    "cloud_gcs_probe": ToolSpec(
+        name="cloud_gcs_probe",
+        summary=("Enumeracao ANONIMA de um bucket GCP Cloud Storage via API "
+                 "XML compativel com S3 (sem SDK/credenciais): lista objetos "
+                 "quando o bucket concede list a \"allUsers\". SAFE - "
+                 "somente leitura."),
+        risk="safe",
+        noise="quiet",
+        params=[
+            ParamSpec("bucket", "str",
+                      pattern=r"^[a-z0-9][a-z0-9._\-]{1,61}[a-z0-9]$",
+                      help="nome do bucket GCS"),
+            ParamSpec("max_keys", "int", required=False, default=50,
+                      minimum=1, maximum=1000,
+                      help="limite de objetos retornados (1-1000)"),
+        ],
+        build=_b_cloud_gcs_probe,
+        parse=parse_cloud_gcs_probe,
+        example='{"tool":"cloud_gcs_probe","params":{"bucket":"ALVO"}}',
+        preconditions="bucket no escopo (allowlist) - ver CLOUD_RESOURCE_TOOLS",
+        postconditions=("dict {bucket, public, object_count, objects, "
+                        "error}"),
+    ),
     "browser": ToolSpec(
         name="browser",
         summary=("Renderiza SPAs (React/FastAPI): backend opcional Playwright "
@@ -1201,6 +1269,15 @@ TOOL_ALIASES = {
     "cloud_s3_probe": "cloud_s3_probe",
     "s3_probe": "cloud_s3_probe",
     "s3": "cloud_s3_probe",
+    "cloud_azure_blob_probe": "cloud_azure_blob_probe",
+    "azure_blob_probe": "cloud_azure_blob_probe",
+    "azure_blob": "cloud_azure_blob_probe",
+    "azure": "cloud_azure_blob_probe",
+    "blob": "cloud_azure_blob_probe",
+    "cloud_gcs_probe": "cloud_gcs_probe",
+    "gcs_probe": "cloud_gcs_probe",
+    "gcs": "cloud_gcs_probe",
+    "gcp": "cloud_gcs_probe",
     "browser": "browser",
     "render": "browser",
     "browser_login": "browser_login",

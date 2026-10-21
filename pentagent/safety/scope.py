@@ -49,7 +49,9 @@ URL_ONLY_SCOPE_TOOLS = frozenset({
 # que o escopo seja SEMPRE obrigatorio aqui (nunca por sorte de regex), o
 # identificador e extraido POSICIONALMENTE (primeiro argumento apos o nome
 # da ferramenta) e verificado literalmente contra a allowlist/denylist.
-CLOUD_RESOURCE_TOOLS = frozenset({"cloud_s3_probe"})
+CLOUD_RESOURCE_TOOLS = frozenset({
+    "cloud_s3_probe", "cloud_azure_blob_probe", "cloud_gcs_probe",
+})
 
 # Combina flags de wordlist conhecidas (dirsearch -w, gobuster -w, ffuf -w/-w,
 # feroxbuster -w) com o seu valor (entre aspas ou nao).

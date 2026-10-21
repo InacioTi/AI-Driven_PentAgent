@@ -65,6 +65,9 @@ ALIASES: Dict[str, str] = {
     "aws": "cloud",
     "s3": "cloud",
     "nuvem": "cloud",
+    "azure": "cloud",
+    "gcp": "cloud",
+    "gcs": "cloud",
 }
 
 
@@ -613,42 +616,56 @@ def _binary() -> Engagement:
 
 
 def _cloud() -> Engagement:
-    """Fase 16: cobertura CLOUD - primeiro incremento (AWS S3 anonimo).
+    """Fase 16/17: cobertura CLOUD - enumeracao anonima de armazenamento de
+    objetos nos 3 provedores (AWS S3, Azure Blob, GCP Cloud Storage).
 
-    Alvo = identificador do RECURSO (ex.: nome do bucket), nao um host de
-    rede tradicional; o escopo e obrigatorio do mesmo jeito (ver
-    pentagent.safety.scope.CLOUD_RESOURCE_TOOLS).
+    Alvo = identificador do RECURSO (bucket, ou "account/container" no caso
+    do Azure), nao um host de rede tradicional; o escopo e obrigatorio do
+    mesmo jeito (ver pentagent.safety.scope.CLOUD_RESOURCE_TOOLS).
 
-    IMPORTANTE (honestidade de escopo): este checklist cobre so AWS S3
-    (leitura anonima). Azure Blob Storage, GCP Cloud Storage e enumeracao
-    de identidade/AD (Entra ID, IAM, AD on-prem) NAO estao cobertos aqui -
-    ficam para incrementos futuros, deliberadamente fora desta primeira
-    fatia.
+    IMPORTANTE (honestidade de escopo): este checklist cobre so ENUMERACAO
+    ANONIMA de armazenamento de objetos (S3/Blob/GCS). Identidade/AD (Entra
+    ID, IAM, AD on-prem) e qualquer recurso que exija credenciais (mesmo de
+    leitura) NAO estao cobertos aqui - ficam para incrementos futuros,
+    deliberadamente fora desta fatia.
     """
     it = [
         ChecklistItem("CLOUD-RECON-01", "recon",
                       "Inventario de recursos cloud no escopo",
-                      "Registrar buckets/recursos autorizados pelo operador "
-                      "antes de qualquer enumeracao.",
+                      "Registrar buckets/containers/recursos autorizados "
+                      "pelo operador antes de qualquer enumeracao.",
                       "RECON", ()),
         ChecklistItem("CLOUD-ENUM-01", "enumerate",
-                      "Enumeracao anonima de bucket S3 publico",
+                      "Enumeracao anonima de bucket S3 publico (AWS)",
                       "Verificar se o bucket permite list_objects_v2 sem "
                       "credenciais (ACL/policy publica mal configurada).",
                       "S3", ("cloud_s3_probe",)),
+        ChecklistItem("CLOUD-ENUM-02", "enumerate",
+                      "Enumeracao anonima de container Azure Blob",
+                      "Verificar se o container permite listagem publica "
+                      "(acesso anonimo habilitado indevidamente).",
+                      "AZURE", ("cloud_azure_blob_probe",)),
+        ChecklistItem("CLOUD-ENUM-03", "enumerate",
+                      "Enumeracao anonima de bucket GCP Cloud Storage",
+                      "Verificar se o bucket concede list a \"allUsers\" "
+                      "(IAM publico mal configurado).",
+                      "GCS", ("cloud_gcs_probe",)),
         ChecklistItem("CLOUD-VERIF-01", "verify",
                       "Revalidar achados de exposicao publica",
                       "Confirmar a exposicao encontrada e documentar os "
                       "objetos acessiveis como evidencia.",
-                      "VERIF", ("cloud_s3_probe",)),
+                      "VERIF", ("cloud_s3_probe", "cloud_azure_blob_probe",
+                                "cloud_gcs_probe")),
     ]
     return Engagement(
-        id="cloud", name="Pentest de Cloud (AWS S3 - incremento inicial)",
-        standard="CIS AWS Foundations Benchmark (cobertura parcial: S3)",
+        id="cloud", name="Pentest de Cloud (armazenamento publico - AWS/Azure/GCP)",
+        standard="CIS Benchmarks (AWS/Azure/GCP) - cobertura parcial: "
+                 "armazenamento de objetos",
         description="Recursos cloud publicamente expostos. Cobertura atual: "
-                    "enumeracao anonima de buckets S3 da AWS. Azure, GCP e "
-                    "identidade/AD (Entra ID, IAM, AD on-prem) ainda NAO "
-                    "estao cobertos - roadmap de proximos incrementos.",
+                    "enumeracao anonima de buckets S3 (AWS), containers Blob "
+                    "(Azure) e buckets Cloud Storage (GCP). Identidade/AD "
+                    "(Entra ID, IAM, AD on-prem) ainda NAO esta cobertos - "
+                    "roadmap de proximos incrementos.",
         items=it,
     )
 

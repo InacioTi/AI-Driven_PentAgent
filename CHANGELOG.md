@@ -8,24 +8,31 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
-- **Cobertura cloud, incremento inicial - AWS S3 anonimo (2026-10-21)**: nova
-  ferramenta nativa "cloud_s3_probe" - enumeracao ANONIMA (sem credenciais
-  AWS) de bucket S3 publico via list_objects_v2 sem assinatura. SAFE,
-  somente leitura.
-  - Novo tipo de pentest "cloud" (aliases aws/s3/nuvem) com checklist
-    dedicado.
-  - Escopo obrigatorio: o bucket e tratado como ALVO e verificado
-    literalmente contra a allowlist/denylist mesmo quando o nome nao tem
-    formato de dominio (pentagent/safety/scope.py - CLOUD_RESOURCE_TOOLS),
-    diferente da extracao generica de hosts que so capturaria nomes com
-    ponto.
-  - Cobertura desta fase: apenas AWS S3. Azure Blob Storage, GCP Cloud
-    Storage e identidade/AD (Entra ID, IAM, AD on-prem) ficam para
-    incrementos futuros - deliberadamente fora desta primeira fatia.
-  - Testes: tests/test_cloud_s3_probe.py (26 casos, mockados). Validacao
-    end-to-end contra o alvo publico flaws.cloud nao pode ser executada
-    neste sandbox (proxy de saida bloqueia amazonaws.com) - recomendado
-    rodar localmente.
+- **Cobertura cloud - enumeracao anonima de storage AWS/Azure/GCP
+  (2026-10-21)**: tres ferramentas nativas ANONIMAS (sem credenciais) e
+  SAFE (somente leitura):
+  - "cloud_s3_probe" - AWS S3, via boto3 (signature_version=UNSIGNED).
+    Pensada para validacao contra o alvo publico flAWS.cloud (hint2).
+  - "cloud_azure_blob_probe" - Azure Blob Storage, via REST publico
+    (?restype=container&comp=list) sem SDK, so httpx.
+  - "cloud_gcs_probe" - GCP Cloud Storage, via API XML compativel com S3
+    (storage.googleapis.com) sem SDK, so httpx.
+  - Novo tipo de pentest "cloud" (aliases aws/azure/gcp/gcs/s3/nuvem) com
+    checklist cobrindo os 3 provedores.
+  - Escopo obrigatorio: o recurso (bucket, ou "account/container" no caso
+    do Azure) e tratado como ALVO e verificado literalmente contra a
+    allowlist/denylist mesmo quando o nome nao tem formato de dominio
+    (pentagent/safety/scope.py - CLOUD_RESOURCE_TOOLS), diferente da
+    extracao generica de hosts que so capturaria nomes com ponto.
+  - Cobertura desta fase: apenas enumeracao anonima de armazenamento de
+    objetos. Identidade/AD (Entra ID, IAM, AD on-prem) e qualquer recurso
+    que exija credenciais (mesmo de leitura) ficam para um incremento
+    futuro - deliberadamente fora desta fatia.
+  - Testes: tests/test_cloud_s3_probe.py (45 casos, mockados - boto3 e
+    httpx.Client simulados, sem rede). Validacao end-to-end contra o alvo
+    publico flaws.cloud nao pode ser executada neste sandbox (proxy de
+    saida bloqueia amazonaws.com, mesma restricao vale para google.com) -
+    recomendado rodar localmente.
 
 - **Aprovacao HITL por TAREFA, nao so por comando (2026-10-21)**: no modo
   interativo, cada comando CAUTION pedia aprovacao individual, mesmo quando
