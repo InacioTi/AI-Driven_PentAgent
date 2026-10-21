@@ -8,6 +8,25 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Cobertura cloud, incremento inicial - AWS S3 anonimo (2026-10-21)**: nova
+  ferramenta nativa "cloud_s3_probe" - enumeracao ANONIMA (sem credenciais
+  AWS) de bucket S3 publico via list_objects_v2 sem assinatura. SAFE,
+  somente leitura.
+  - Novo tipo de pentest "cloud" (aliases aws/s3/nuvem) com checklist
+    dedicado.
+  - Escopo obrigatorio: o bucket e tratado como ALVO e verificado
+    literalmente contra a allowlist/denylist mesmo quando o nome nao tem
+    formato de dominio (pentagent/safety/scope.py - CLOUD_RESOURCE_TOOLS),
+    diferente da extracao generica de hosts que so capturaria nomes com
+    ponto.
+  - Cobertura desta fase: apenas AWS S3. Azure Blob Storage, GCP Cloud
+    Storage e identidade/AD (Entra ID, IAM, AD on-prem) ficam para
+    incrementos futuros - deliberadamente fora desta primeira fatia.
+  - Testes: tests/test_cloud_s3_probe.py (26 casos, mockados). Validacao
+    end-to-end contra o alvo publico flaws.cloud nao pode ser executada
+    neste sandbox (proxy de saida bloqueia amazonaws.com) - recomendado
+    rodar localmente.
+
 - **Aprovacao HITL por TAREFA, nao so por comando (2026-10-21)**: no modo
   interativo, cada comando CAUTION pedia aprovacao individual, mesmo quando
   varios comandos pertenciam a mesma tarefa/objetivo escolhida pelo

@@ -3,7 +3,7 @@
 *Pentest autônomo guiado por IA, com controlador determinístico, escopo obrigatório, classificação de risco e aprovação humana — **a IA nunca é a autoridade.***
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-929%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-955%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -409,6 +409,7 @@ mesclagem, garantindo unicidade mesmo com deduplicação entre lotes de síntese
 | `cmd` | shell genérico | depende do comando | `curl`, `whatweb`, `nslookup`... sempre avaliado pelo guard; pode ser desligado com `PENTAGENT_DISABLE_SHELL_CMD=1` |
 | `bin_info`/`bin_strings`/`bin_symbols`/`bin_disasm`/`bin_harden` | shell | SAFE (dyn: CAUTION) | análise de **artefato local** (`file`, `strings`, `nm`, `objdump`, `checksec`) com caminho validado |
 | `bin_hash` | nativa (hashlib) | SAFE | SHA-256 + tamanho do artefato |
+| `cloud_s3_probe` | nativa (boto3, anônimo) | SAFE | enumeração **anônima** (sem credenciais AWS) de bucket S3 público (`list_objects_v2`) |
 
 > `dirsearch`/`feroxbuster` exigem o binário no `PATH`; as wordlists externas são
 > resolvidas por `PENTAGENT_WORDLISTS_DIR` (nome) ou caminho direto. Detalhes em
@@ -417,6 +418,13 @@ mesclagem, garantindo unicidade mesmo com deduplicação entre lotes de síntese
 > Ferramentas de binário operam sobre **arquivos locais** fornecidos pelo
 > operador (raiz padrão `artifacts/`, restrinja com `PENTAGENT_ARTIFACTS_DIR`).
 > O nome do arquivo (ex.: `app.exe`) **não** é tratado como domínio pelo escopo.
+>
+> `cloud_s3_probe` é o primeiro incremento de **cobertura cloud** (tipo de
+> pentest `cloud`/`aws`/`s3`): cobre só leitura anônima de bucket S3 da AWS.
+> Azure Blob Storage, GCP Cloud Storage e identidade/AD (Entra ID, IAM, AD
+> on-prem) ainda **não** estão cobertos — próximos incrementos. O bucket é o
+> alvo e precisa estar na allowlist de escopo (`--scope`), mesmo quando o
+> nome não tem formato de domínio (ex.: `meu-bucket-prod`).
 
 O catálogo é injetado no prompt do Executor a cada passo — em Windows, `nmap -Pn -sT` é recomendado (SYN scan precisa de Npcap/admin).
 

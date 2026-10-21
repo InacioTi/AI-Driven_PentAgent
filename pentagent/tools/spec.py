@@ -27,6 +27,8 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
+from pentagent.tools.cloud import parse_cloud_s3_probe
+
 
 class ToolValidationError(ValueError):
     """Argumento invalido/ausente para uma ferramenta tipada."""
@@ -301,6 +303,16 @@ def _b_auth_login(p: Dict[str, Any]) -> str:
     cmd += f" --user {q(p['username'])} --pass {q(p['password'])}"
     if p.get("check"):
         cmd += f" --check {q(p['check'])}"
+    return cmd
+
+
+def _b_cloud_s3_probe(p: Dict[str, Any]) -> str:
+    """Monta 'cloud_s3_probe <bucket> [--region R] [--max-keys N]'."""
+    cmd = f"cloud_s3_probe {p['bucket']}"
+    if p.get("region"):
+        cmd += f" --region {p['region']}"
+    if p.get("max_keys"):
+        cmd += f" --max-keys {p['max_keys']}"
     return cmd
 
 
@@ -871,6 +883,32 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
         postconditions=("dict {url, username, cookies, login, check_status}; "
                         "sessao registrada e reutilizada nas proximas requisicoes"),
     ),
+    "cloud_s3_probe": ToolSpec(
+        name="cloud_s3_probe",
+        summary=("Enumeracao ANONIMA (sem credenciais AWS) de um bucket S3: "
+                 "lista objetos acessiveis publicamente via list_objects_v2 "
+                 "sem assinatura. SAFE - somente leitura, nao autenticado. "
+                 "Cobertura inicial: apenas AWS S3 (Azure/GCP/AD ficam para "
+                 "incrementos futuros)."),
+        risk="safe",
+        noise="quiet",
+        params=[
+            ParamSpec("bucket", "str",
+                      pattern=r"^[a-z0-9][a-z0-9.\-]{1,61}[a-z0-9]$",
+                      help="nome do bucket S3 (ex: flaws.cloud)"),
+            ParamSpec("region", "str", required=False, default="us-east-1",
+                      pattern=r"^[a-z0-9\-]+$", help="regiao AWS (ex: us-east-1)"),
+            ParamSpec("max_keys", "int", required=False, default=50,
+                      minimum=1, maximum=1000,
+                      help="limite de objetos retornados (1-1000)"),
+        ],
+        build=_b_cloud_s3_probe,
+        parse=parse_cloud_s3_probe,
+        example='{"tool":"cloud_s3_probe","params":{"bucket":"flaws.cloud"}}',
+        preconditions="bucket no escopo (allowlist) - ver CLOUD_RESOURCE_TOOLS",
+        postconditions=("dict {bucket, region, public, object_count, objects, "
+                        "error}"),
+    ),
     "browser": ToolSpec(
         name="browser",
         summary=("Renderiza SPAs (React/FastAPI): backend opcional Playwright "
@@ -1160,6 +1198,9 @@ TOOL_ALIASES = {
     "search_exploit": "search_exploit",
     "auth_login": "auth_login",
     "login": "auth_login",
+    "cloud_s3_probe": "cloud_s3_probe",
+    "s3_probe": "cloud_s3_probe",
+    "s3": "cloud_s3_probe",
     "browser": "browser",
     "render": "browser",
     "browser_login": "browser_login",

@@ -61,6 +61,10 @@ ALIASES: Dict[str, str] = {
     "infraestrutura": "infra",
     "network": "infra",
     "rede": "infra",
+    "cloud": "cloud",
+    "aws": "cloud",
+    "s3": "cloud",
+    "nuvem": "cloud",
 }
 
 
@@ -608,8 +612,50 @@ def _binary() -> Engagement:
     )
 
 
+def _cloud() -> Engagement:
+    """Fase 16: cobertura CLOUD - primeiro incremento (AWS S3 anonimo).
+
+    Alvo = identificador do RECURSO (ex.: nome do bucket), nao um host de
+    rede tradicional; o escopo e obrigatorio do mesmo jeito (ver
+    pentagent.safety.scope.CLOUD_RESOURCE_TOOLS).
+
+    IMPORTANTE (honestidade de escopo): este checklist cobre so AWS S3
+    (leitura anonima). Azure Blob Storage, GCP Cloud Storage e enumeracao
+    de identidade/AD (Entra ID, IAM, AD on-prem) NAO estao cobertos aqui -
+    ficam para incrementos futuros, deliberadamente fora desta primeira
+    fatia.
+    """
+    it = [
+        ChecklistItem("CLOUD-RECON-01", "recon",
+                      "Inventario de recursos cloud no escopo",
+                      "Registrar buckets/recursos autorizados pelo operador "
+                      "antes de qualquer enumeracao.",
+                      "RECON", ()),
+        ChecklistItem("CLOUD-ENUM-01", "enumerate",
+                      "Enumeracao anonima de bucket S3 publico",
+                      "Verificar se o bucket permite list_objects_v2 sem "
+                      "credenciais (ACL/policy publica mal configurada).",
+                      "S3", ("cloud_s3_probe",)),
+        ChecklistItem("CLOUD-VERIF-01", "verify",
+                      "Revalidar achados de exposicao publica",
+                      "Confirmar a exposicao encontrada e documentar os "
+                      "objetos acessiveis como evidencia.",
+                      "VERIF", ("cloud_s3_probe",)),
+    ]
+    return Engagement(
+        id="cloud", name="Pentest de Cloud (AWS S3 - incremento inicial)",
+        standard="CIS AWS Foundations Benchmark (cobertura parcial: S3)",
+        description="Recursos cloud publicamente expostos. Cobertura atual: "
+                    "enumeracao anonima de buckets S3 da AWS. Azure, GCP e "
+                    "identidade/AD (Entra ID, IAM, AD on-prem) ainda NAO "
+                    "estao cobertos - roadmap de proximos incrementos.",
+        items=it,
+    )
+
+
 PROFILES: Dict[str, Engagement] = {
-    e.id: e for e in (_web(), _api(), _mobile(), _ai(), _infra(), _binary())
+    e.id: e for e in (_web(), _api(), _mobile(), _ai(), _infra(), _binary(),
+                      _cloud())
 }
 
 

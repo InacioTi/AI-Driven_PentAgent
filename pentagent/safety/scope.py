@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import shlex
 from typing import List, Optional, Tuple
 from urllib.parse import urlparse
 
@@ -39,6 +40,16 @@ URL_ONLY_SCOPE_TOOLS = frozenset({
     "dirsearch", "dirsearch_run", "feroxbuster", "feroxbuster_run",
     "dirfuzz", "dir_fuzz", "ffuf", "gobuster", "wfuzz",
 })
+
+# Fase 16: ferramentas de reconhecimento de recursos CLOUD (bucket S3,
+# container Azure, etc.). O "alvo" nao e um host de rede no sentido
+# tradicional, e sim um identificador de recurso (ex: nome de bucket) que
+# pode nao ter formato de dominio (ex: "meu-bucket-prod" sem pontos) - por
+# isso nao seria necessariamente capturado por _DOMAIN_RE. Para garantir
+# que o escopo seja SEMPRE obrigatorio aqui (nunca por sorte de regex), o
+# identificador e extraido POSICIONALMENTE (primeiro argumento apos o nome
+# da ferramenta) e verificado literalmente contra a allowlist/denylist.
+CLOUD_RESOURCE_TOOLS = frozenset({"cloud_s3_probe"})
 
 # Combina flags de wordlist conhecidas (dirsearch -w, gobuster -w, ffuf -w/-w,
 # feroxbuster -w) com o seu valor (entre aspas ou nao).
@@ -185,6 +196,23 @@ class Scope:
                         f"alvo explicitamente NAO autorizado (denylist): '{host}'")
                 if not self.contains_host(host):
                     return False, f"alvo fora do escopo: '{host}'"
+            return True, ""
+        if first in CLOUD_RESOURCE_TOOLS:
+            # o identificador do recurso (ex: nome do bucket) e o alvo - pode
+            # nao ter formato de dominio, por isso e checado pelo valor
+            # literal (posicional), nao pela extracao generica de hosts.
+            try:
+                toks = shlex.split(text)
+            except ValueError:
+                toks = text.split()
+            if len(toks) < 2:
+                return True, ""
+            target = toks[1].strip().strip('"').strip("'").lower()
+            if self.is_denied(target):
+                return False, (
+                    f"alvo explicitamente NAO autorizado (denylist): '{target}'")
+            if not self.contains_host(target):
+                return False, f"alvo fora do escopo: '{target}'"
             return True, ""
         if first in LOCAL_FILE_TOOLS:
             for m in _URL_RE.finditer(text):

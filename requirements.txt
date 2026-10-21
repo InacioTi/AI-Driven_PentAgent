@@ -5,3 +5,5 @@ httpx==0.28.1
 rich==15.0.0
 # Leitura de escopo/tipos em YAML (JSON tambem funciona sem PyYAML).
 PyYAML==6.0.3
+# AWS S3 (Fase 16 - cobertura cloud, enumeracao anonima de bucket).
+boto3==1.43.116

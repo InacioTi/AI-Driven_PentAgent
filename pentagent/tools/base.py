@@ -32,12 +32,13 @@ from pentagent.tools.spec import build_command as build_command
 from pentagent.tools.spec import parse_output as parse_output
 from pentagent.knowledge.rag import search_exploit_cli
 from pentagent.tools.auth import auth_login_cli
+from pentagent.tools.cloud import cloud_s3_probe_cli
 from pentagent.tools.browser import browser_cli, browser_login_cli
 from pentagent.tools.burp_mcp import burp_mcp_cli
 
 NATIVE_TOOLS = {"http_probe", "dirfuzz", "http_request", "search_exploit",
                 "auth_login", "browser", "browser_login", "bin_hash",
-                "burp_mcp"}
+                "burp_mcp", "cloud_s3_probe"}
 # ferramentas tipadas resolvidas por ToolSpec (Fase 3)
 TYPED_TOOLS = set(TOOL_SPECS)
 MAX_OUTPUT_CHARS = 100_000
@@ -128,6 +129,8 @@ def run_native(tool: str, args: str, timeout: float = 30) -> ExecResult:
             out = _run_bin_hash(args)
         elif tool == "burp_mcp":
             out = burp_mcp_cli(args, timeout=timeout)
+        elif tool == "cloud_s3_probe":
+            out = cloud_s3_probe_cli(args, timeout=timeout)
         else:
             out = f"[erro] ferramenta nativa desconhecida: {tool}"
         return ExecResult(0, out, time.time() - t0)
