@@ -1,45 +1,59 @@
-# AI-Driven PentAgent
+# LaboraCorvo
+
+*Pentest autônomo guiado por IA, com controlador determinístico, escopo obrigatório, classificação de risco e aprovação humana — **a IA nunca é a autoridade.***
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-916%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-929%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
 ![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT-green)
 
-**Agente de pentest orientado por IA com controle determinístico, guardrails, escopo obrigatório, aprovação humana (HITL) e trilha de auditoria.**
+Um agente de IA propõe os passos de um pentest (reconhecimento, enumeração,
+teste, exploração, verificação); um controlador em Python — determinístico,
+sem IA nenhuma — decide o que realmente roda, com base em escopo, risco e,
+quando necessário, aprovação sua. Tudo fica registrado numa trilha de
+auditoria, e o relatório final só vale como laudo depois de assinado por um
+humano. Licença: **MIT** (ver `LICENSE`).
 
-Projeto de estudo inspirado no curso [*AI-Driven Pentest* (AulasHack / Iran Macedo, CC BY 4.0)](https://github.com/ifmacedo/AI-Driven_Pentest) — o curso define a filosofia e a metodologia; este repositório **implementa o código** que operacionaliza essa filosofia. Licença do código: MIT (ver `LICENSE`).
-
-> ⚠️ **Uso restrito a laboratório e alvos autorizados.** Execute apenas contra o lab local embutido ou contra sistemas para os quais você tenha **autorização explícita e documentada**. O projeto foi desenhado para *impedir* que a IA saia do escopo — use-o dentro da lei e do contrato do teste.
+> ⚠️ **Uso restrito a laboratório e alvos autorizados.** Execute apenas
+> contra o lab local embutido ou contra sistemas para os quais você tenha
+> **autorização explícita e documentada**. O projeto foi desenhado para
+> *impedir* que a IA saia do escopo — use-o dentro da lei e do contrato do
+> teste.
 
 ---
 
-## Em 30 segundos
+## O que é, em 30 segundos
 
-Você escreve o **escopo** (quais alvos são permitidos) e dá o comando `pentagent run`.
-A partir daí:
+Você escreve o **escopo** (quais alvos são permitidos) e dá o comando
+`pentagent run`. A partir daí:
 
-1. Uma IA (via Ollama local, OpenAI, Anthropic, Groq ou OpenRouter) **propõe** o próximo
-   passo do pentest (reconhecimento, enumeração, teste, exploração, verificação).
-2. Um controlador **determinístico em Python** — não a IA — decide se o comando roda:
-   compara contra o escopo, classifica o risco (`SAFE`/`CAUTION`/`BLOCKED`) e, se for
-   `CAUTION`, **pede sua aprovação** antes de executar.
-3. Tudo é registrado em `runs/<run_id>/audit.jsonl`: cada decisão, chamada de IA, comando
-   e achado — com credenciais sempre redigidas.
-4. No final, um **relatório** (`report.md`/`.sarif`/DefectDojo/Faraday) é gerado a partir
-   dos dados de auditoria, não da narrativa livre da IA — e só vale como laudo depois de
-   **assinado por um humano** (`pentagent report --approver "seu nome"`).
+1. Uma IA (via Ollama local, OpenAI, Anthropic, Groq ou OpenRouter)
+   **propõe** o próximo passo do pentest.
+2. Um controlador **determinístico em Python** — não a IA — decide se o
+   comando roda: compara contra o escopo, classifica o risco
+   (`SAFE`/`CAUTION`/`BLOCKED`) e, se for `CAUTION`, **pede sua aprovação**
+   antes de executar. Você pode aprovar só aquele comando, a tarefa inteira
+   ou o run inteiro — sem nunca abrir mão do controle sobre o que é
+   destrutivo ou fora de escopo.
+3. Tudo é registrado em `runs/<run_id>/audit.jsonl`: cada decisão, chamada
+   de IA, comando e achado — com credenciais sempre redigidas.
+4. No final, um **relatório** (`report.md`/`.sarif`/DefectDojo/Faraday) é
+   gerado a partir dos dados de auditoria, não da narrativa livre da IA — e
+   só vale como laudo depois de **assinado por um humano**
+   (`pentagent report --approver "seu nome"`).
 
-A regra que organiza tudo isso: **a IA nunca é a autoridade** — ela só propõe JSON; quem
-decide e executa é código determinístico que você pode ler e auditar.
+A regra que organiza tudo isso: **a IA nunca é a autoridade** — ela só
+propõe JSON; quem decide e executa é código determinístico que você pode
+ler e auditar linha por linha.
 
-Primeira vez? Vá direto para **[docs/COMO-USAR.md](docs/COMO-USAR.md)** (passo a passo) ou
-para a seção [Uso rápido](#uso-rápido) abaixo.
+Primeira vez? Vá direto para **[docs/COMO-USAR.md](docs/COMO-USAR.md)**
+(passo a passo) ou para a seção [Uso rápido](#uso-rápido) abaixo.
 
 ## Sumário
 
-- [Em 30 segundos](#em-30-segundos)
+- [O que é, em 30 segundos](#o-que-é-em-30-segundos)
 - [Documentação](#documentação)
 - [Por que "humano no loop"?](#por-que-humano-no-loop)
 - [Arquitetura](#arquitetura)
@@ -64,21 +78,21 @@ para a seção [Uso rápido](#uso-rápido) abaixo.
 | Documento | Conteúdo |
 |---|---|
 | [docs/COMO-USAR.md](docs/COMO-USAR.md) | **guia passo a passo de uso** (lab, run, relatório, MCP, eval) |
-| [docs/COMO-FUNCIONA.md](docs/COMO-FUNCIONA.md) | arquitetura, loop passo a passo, guardrails e **melhorias planejadas** |
+| [docs/COMO-FUNCIONA.md](docs/COMO-FUNCIONA.md) | arquitetura, loop passo a passo, guardrails e melhorias planejadas |
 | [docs/DEPLOY.md](docs/DEPLOY.md) | **passo a passo de deploy** em VPS, Windows, macOS e Docker |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | plano de evolução por fases (com critérios de aceite) |
-| [docs/FERRAMENTAS-MERCADO.md](docs/FERRAMENTAS-MERCADO.md) | ferramentas de mercado (dirsearch/feroxbuster) e **wordlists externas** (Fase 13) |
-| [docs/POSICIONAMENTO.md](docs/POSICIONAMENTO.md) | **posicionamento** do projeto vs. XBOW, PentestGPT e CAI (Fase 14) |
-| [docs/PLANO-P2.md](docs/PLANO-P2.md) | **plano P2** (MCP genérico, viewer local, escopo de CI/CD) e critérios de aceite (Fase 14) |
-| [docs/PLANO-P5.md](docs/PLANO-P5.md) | **plano P5** (modo Reteste: reexecutar achados de um laudo anterior) e critérios de aceite |
-| [docs/SKILLS.md](docs/SKILLS.md) | **skills externas** (Claude-Red): importar/atualizar/desabilitar/auditar, seletor e compatibilidade |
+| [docs/FERRAMENTAS-MERCADO.md](docs/FERRAMENTAS-MERCADO.md) | ferramentas de mercado (dirsearch/feroxbuster) e wordlists externas |
+| [docs/POSICIONAMENTO.md](docs/POSICIONAMENTO.md) | posicionamento do projeto vs. XBOW, PentestGPT e CAI |
+| [docs/PLANO-P2.md](docs/PLANO-P2.md) | plano P2 (MCP genérico, viewer local, escopo de CI/CD) e critérios de aceite |
+| [docs/PLANO-P5.md](docs/PLANO-P5.md) | plano P5 (modo Reteste: reexecutar achados de um laudo anterior) e critérios de aceite |
+| [docs/SKILLS.md](docs/SKILLS.md) | skills externas (Claude-Red): importar/atualizar/desabilitar/auditar, seletor e compatibilidade |
 | [docs/ESTRUTURA.md](docs/ESTRUTURA.md) | mapa de arquivos e "onde mexer para cada objetivo" |
-| [config/roles.example.yaml](config/roles.example.yaml) | roteamento de modelo por papel (Fase 1) |
-| [config/scope.example.yaml](config/scope.example.yaml) | escopo estruturado: alvos autorizados/negados (Fase 10) |
-| [config/pentest-types/](config/pentest-types/) | tipos de pentest e checklists customizados (Fase 10) |
-| [docs/MODELOS.md](docs/MODELOS.md) | **provedores e modelos** suportados, roteamento por papel e custo |
-| [eval/README.md](eval/README.md) | **harness de avaliação**: alvos externos/Docker, benchmark XBEN e medição de tokens/custo (Fase 15) |
-| [docs/REVISAO-CLAUDE.md](docs/REVISAO-CLAUDE.md) | **prompt pronto** para pedir revisão/crítica do projeto a outra IA |
+| [config/roles.example.yaml](config/roles.example.yaml) | roteamento de modelo por papel |
+| [config/scope.example.yaml](config/scope.example.yaml) | escopo estruturado: alvos autorizados/negados |
+| [config/pentest-types/](config/pentest-types/) | tipos de pentest e checklists customizados |
+| [docs/MODELOS.md](docs/MODELOS.md) | provedores e modelos suportados, roteamento por papel e custo |
+| [eval/README.md](eval/README.md) | harness de avaliação: alvos externos/Docker, benchmark XBEN e medição de tokens/custo |
+| [docs/REVISAO-CLAUDE.md](docs/REVISAO-CLAUDE.md) | prompt pronto para pedir revisão/crítica do projeto a outra IA |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | como contribuir: ambiente, testes, lint, Docker e PR |
 | [SECURITY.md](SECURITY.md) | uso autorizado, gestão de segredos e reporte de falhas |
 | [CHANGELOG.md](CHANGELOG.md) | histórico de mudanças por versão |
@@ -87,25 +101,40 @@ para a seção [Uso rápido](#uso-rápido) abaixo.
 
 ## Por que "humano no loop"?
 
-A filosofia do curso é que **a IA nunca é a autoridade**. Aqui isso vira arquitetura:
+**A IA nunca é a autoridade.** Isso é arquitetura, não uma promessa de
+prompt:
 
-1. **Escopo (allowlist)** — só o operador humano define alvos. Comandos que mencionem qualquer host fora da lista são **bloqueados** antes de executar.
-2. **Guard de risco** — todo comando gerado pela IA é classificado como `SAFE` (auto), `CAUTION` (exige aprovação humana) ou `BLOCKED` (negado). A IA propõe; o guard decide.
-3. **Kill switch** — crie o arquivo `runs/<run_id>/kill.flag` a qualquer momento e o loop para no próximo passo.
-4. **Auditoria** — cada decisão, chamada de LLM, comando, veredito e achado vai para `runs/<run_id>/audit.jsonl` + `transcript.log`.
-5. **Relatório assinado por humano** — a IA gera o rascunho; a assinatura é do(a) pentester (aula 36 do curso).
-6. **Tipo de pentest + checklist modelo (Fase 10)** — `web`/`api`/`mobile`/`ai`/`infra`
-   seguem um checklist de padrão público (OWASP/MITRE/PTES), com **escopo estruturado**
-   (allowlist + denylist) e **gates de validação humana** (`--hitl-steps off|phase|item`).
-7. **Memória de engajamento + detecção (Fase 11)** — achados/hosts/credenciais
-   persistidos por engajamento (`engagement`, SQLite, credenciais só como hash),
-   **pegada** (`quiet`/`moderate`/`loud`) visível nos gates e no relatório, e
-   **engenharia de detecção** (`detect`: Sigma/SPL/KQL por achado).
-8. **Tipos customizados + binários (Fase 12)** — crie **tipos novos** de pentest
-   (`types new`, ex.: `binary` para um binário/artefato) e **insira/edite/remova
-   itens de checklist** (`types add-item`/`rm-item`); análise de binário
-   (`bin_info`/`bin_strings`/`bin_symbols`/`bin_disasm`/`bin_harden`/`bin_hash`)
-   com validação de artefato local e sem falso positivo de escopo.
+1. **Escopo (allowlist)** — só o operador humano define alvos. Comandos que
+   mencionem qualquer host fora da lista são **bloqueados** antes de
+   executar.
+2. **Guard de risco** — todo comando gerado pela IA é classificado como
+   `SAFE` (auto), `CAUTION` (exige aprovação humana) ou `BLOCKED` (negado).
+   A IA propõe; o guard decide.
+3. **Aprovação granular, não tudo-ou-nada** — ao aprovar um comando
+   `CAUTION`, você escolhe o escopo: só aquele comando, toda a tarefa atual
+   (até o objetivo mudar ou um teto de reusos ser atingido) ou o run
+   inteiro. `BLOCKED` e o escopo continuam absolutos em qualquer caso.
+4. **Kill switch** — crie o arquivo `runs/<run_id>/kill.flag` a qualquer
+   momento e o loop para no próximo passo.
+5. **Auditoria** — cada decisão, chamada de LLM, comando, veredito e achado
+   vai para `runs/<run_id>/audit.jsonl` + `transcript.log`.
+6. **Relatório assinado por humano** — a IA gera o rascunho; a assinatura é
+   do(a) pentester.
+7. **Tipo de pentest + checklist modelo** — `web`/`api`/`mobile`/`ai`/`infra`
+   seguem um checklist de padrão público (OWASP/MITRE/PTES), com **escopo
+   estruturado** (allowlist + denylist) e **gates de validação humana**
+   (`--hitl-steps off|phase|item`).
+8. **Memória de engajamento + detecção** — achados/hosts/credenciais
+   persistidos por engajamento (`engagement`, SQLite, credenciais só como
+   hash), **pegada** (`quiet`/`moderate`/`loud`) visível nos gates e no
+   relatório, e **engenharia de detecção** (`detect`: Sigma/SPL/KQL por
+   achado).
+9. **Tipos customizados + binários** — crie **tipos novos** de pentest
+   (`types new`, ex.: `binary` para um binário/artefato) e **insira/edite/
+   remova itens de checklist** (`types add-item`/`rm-item`); análise de
+   binário (`bin_info`/`bin_strings`/`bin_symbols`/`bin_disasm`/`bin_harden`/
+   `bin_hash`) com validação de artefato local e sem falso positivo de
+   escopo.
 
 ## Arquitetura
 
@@ -133,14 +162,16 @@ A filosofia do curso é que **a IA nunca é a autoridade**. Aqui isso vira arqui
               STATE (JSON) -----> REPORT (Markdown)
 ```
 
-- **Controller determinístico** (inspirado em PentestGPT V2 / CAI): o LLM escolhe, o código valida e executa. O plano **nunca** vem só do modelo.
+- **Controller determinístico**: o LLM escolhe, o código valida e executa.
+  O plano **nunca** vem só do modelo.
 - **Fases metodológicas** (PTES simplificado): `recon → enumerate → test → exploit → verify`.
-- **Memória persistente**: `state.json` com histórico resumido (digests) — cada chamada LLM é sem estado; a memória vive no controller.
+- **Memória persistente**: `state.json` com histórico resumido (digests) —
+  cada chamada LLM é sem estado; a memória vive no controller.
 
 ## Estrutura do projeto
 
 ```
-AI-Driven_PentAgent/
+LaboraCorvo/
 ├── pentagent/
 │   ├── cli.py            CLI: run | report | lab | demo | viewer | ci |
 │   │                     retest | skills | mcp-servers | types | ...
@@ -150,9 +181,11 @@ AI-Driven_PentAgent/
 │   ├── llm.py            provedores (OpenAI/OpenRouter/Groq/Ollama/LM Studio/
 │   │                     Anthropic) + MockClient para testes/demo
 │   ├── memory.py         RunState, Finding, projeção de contexto
+│   ├── pricing.py        tabela de preços (USD/1M tokens) por provedor/modelo
 │   ├── safety/
 │   │   ├── scope.py      allowlist de alvos (IP, CIDR, domínio, URL)
-│   │   ├── guard.py      SAFE/CAUTION/BLOCKED + HITL + kill switch
+│   │   ├── guard.py      SAFE/CAUTION/BLOCKED + HITL (por comando/tarefa/
+│   │   │                 run) + kill switch
 │   │   └── audit.py      trilha JSONL + transcript
 │   ├── tools/
 │   │   ├── base.py       catálogo + despacho (nativas vs shell)
@@ -174,11 +207,12 @@ AI-Driven_PentAgent/
 ## Instalação
 
 Requisitos: **Python 3.10+** (testado no 3.13, Windows/Linux/macOS).
-Passo a passo completo (VPS, Windows, macOS, Docker) em **[docs/DEPLOY.md](docs/DEPLOY.md)**.
-Atalho em Linux/macOS: `bash scripts/install.sh`.
+Passo a passo completo (VPS, Windows, macOS, Docker) em
+**[docs/DEPLOY.md](docs/DEPLOY.md)**. Atalho em Linux/macOS:
+`bash scripts/install.sh`.
 
 ```bash
-cd AI-Driven_PentAgent
+cd LaboraCorvo
 python -m pip install -r requirements.txt
 ```
 
@@ -189,7 +223,9 @@ ollama pull llama3.2     # ou outro modelo compatível (qwen2.5, mistral...)
 ollama serve             # já sobe em http://localhost:11434
 ```
 
-> 💡 Modelos pequenos (llama3.2 3B) servem para *smoke test* do pipeline. Para decisões de qualidade, use um modelo maior (GPT-4o, Claude, DeepSeek, Qwen-72B etc. via `--provider openrouter|openai|anthropic`).
+> 💡 Modelos pequenos (llama3.2 3B) servem para *smoke test* do pipeline.
+> Para decisões de qualidade, use um modelo maior (GPT-4o, Claude, DeepSeek,
+> Qwen-72B etc. via `--provider openrouter|openai|anthropic`).
 
 ## Uso rápido
 
@@ -255,8 +291,22 @@ Flags principais de `run`:
 | `--yes` | auto-aprova CAUTION (equivale a `auto` + `--yes`) |
 | `--focus-phase` | restringe a fase (recon/enumerate/test/exploit/verify) |
 | `--timeout` | timeout por comando em segundos (default 90) |
+| `--task-approval-cap` | quantas vezes uma aprovação "por tarefa" (`t`) pode ser reaproveitada antes de perguntar de novo (default 15) |
 
-Para medir o tempo de ponta a ponta do run, veja a seção **“[4] Relatório”**
+No modo `interactive`, ao ser perguntado se aprova um comando `CAUTION`, você
+pode responder:
+
+| Resposta | Efeito |
+|---|---|
+| `s` | aprova só este comando |
+| `n` (ou Enter) | recusa este comando |
+| `t` | aprova **toda a tarefa atual** (fase+objetivo) — próximos comandos `CAUTION` da mesma tarefa executam sem perguntar de novo |
+| `a` | aprova **todo `CAUTION` do run** a partir de agora |
+
+`BLOCKED` e alvos fora de escopo nunca passam por essa decisão — são negados
+antes, pelo Guard.
+
+Para medir o tempo de ponta a ponta do run, veja a seção **"[4] Relatório"**
 abaixo: a duração fica registrada no `report.md`, no viewer (`--json`) e na CSV
 do harness (`duration_s`).
 
@@ -271,7 +321,7 @@ Gera `report.md` com resumo executivo, achados com evidência, cobertura por fas
 **Quanto tempo o run levou** — medido de forma determinística a partir do
 `audit.jsonl`, sem estimativa por LLM (`pentagent/reporting/timing.py`):
 
-- no `report.md`, a seção **“Ganho de Eficiência (tempo de execução técnica)”**
+- no `report.md`, a seção **"Ganho de Eficiência (tempo de execução técnica)"**
 traz *tempo total do run*, *tempo de execução de ferramenta* e *tempo de
 decisão/validação* (LLM + HITL + overhead), além do comparativo com a tabela
 manual do operador (`config/manual_baseline.yaml`);
@@ -282,27 +332,27 @@ CSV (`eval/results/*.csv`), permitindo comparar provedores;
 pelo último ciclo de vida `run criado`/`run finalizado`, então execuções
 anteriores no mesmo diretório não inflam o tempo.
 
-### 5) Viewer local, escopo de CI, reteste e MCP (Fase 14)
+### 5) Viewer local, escopo de CI, reteste e MCP
 
-Quatro subcomandos novos que apenas orquestram módulos já testados, sem lógica
-de segurança própria. Todos **fail-closed**: sem `--execute` nada roda.
+Quatro subcomandos que apenas orquestram módulos já testados, sem lógica de
+segurança própria. Todos **fail-closed**: sem `--execute` nada roda.
 
 ```bash
-# P2.3 - viewer web read-only dos runs (bind só em loopback)
+# viewer web read-only dos runs (bind só em loopback)
 python -m pentagent viewer --list
 python -m pentagent viewer --run-id demo-mock --json
 python -m pentagent viewer --serve --port 8787   # http://127.0.0.1:8787
 
-# P2.4 - deriva o escopo apenas dos alvos afetados pelo diff (gate de CI)
+# deriva o escopo apenas dos alvos afetados pelo diff (gate de CI)
 python -m pentagent ci --changed-files changed.txt --routes routes.yaml \
   --scope app.local --max-risk safe --run-dir runs/ci
 
-# P5 - reexecuta os achados de um laudo anterior (persiste/corrigido/inconclusivo)
+# reexecuta os achados de um laudo anterior (persiste/corrigido/inconclusivo)
 python -m pentagent retest --prior runs/antigo/report.md --scope alvo.local   # plano
 python -m pentagent retest --prior runs/antigo/report.md --scope alvo.local --execute
 # código de saída 1 quando algum achado PERSISTE (use como gate de pipeline)
 
-# P2.1 - lista os servidores MCP configurados, sem abrir conexão
+# lista os servidores MCP configurados, sem abrir conexão
 python -m pentagent mcp-servers list --config config/mcp_servers.yaml --json
 ```
 
@@ -318,14 +368,14 @@ Detalhes de cada item e critérios de aceite em `docs/PLANO-P2.md` e
 | Veredito | Exemplos | Política default |
 |---|---|---|
 | `SAFE` | `http_probe`, `dirfuzz`, `dirsearch`, `feroxbuster`, `nmap -Pn -sT` | executa automaticamente |
-| `CAUTION` | `sqlmap`, `hydra`, `nmap -sS`, `powershell`, `nikto` | pede aprovação humana |
-| `BLOCKED` | `rm -rf`, `del /s`, persistência (schtasks/reg Run), DoS, limpar logs, alvo fora do escopo | nunca executa |
+| `CAUTION` | `sqlmap`, `hydra`, `nmap -sS`, `powershell`, `nikto`, qualquer comando encadeado/substituído (`;`, `&&`, `||`, pipe, crase, `$(...)`) | pede aprovação humana (por comando, tarefa ou run) |
+| `BLOCKED` | `rm -rf`, `del /s`, persistência (schtasks/reg Run), DoS, limpar logs, alvo fora do escopo | nunca executa, em nenhum modo |
 
 Padrões extras podem ser adicionados: `Guard(scope, extra_block=[...], extra_caution=[...])`.
 
 **Kill switch**: `touch runs/<run_id>/kill.flag` (ou `New-Item` no PowerShell) para o loop no próximo passo, com graça e relatório.
 
-**Auditoria** (`runs/<run_id>/audit.jsonl`): eventos `llm_call`, `supervisor_decision`, `command_generated`, `guard`, `executed`, `controller_fallback`, `finding`, `lifecycle` — cada linha com timestamp. É a base da seção "Trilha de Auditoria" do relatório.
+**Auditoria** (`runs/<run_id>/audit.jsonl`): eventos `llm_call`, `supervisor_decision`, `command_generated`, `guard`, `executed`, `controller_fallback`, `finding`, `task_approval_granted`/`task_approval_reused`, `lifecycle` — cada linha com timestamp. É a base da seção "Trilha de Auditoria" do relatório.
 
 ## Robustez do loop (stall guard)
 
@@ -339,10 +389,10 @@ detecta esse travamento e reage de forma determinística:
   o evento `controller_fallback` na auditoria — sem depender do modelo;
 - o contador zera assim que há progresso (tarefa executada ou achado novo).
 
-O catálogo de ferramentas passou a acompanhar também o prompt do Supervisor, e o
-regra de uso de `update_findings` é explícita no `prompts/supervisor.md`. Nos testes
-reais com o lab, isso converteu um run que terminava com `history=[]` num run que
-executa comandos e produz achados.
+O catálogo de ferramentas acompanha o prompt do Supervisor, e a regra de uso
+de `update_findings` é explícita em `prompts/supervisor.md`. Nos testes
+reais com o lab, isso converteu um run que terminava com `history=[]` num
+run que executa comandos e produz achados.
 
 Os IDs de achados são reatribuídos de forma sequencial (`F-01`, `F-02`, ...) após a
 mesclagem, garantindo unicidade mesmo com deduplicação entre lotes de síntese.
@@ -353,10 +403,10 @@ mesclagem, garantindo unicidade mesmo com deduplicação entre lotes de síntese
 |---|---|---|---|
 | `http_probe` | nativa (httpx) | SAFE | probe de URLs: status, server, título, redirects |
 | `dirfuzz` | nativa (httpx) | SAFE | descoberta de diretórios: wordlist embutida (~70 entradas) + **wordlist externa** opcional (SecLists) |
-| `dirsearch` / `dirsearch_run` | shell | SAFE | enum de conteúdo com **dirsearch** (mercado/free), saída plain parseada (Fase 13) |
-| `feroxbuster` / `feroxbuster_run` | shell | SAFE | enum rápida de conteúdo com **feroxbuster** (mercado/free), saída parseada (Fase 13) |
+| `dirsearch` / `dirsearch_run` | shell | SAFE | enum de conteúdo com **dirsearch** (mercado/free), saída plain parseada |
+| `feroxbuster` / `feroxbuster_run` | shell | SAFE | enum rápida de conteúdo com **feroxbuster** (mercado/free), saída parseada |
 | `nmap` | shell | SAFE com `-Pn -sT`; CAUTION com scans raw | varredura de portas (instale o Nmap para habilitar) |
-| `cmd` | shell genérico | depende do comando | `curl`, `whatweb`, `nslookup`... sempre avaliado pelo guard |
+| `cmd` | shell genérico | depende do comando | `curl`, `whatweb`, `nslookup`... sempre avaliado pelo guard; pode ser desligado com `PENTAGENT_DISABLE_SHELL_CMD=1` |
 | `bin_info`/`bin_strings`/`bin_symbols`/`bin_disasm`/`bin_harden` | shell | SAFE (dyn: CAUTION) | análise de **artefato local** (`file`, `strings`, `nm`, `objdump`, `checksec`) com caminho validado |
 | `bin_hash` | nativa (hashlib) | SAFE | SHA-256 + tamanho do artefato |
 
@@ -384,7 +434,7 @@ Edite-os para adaptar metodologia, idioma ou rigor dos parsers de JSON.
 
 ```bash
 python -m pytest tests/ -v                  # detalhado
-python -m pytest -q                         # 897 testes (modo CI)
+python -m pytest -q                         # suite completa (modo CI)
 python -m ruff check .                      # lint (E9/F) - precisa passar limpo
 python -m pytest -q --cov=pentagent --cov-report=term-missing
 ```
@@ -400,7 +450,7 @@ make demo      # E2E determinístico com provider `mock` (offline)
 
 **CI** (`.github/workflows/ci.yml`): a cada push/PR para `main` roda o lint
 (ruff) e a suíte completa em **Python 3.10, 3.11, 3.12 e 3.13**, exigindo
-cobertura global â‰¥ 80% (`--cov-fail-under=80`) **e** um gate dedicado nos
+cobertura global ≥ 80% (`--cov-fail-under=80`) **e** um gate dedicado nos
 módulos de segurança (`Scope Guard` + `Risk Guard`, `--fail-under=98` em
 `pentagent/safety/guard.py` e `pentagent/safety/scope.py`, que hoje estão em
 **100%**). O CI usa apenas o provider `mock`, ou seja, **não precisa de chave de
@@ -421,22 +471,21 @@ A imagem roda como usuário sem privilégios e não embute `.env`, bancos ou
 - `tests/test_e2e.py` — sobe o lab em thread (porta efemera), roda o pipeline completo com `MockClient`, e afirma: comandos SAFE executados, comando fora do escopo **bloqueado**, ≥4 achados com IDs únicos (`F-01`..`F-N`), `report.md` + `audit.jsonl` gerados; em modo `dry`, **nenhuma** execução real; e o **stall guard** — um supervisor que só emite `update_findings` faz o controller assumir e executar (`controller_fallback`).
 
 Suíte completa (guardrails, parsers, E2E, verifier, ferramentas tipadas,
-grafo/RAG/MITRE, auth/sessão + SPA, **MCP**, **harness de avaliação** e
-**tipos customizados/binários** — `test_types_custom_fase12.py`,
-`test_binary_fase12.py` — e **ferramentas de mercado + wordlists** —
-`test_tools_market.py`):
+grafo/RAG/MITRE, auth/sessão + SPA, MCP, harness de avaliação, tipos
+customizados/binários, ferramentas de mercado + wordlists, aprovação HITL
+por tarefa):
 
 ```bash
-python -m pytest -q          # 897 testes
+python -m pytest -q
 ```
 
-**Harness fora do lab + custo (Fase 15)**: o eval deixou de ser exclusivo do lab
-embutido — agora avalia **alvos externos/internos reais** por URL (`--target`),
-**alvos Docker** (que o harness sobe/derruba; `--suite-file`), e o **benchmark
-XBEN (XBOW) por flag** (`--xben-file`/`--xben-demo`). O harness mede **sucesso**
-(todos os esperados detectados; em alvo por flag = flag capturada), **tokens**
-e **custo (USD)** por run, além de cobertura, taxa de FP, passos, tempo e nº de
-chamadas LLM. O dashboard consolida tudo:
+**Harness fora do lab + custo**: o eval avalia **alvos externos/internos
+reais** por URL (`--target`), **alvos Docker** (que o harness sobe/derruba;
+`--suite-file`), e o **benchmark XBEN (XBOW) por flag**
+(`--xben-file`/`--xben-demo`). O harness mede **sucesso** (todos os esperados
+detectados; em alvo por flag = flag capturada), **tokens** e **custo (USD)**
+por run, além de cobertura, taxa de FP, passos, tempo e nº de chamadas LLM.
+O dashboard consolida tudo:
 
 ```bash
 python -m eval run --target https://alvo.interno --expect admin --models openai:gpt-4o --yes
@@ -461,36 +510,45 @@ projeto separa explicitamente dois níveis de evidência:
 | Nível | O que prova | Como é obtido | Status atual |
 |---|---|---|---|
 | **Capacidade validada** | O **mecanismo** funciona ponta-a-ponta (guardrails, loop, relatório, tokens/custo, FP, kill switch) | suíte de testes + provider `mock` + lab embutido, **offline** | ✅ no CI (verde) |
-| **Capacidade real comprovada** | O agente **acha vulnerabilidade real** num alvo real, com provedor real | run com **provedor de nuvem pago** e/ou **XBEN real** (`--xben-file`), em alvo autorizado | ⏳ **não comprovada ainda** nesta máquina |
+| **Capacidade real comprovada** | O agente **acha vulnerabilidade real** num alvo real, com provedor real | run com **provedor de nuvem pago** e/ou **XBEN real** (`--xben-file`), em alvo autorizado | ✅ validado em campo (run 2026-10-16, OpenRouter/Claude Sonnet 4.5) |
 
 > O `--xben-demo` (1 desafio, 100% mock) e o lab embutido provam **capacidade
 > validada**, não **capacidade real**: não devem ser lidos como evidência de que
-> o agente encontra vulnerabilidades reais. Para isso, use um provedor real e um
-> alvo fora do lab (`--target`/`--suite-file`/`--xben-file`). A taxa de FP de
-> uma amostra pequena é **inicial**, não conclusiva — sempre leia o número junto
-> do **tamanho da amostra** (`n=`, ver [eval/README.md](eval/README.md)).
+> o agente encontra vulnerabilidades reais. A taxa de FP de uma amostra pequena
+> é **inicial**, não conclusiva — sempre leia o número junto do **tamanho da
+> amostra** (`n=`, ver [eval/README.md](eval/README.md)). Veja também a seção
+> seguinte, que resume o que esse primeiro run de campo revelou (inclusive
+> três bugs reais que ele expôs e que já foram corrigidos).
 
 ## Prontidão para uso em pentest autorizado real
 
 Avaliação honesta, baseada em revisão de código (não só da descrição do
-projeto): o que já está pronto para engajamento real, o que foi corrigido
-agora e o que ainda é uma limitação conhecida.
+projeto) e em um run de validação real contra um alvo autorizado.
 
-**Hardening aplicado nesta revisão:**
+**Hardening aplicado até agora:**
 
 - **`PENTAGENT_DISABLE_SHELL_CMD=1`** — desliga a ferramenta `cmd` (shell
   genérico, `shell=True`). Em produção, recomendado deixar sempre ativo e
   habilitar `cmd` só quando uma ferramenta tipada não cobrir o caso.
 - **Guard eleva para `CAUTION` comandos que encadeiam/substituem** (`;`,
   `&&`, `||`, pipe, crase, `$(...)`), mesmo quando nenhum padrão individual
-  (`sqlmap`, `hydra`...) casa. Antes, um comando podia combinar duas ações
-  via shell e ser avaliado como se fosse uma só string — agora qualquer
-  encadeamento força aprovação humana.
+  (`sqlmap`, `hydra`...) casa.
 - **`--yes` nunca é silencioso** — ao desligar o HITL para `CAUTION`, o
   console emite um aviso explícito e a trilha de auditoria grava um evento
-  dedicado (`auto_yes_caution_bypass_ativo`) e o campo `auto_yes_caution_bypass`
-  no lifecycle `run criado`, para que o relatório final deixe claro se o run
-  teve ou não o gate humano ativo.
+  dedicado (`auto_yes_caution_bypass_ativo`).
+- **Aprovação HITL por tarefa** (`t`) em vez de só por comando, e `a`
+  (aprovar todo o run) agora tem efeito real — antes era só texto no prompt
+  e nunca era lido pelo chamador. Reduz a fadiga de clique sem abrir mão de
+  controle: `BLOCKED` e escopo continuam absolutos em qualquer modo.
+- **Comando malformado não derruba mais o run inteiro** — um
+  `ToolValidationError` de uma ferramenta tipada (parâmetro obrigatório
+  ausente, sintaxe inválida) agora falha só aquele passo, não o processo.
+- **Preço de modelos Anthropic via OpenRouter** passou a ser reconhecido —
+  antes todo run nesse provedor reportava custo `US$ 0,0000` mesmo com
+  tokens reais medidos.
+- **Falso positivo de login bem-sucedido corrigido** — `auth_login` não
+  declara mais "autenticado" só pela ausência de um campo de senha na
+  resposta, sem cookie e sem evidência textual.
 
 **O que já funciona bem (confirmado em código, não só em descrição):**
 escopo allowlist/denylist com precedência, kill switch que derruba a árvore
@@ -506,8 +564,11 @@ autoavaliando).
   fora da lista passa como `SAFE` por omissão — não é análise semântica.
 - `--yes` ainda é tudo-ou-nada por run (desliga HITL para toda `CAUTION`, não
   por classe de ação). Use apenas em laboratório/CI.
+- O Sintetizador pode gerar achados quase duplicados a partir de um único
+  evento real — ainda não há deduplicação determinística por similaridade de
+  evidência no relatório final (desenho pendente).
 - XBEN real (104 desafios) e taxa de FP em amostra grande continuam **não
-  executados** nesta máquina (ver seção de capacidade real acima).
+  executados** nesta máquina.
 
 ## Roadmap
 
@@ -529,16 +590,17 @@ O plano de evolução por fases (com critérios de aceite e nota de VPS) está e
 - [x] Fase 13 — ferramentas de mercado (dirsearch/feroxbuster) + wordlists externas (`PENTAGENT_WORDLISTS_DIR`, SecLists)
 - [x] Fase 15 — harness **fora do lab** (alvos externos/internos por URL, Docker `run`/`compose`, descritores `--suite-file`), benchmark **XBEN (XBOW)** por flag (`--xben-file`/`--xben-demo`) e medição de **tokens + custo (USD)** por run (harness + dashboard)
 - [x] **Skills externas** — metodologia consultiva vendorizada do [Claude-Red](https://github.com/SnailSploit/Claude-Red) pinado em `v0.3.0` (registry com hash/proveniência + kill switch granular, seletor determinístico, validador de compatibilidade com o catálogo e contexto delimitado; CLI `skills list/show/verify/select/context/scan/import`, `run --skills on`)
-- [x] Fase 14 — endurecimento + relatório auditável (evidência bruta P3.2, cadeia de ataque P3.3, CVSS determinístico P3.4, export SARIF/DefectDojo/Faraday P3.5, assinatura P3.6, dashboard do eval P4.1, cache do grafo P4.2, MCP do Burp P4.3) + integrações CLI: cliente MCP genérico P2.1 (`mcp-servers list`), viewer web local P2.3 (`viewer`), escopo por diff de CI/CD P2.4 (`ci`) e modo Reteste P5 (`retest`)
+- [x] Fase 14 — endurecimento + relatório auditável (evidência bruta, cadeia de ataque, CVSS determinístico, export SARIF/DefectDojo/Faraday, assinatura, dashboard do eval, cache do grafo, MCP do Burp) + integrações CLI: cliente MCP genérico, viewer web local, escopo por diff de CI/CD e modo Reteste
+- [x] **Validação de campo + correção de bugs reais** (2026-10) — primeiro run contra alvo autorizado real via OpenRouter/Claude Sonnet 4.5; análise forense do relatório revelou e corrigiu três bugs reais (preço de modelo ausente, falso positivo de login, comando malformado derrubando o run) e motivou a aprovação HITL por tarefa
 
 Itens menores: SQL injection explícita no playbook de demo (via HITL de
 payload); mais ferramentas nativas (form/header probe); exportação HTML/PDF;
-replay de run (`state.json`).
+replay de run (`state.json`); deduplicação determinística de achados quase
+idênticos no relatório final.
 
 ## Referências
 
-- Curso **AI-Driven Pentest** — Iran Macedo (AulasHack), CC BY 4.0: <https://github.com/ifmacedo/AI-Driven_Pentest>
-- [pentest-ai-agents](https://github.com/0xSteph/pentest-ai-agents) (0xSteph) — Findings DB, consciência de pegada e detection engineering (Fase 11)
+- [pentest-ai-agents](https://github.com/0xSteph/pentest-ai-agents) (0xSteph) — Findings DB, consciência de pegada e detection engineering
 - PentestGPT (V2: supervisor/executor + controller determinístico)
 - CAI framework — aliasrobotics (MIT)
 - OWASP Testing Guide / PTES (metodologia de fases)
