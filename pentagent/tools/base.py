@@ -36,13 +36,14 @@ from pentagent.tools.cloud import (
     cloud_s3_probe_cli, cloud_azure_blob_probe_cli, cloud_gcs_probe_cli,
 )
 from pentagent.tools.identity import cloud_aad_tenant_probe_cli
+from pentagent.tools.recon import bbot_run_cli
 from pentagent.tools.browser import browser_cli, browser_login_cli
 from pentagent.tools.burp_mcp import burp_mcp_cli
 
 NATIVE_TOOLS = {"http_probe", "dirfuzz", "http_request", "search_exploit",
                 "auth_login", "browser", "browser_login", "bin_hash",
                 "burp_mcp", "cloud_s3_probe", "cloud_azure_blob_probe",
-                "cloud_gcs_probe", "cloud_aad_tenant_probe"}
+                "cloud_gcs_probe", "cloud_aad_tenant_probe", "bbot_run"}
 # ferramentas tipadas resolvidas por ToolSpec (Fase 3)
 TYPED_TOOLS = set(TOOL_SPECS)
 MAX_OUTPUT_CHARS = 100_000
@@ -141,6 +142,8 @@ def run_native(tool: str, args: str, timeout: float = 30) -> ExecResult:
             out = cloud_gcs_probe_cli(args, timeout=timeout)
         elif tool == "cloud_aad_tenant_probe":
             out = cloud_aad_tenant_probe_cli(args, timeout=timeout)
+        elif tool == "bbot_run":
+            out = bbot_run_cli(args, timeout=timeout)
         else:
             out = f"[erro] ferramenta nativa desconhecida: {tool}"
         return ExecResult(0, out, time.time() - t0)
@@ -396,7 +399,13 @@ def dispatch(command: str, run_dir: Optional[Path] = None,
         return run_argv(argv, run_dir=run_dir, timeout=timeout)
     tool, rest = parse_tool_call(command)
     if tool in NATIVE_TOOLS:
-        return run_native(tool, rest, timeout=min(timeout, 60))
+        # Fase 19: bbot_run e um recon multi-fonte que legitimamente pode
+        # precisar de minutos (varios modulos/fontes); o teto generico de
+        # 60s (adequado para probes rapidos como http_probe/dirfuzz) o
+        # deixaria inutil. Ainda respeita o --timeout do operador (nao
+        # ultrapassa o que foi pedido), so eleva o TETO MAXIMO permitido.
+        native_cap = 600 if tool == "bbot_run" else 60
+        return run_native(tool, rest, timeout=min(timeout, native_cap))
     if tool in TYPED_TOOLS and tool not in NATIVE_TOOLS:
         # ferramenta tipada: preferir ARGV (shell=False); senao, comando canonico
         spec = get_spec(tool)

@@ -8,6 +8,29 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Recon multi-fonte via bbot (2026-10-22)**: nova ferramenta nativa
+  "bbot_run" - integra o bbot (OSINT: DNS passivo, certificados, subdomain
+  enum, modulos de terceiros como Shodan/IntelX/Censys).
+  - Segredos de terceiro (API keys de modulos) ficam na config do PROPRIO
+    bbot (~/.bbot/secrets.yml ou BBOT_MODULES_<NOME>_API_KEY) - o
+    LaboraCorvo nunca le, grava ou constroi essas chaves; nosso wrapper so
+    seleciona modulos/flags POR NOME.
+  - CAUTION por padrao no Guard (pentagent/safety/guard.py), independente
+    dos modulos escolhidos - decisao conservadora dado que o conjunto pode
+    variar de 100% passivo a bastante intrusivo.
+  - Ativos descobertos fora do escopo atual NUNCA sao testados
+    automaticamente - aparecem no relatorio como SUGESTAO para revisao
+    humana; qualquer comando subsequente contra eles continua bloqueado
+    pelo Guard/Scope de sempre, ate entrarem explicitamente na allowlist.
+  - Teto de timeout proprio (600s em vez do teto generico de 60s dos
+    demais nativos - dispatch()/base.py) - recon multi-modulo legitimamente
+    pode levar minutos; ainda respeita o --timeout do operador.
+  - Adicionado ao recon dos tipos de pentest web/infra/cloud/identity
+    (risk=caution, gate=True).
+  - Testes: tests/test_recon_bbot.py (26 casos - bbot nao esta instalado
+    neste sandbox, tudo mockado via subprocess/shutil.which).
+  - Suite completa: 1028 passed, ruff limpo.
+
 - **Cobertura identidade/AD - incremento inicial: recon anonimo de tenant
   Azure AD/Entra ID (2026-10-22)**: nova ferramenta nativa
   "cloud_aad_tenant_probe" - reconhecimento ANONIMO (sem credenciais) de

@@ -197,7 +197,7 @@ def test_tipo_identity_registrado():
     eng = PROFILES["identity"]
     assert eng.id == "identity"
     tools_usados = {t for item in eng.items for t in item.tools}
-    assert tools_usados == {"cloud_aad_tenant_probe"}
+    assert tools_usados == {"cloud_aad_tenant_probe", "bbot_run"}
 
 
 @pytest.mark.parametrize("alias", ["identity", "identidade", "ad", "aad",

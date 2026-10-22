@@ -185,6 +185,13 @@ class Engagement:
 # Helpers de construcao
 def _web() -> Engagement:
     it = [
+        ChecklistItem("WSTG-INFO-00", "recon",
+                      "Recon multi-fonte (OSINT) com bbot",
+                      "Enumerar subdominios/ativos publicos via bbot "
+                      "(DNS passivo, certificados, modulos de terceiros). "
+                      "Achados fora do escopo atual sao SUGESTAO, nunca "
+                      "testados automaticamente.",
+                      "INFO", ("bbot_run",), risk="caution", gate=True),
         ChecklistItem("WSTG-INFO-01", "recon",
                       "Reconhecimento passivo e vazamento de informacao",
                       "Buscar informacoes publicas, tecnologias e vazamentos do alvo.",
@@ -485,6 +492,13 @@ def _ai() -> Engagement:
 
 def _infra() -> Engagement:
     it = [
+        ChecklistItem("PTES-RECON-00", "recon",
+                      "Recon multi-fonte (OSINT) com bbot",
+                      "Enumerar subdominios/ativos publicos via bbot antes "
+                      "da descoberta ativa de hosts. Achados fora do "
+                      "escopo atual sao SUGESTAO, nunca testados "
+                      "automaticamente.",
+                      "RECON", ("bbot_run",), risk="caution", gate=True),
         ChecklistItem("PTES-RECON-01", "recon",
                       "Reconhecimento passivo de infraestrutura",
                       "Coletar DNS, ranges, WHOIS e servicos conhecidos.",
@@ -636,6 +650,13 @@ def _cloud() -> Engagement:
     deliberadamente fora desta fatia.
     """
     it = [
+        ChecklistItem("CLOUD-RECON-00", "recon",
+                      "Recon multi-fonte (OSINT) com bbot",
+                      "Enumerar ativos cloud publicamente referenciados "
+                      "(ex.: buckets/subdominios mencionados em certificados "
+                      "ou DNS) antes do inventario manual. Achados fora do "
+                      "escopo sao SUGESTAO, nunca testados automaticamente.",
+                      "RECON", ("bbot_run",), risk="caution", gate=True),
         ChecklistItem("CLOUD-RECON-01", "recon",
                       "Inventario de recursos cloud no escopo",
                       "Registrar buckets/containers/recursos autorizados "
@@ -690,6 +711,13 @@ def _identity() -> Engagement:
     Esses ficam para incrementos futuros, deliberadamente fora desta fatia.
     """
     it = [
+        ChecklistItem("IDENT-RECON-00", "recon",
+                      "Recon multi-fonte (OSINT) com bbot",
+                      "Enumerar e-mails/subdominios associados ao dominio "
+                      "via bbot (modulos de email/subdomain enum) antes do "
+                      "recon de tenant. Achados fora do escopo sao "
+                      "SUGESTAO, nunca testados automaticamente.",
+                      "AAD", ("bbot_run",), risk="caution", gate=True),
         ChecklistItem("IDENT-RECON-01", "recon",
                       "Reconhecimento de tenant Azure AD/Entra ID",
                       "Verificar se o dominio esta associado a um tenant "

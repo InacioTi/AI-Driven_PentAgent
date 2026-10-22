@@ -32,6 +32,7 @@ from pentagent.tools.cloud import (
     parse_cloud_gcs_probe,
 )
 from pentagent.tools.identity import parse_cloud_aad_tenant_probe
+from pentagent.tools.recon import parse_bbot_run
 
 
 class ToolValidationError(ValueError):
@@ -339,6 +340,16 @@ def _b_cloud_gcs_probe(p: Dict[str, Any]) -> str:
 def _b_cloud_aad_tenant_probe(p: Dict[str, Any]) -> str:
     """Monta 'cloud_aad_tenant_probe <dominio>'."""
     return f"cloud_aad_tenant_probe {p['domain']}"
+
+
+def _b_bbot_run(p: Dict[str, Any]) -> str:
+    """Monta 'bbot_run <target> [--flags F1,F2] [--modules M1,M2]'."""
+    cmd = f"bbot_run {p['target']}"
+    if p.get("flags"):
+        cmd += f" --flags {p['flags']}"
+    if p.get("modules"):
+        cmd += f" --modules {p['modules']}"
+    return cmd
 
 
 def parse_auth_login(text: str) -> Dict[str, Any]:
@@ -1003,6 +1014,39 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
         postconditions=("dict {domain, tenant_exists, tenant_id, "
                         "namespace_type, federation_brand, cloud_instance}"),
     ),
+    "bbot_run": ToolSpec(
+        name="bbot_run",
+        summary=("Recon multi-fonte via bbot (OSINT: DNS passivo, "
+                 "certificados, subdomain enum e modulos de terceiros como "
+                 "Shodan/IntelX/Censys - API keys configuradas no PROPRIO "
+                 "bbot, nunca no PentAgent). CAUTION - modulos ativos "
+                 "variam de 100% passivo a bastante intrusivo; exige "
+                 "revisao humana por padrao. Ativos descobertos fora do "
+                 "escopo sao SUGESTAO, nunca testados automaticamente."),
+        risk="caution",
+        noise="moderate",
+        params=[
+            ParamSpec("target", "str", pattern=r"^[A-Za-z0-9_.:\-/]+$",
+                      help="dominio, host, IP ou CIDR alvo"),
+            ParamSpec("flags", "str", required=False, default="",
+                      pattern=r"^[a-z0-9,\-]*$",
+                      help="flags/presets do bbot, separados por virgula "
+                           "(ex: subdomain-enum,passive)"),
+            ParamSpec("modules", "str", required=False, default="",
+                      pattern=r"^[a-z0-9_,\-]*$",
+                      help="modulos especificos do bbot, separados por "
+                           "virgula (ex: shodan,intelx) - API keys ficam "
+                           "na config do bbot, nunca aqui"),
+        ],
+        build=_b_bbot_run,
+        parse=parse_bbot_run,
+        example=('{"tool":"bbot_run","params":{"target":"ALVO.com",'
+                 '"flags":"subdomain-enum,passive"}}'),
+        preconditions="target no escopo (allowlist); bbot instalado no PATH",
+        postconditions=("dict {target, raw_event_count, by_type, "
+                        "exit_code_warning}; ativos novos NAO entram no "
+                        "escopo automaticamente"),
+    ),
     "browser": ToolSpec(
         name="browser",
         summary=("Renderiza SPAs (React/FastAPI): backend opcional Playwright "
@@ -1310,6 +1354,8 @@ TOOL_ALIASES = {
     "entra": "cloud_aad_tenant_probe",
     "azuread": "cloud_aad_tenant_probe",
     "tenant_probe": "cloud_aad_tenant_probe",
+    "bbot_run": "bbot_run",
+    "bbot": "bbot_run",
     "browser": "browser",
     "render": "browser",
     "browser_login": "browser_login",

@@ -199,7 +199,8 @@ def test_tipo_cloud_registrado_com_storage_dos_3_provedores():
     assert eng.id == "cloud"
     tools_usados = {t for item in eng.items for t in item.tools}
     assert tools_usados == {
-        "cloud_s3_probe", "cloud_azure_blob_probe", "cloud_gcs_probe"}
+        "cloud_s3_probe", "cloud_azure_blob_probe", "cloud_gcs_probe",
+        "bbot_run"}
 
 
 @pytest.mark.parametrize("alias", ["cloud", "aws", "s3", "nuvem", "AWS", " Cloud "])
@@ -388,7 +389,8 @@ def test_tipo_cloud_cobre_s3_azure_gcs():
     eng = PROFILES["cloud"]
     tools_usados = {t for item in eng.items for t in item.tools}
     assert tools_usados == {
-        "cloud_s3_probe", "cloud_azure_blob_probe", "cloud_gcs_probe"}
+        "cloud_s3_probe", "cloud_azure_blob_probe", "cloud_gcs_probe",
+        "bbot_run"}
 
 
 @pytest.mark.parametrize("alias", ["azure", "gcp", "gcs"])

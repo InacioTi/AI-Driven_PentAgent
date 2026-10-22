@@ -58,6 +58,7 @@ _CAUTION_PATTERNS = [
     r"\b--script\s*=?\s*\S*(exploit|brute|auth|vuln)",
     r"\bunicornscan\b",
     r"\bnikto\b",
+    r"\bbbot_run\b",  # recon multi-fonte: modulos ativos variam, exige revisao
     r"\bauth_login\b",
     r"\bbrowser_login\b",                                  # submissao de credenciais
     # Fase 14 / P4.3: MCP do Burp - apenas as acoes que ENVIAM trafego novo sao

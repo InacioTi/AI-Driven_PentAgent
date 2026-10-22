@@ -3,7 +3,7 @@
 *Pentest autônomo guiado por IA, com controlador determinístico, escopo obrigatório, classificação de risco e aprovação humana — **a IA nunca é a autoridade.***
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-1002%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-1028%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -413,6 +413,7 @@ mesclagem, garantindo unicidade mesmo com deduplicação entre lotes de síntese
 | `cloud_azure_blob_probe` | nativa (httpx, REST) | SAFE | enumeração **anônima** de container Azure Blob Storage público (sem SDK) |
 | `cloud_gcs_probe` | nativa (httpx, REST) | SAFE | enumeração **anônima** de bucket GCP Cloud Storage público (API XML compatível com S3, sem SDK) |
 | `cloud_aad_tenant_probe` | nativa (httpx, REST) | SAFE | reconhecimento **anônimo** de tenant Azure AD/Entra ID a partir de um domínio (existência, tenant_id, federação) |
+| `bbot_run` | nativa (shell: binário `bbot`) | CAUTION | recon multi-fonte (OSINT) via **bbot** — DNS passivo, certificados, subdomain enum, módulos de terceiros (Shodan/IntelX/Censys etc.) |
 
 > `dirsearch`/`feroxbuster` exigem o binário no `PATH`; as wordlists externas são
 > resolvidas por `PENTAGENT_WORDLISTS_DIR` (nome) ou caminho direto. Detalhes em
@@ -436,6 +437,16 @@ mesclagem, garantindo unicidade mesmo com deduplicação entre lotes de síntese
 > sem testar nenhum usuário/credencial específico. Enumeração de usuários,
 > AD on-prem via LDAP e análise de políticas IAM ainda **não** estão
 > cobertos — próximos incrementos.
+>
+> `bbot_run` integra o [bbot](https://github.com/blacklanternsecurity/bbot)
+> (requer o binário no `PATH`: `pipx install bbot`) e aparece no recon de
+> `web`/`infra`/`cloud`/`identity`. **Segredos de terceiro** (API keys de
+> Shodan/IntelX/etc.) ficam na config do **próprio bbot**
+> (`~/.bbot/secrets.yml` ou `BBOT_MODULES_<NOME>_API_KEY`) — o LaboraCorvo
+> nunca lê, grava ou loga essas chaves, e nunca adiciona ativos descobertos
+> ao escopo automaticamente: eles aparecem no relatório como **sugestão**
+> para revisão humana, e qualquer comando subsequente contra eles continua
+> bloqueado pelo Guard até entrarem explicitamente na allowlist (`--scope`).
 
 O catálogo é injetado no prompt do Executor a cada passo — em Windows, `nmap -Pn -sT` é recomendado (SYN scan precisa de Npcap/admin).
 
