@@ -268,6 +268,50 @@ def _web() -> Engagement:
                       "Validacao de regras de negocio",
                       "Testar limites e abuso de fluxos de negocio.",
                       "BUSL", ("http_request",)),
+        ChecklistItem("WSTG-CONF-02", "enumerate",
+                      "Cabecalhos de seguranca HTTP",
+                      "Verificar HSTS, CSP, X-Frame-Options, X-Content-Type-"
+                      "Options e outros cabecalhos de seguranca ausentes.",
+                      "CONF", ("http_probe",)),
+        ChecklistItem("WSTG-CONF-07", "enumerate",
+                      "Manipulacao de extensao de arquivo",
+                      "Testar extensoes alternativas (.bak/.old/.~) que "
+                      "possam expor codigo-fonte ou dados sensiveis.",
+                      "CONF", ("dirfuzz",)),
+        ChecklistItem("WSTG-ATHZ-02", "test",
+                      "Escalonamento de privilegio (vertical/horizontal)",
+                      "Testar acesso a recursos de outro usuario ou de um "
+                      "papel mais privilegiado trocando identificadores.",
+                      "ATHZ", ("http_request",), risk="caution", gate=True),
+        ChecklistItem("WSTG-ATHZ-03", "test",
+                      "Bypass de autorizacao via metodo HTTP",
+                      "Testar se trocar o verbo HTTP (GET/POST/PUT/DELETE) "
+                      "contorna uma regra de autorizacao.",
+                      "ATHZ", ("http_request",), risk="caution"),
+        ChecklistItem("WSTG-SESS-02", "test",
+                      "CSRF (Cross-Site Request Forgery)",
+                      "Testar ausencia de token anti-CSRF em acoes que "
+                      "alteram estado.",
+                      "SESS", ("http_request",), risk="caution"),
+        ChecklistItem("WSTG-SESS-04", "test",
+                      "Expiracao/timeout de sessao",
+                      "Verificar se a sessao expira apos inatividade e se "
+                      "o logout invalida o cookie no servidor.",
+                      "SESS", ("http_request",)),
+        ChecklistItem("WSTG-INPV-02", "test",
+                      "HTML Injection",
+                      "Testar injecao de marcacao HTML refletida/armazenada.",
+                      "INPV", ("http_request",), risk="caution"),
+        ChecklistItem("WSTG-INPV-03", "test",
+                      "HTTP Parameter Pollution",
+                      "Testar duplicacao de parametros para contornar "
+                      "validacao ou logica de negocio.",
+                      "INPV", ("http_request",), risk="caution"),
+        ChecklistItem("WSTG-INPV-04", "test",
+                      "Injecao de comando de SO",
+                      "Testar injecao de comandos via parametros que "
+                      "alimentam chamadas de sistema no backend.",
+                      "INPV", ("http_request",), risk="caution", gate=True),
         ChecklistItem("WSTG-CLNT-01", "test",
                       "XSS baseado em DOM",
                       "Testar manipulacao de DOM via entrada do usuario.",
@@ -340,6 +384,11 @@ def _api() -> Engagement:
                       "Consumo inseguro de APIs de terceiros",
                       "Avaliar confianca em respostas de terceiros (API10).",
                       "API10", ("http_request",)),
+        ChecklistItem("API-CONF-01", "enumerate",
+                      "Versionamento inseguro (API antiga exposta)",
+                      "Procurar versoes antigas da API (/v1, /v2-deprecated) "
+                      "ainda acessiveis sem as mitigacoes atuais.",
+                      "API9", ("dirfuzz",)),
         ChecklistItem("API-EXPL-01", "exploit",
                       "Explorar BOLA/BFLA confirmados (POC)",
                       "Explorar autorizacao quebrada e capturar prova.",
@@ -543,6 +592,21 @@ def _infra() -> Engagement:
                       "Sistemas/servicos fora de suporte (EOL)",
                       "Identificar software EOL/sem patch.",
                       "CIS", ("nmap_scan",)),
+        ChecklistItem("CIS-DNS-01", "test",
+                      "Transferencia de zona DNS (AXFR)",
+                      "Testar se o servidor DNS autoritativo permite "
+                      "transferencia de zona para qualquer requisitante.",
+                      "CIS", ("cmd",), risk="caution"),
+        ChecklistItem("CIS-SNMP-01", "test",
+                      "Community strings SNMP padrao",
+                      "Testar community strings padrao (public/private) em "
+                      "servicos SNMP expostos.",
+                      "CIS", ("cmd",), risk="caution"),
+        ChecklistItem("CIS-SSH-01", "enumerate",
+                      "Configuracao de SSH (algoritmos/versao)",
+                      "Identificar versao do SSH e algoritmos fracos "
+                      "(ciphers/kex/MACs legados) oferecidos.",
+                      "CIS", ("nmap_scan",)),
         ChecklistItem("INFRA-EXPL-01", "exploit",
                       "Explorar vulnerabilidades confirmadas (POC)",
                       "Explorar falhas confirmadas e capturar prova.",
@@ -677,6 +741,12 @@ def _cloud() -> Engagement:
                       "Verificar se o bucket concede list a \"allUsers\" "
                       "(IAM publico mal configurado).",
                       "GCS", ("cloud_gcs_probe",)),
+        ChecklistItem("CLOUD-ENUM-04", "test",
+                      "Metadados de instancia expostos (IMDS/SSRF)",
+                      "Testar se uma vulnerabilidade de SSRF na aplicacao "
+                      "alcanca o servico de metadados da instancia "
+                      "(169.254.169.254) e vaza credenciais temporarias.",
+                      "IMDS", ("http_request",), risk="caution", gate=True),
         ChecklistItem("CLOUD-VERIF-01", "verify",
                       "Revalidar achados de exposicao publica",
                       "Confirmar a exposicao encontrada e documentar os "

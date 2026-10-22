@@ -8,6 +8,27 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Checklists mais completos - web/api/infra/cloud (2026-10-22)**:
+  segunda parte do pedido do usuario ("deixar web/api/infra/cloud mais
+  completo"). Todos os itens novos usam ferramentas JA existentes -
+  nenhuma ferramenta nova foi criada so para isto.
+  - web (+9 WSTG): cabecalhos de seguranca (WSTG-CONF-02), manipulacao de
+    extensao de arquivo (WSTG-CONF-07), escalonamento de privilegio
+    (WSTG-ATHZ-02), bypass via metodo HTTP (WSTG-ATHZ-03), CSRF
+    (WSTG-SESS-02), timeout de sessao (WSTG-SESS-04), HTML Injection
+    (WSTG-INPV-02), HTTP Parameter Pollution (WSTG-INPV-03), injecao de
+    comando de SO (WSTG-INPV-04).
+  - api (+1): versionamento inseguro / API antiga exposta (API-CONF-01).
+  - infra (+3 CIS): transferencia de zona DNS/AXFR (CIS-DNS-01), community
+    strings SNMP padrao (CIS-SNMP-01), configuracao de SSH (CIS-SSH-01).
+  - cloud (+1): metadados de instancia expostos via SSRF/IMDS
+    (CLOUD-ENUM-04, caution+gate).
+  - Catalogo agora tem 115 itens de checklist unicos (era ~101) cobrindo
+    8 tipos de pentest.
+  - Testes: tests/test_checklists_expandidos.py (17 casos) - garante IDs
+    unicos no catalogo inteiro e que toda ferramenta referenciada existe.
+  - Suite completa: 1045 passed, ruff limpo.
+
 - **Recon multi-fonte via bbot (2026-10-22)**: nova ferramenta nativa
   "bbot_run" - integra o bbot (OSINT: DNS passivo, certificados, subdomain
   enum, modulos de terceiros como Shodan/IntelX/Censys).
