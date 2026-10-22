@@ -3,7 +3,7 @@
 *Pentest autônomo guiado por IA, com controlador determinístico, escopo obrigatório, classificação de risco e aprovação humana — **a IA nunca é a autoridade.***
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-974%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-1002%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -412,6 +412,7 @@ mesclagem, garantindo unicidade mesmo com deduplicação entre lotes de síntese
 | `cloud_s3_probe` | nativa (boto3, anônimo) | SAFE | enumeração **anônima** (sem credenciais AWS) de bucket S3 público (`list_objects_v2`) |
 | `cloud_azure_blob_probe` | nativa (httpx, REST) | SAFE | enumeração **anônima** de container Azure Blob Storage público (sem SDK) |
 | `cloud_gcs_probe` | nativa (httpx, REST) | SAFE | enumeração **anônima** de bucket GCP Cloud Storage público (API XML compatível com S3, sem SDK) |
+| `cloud_aad_tenant_probe` | nativa (httpx, REST) | SAFE | reconhecimento **anônimo** de tenant Azure AD/Entra ID a partir de um domínio (existência, tenant_id, federação) |
 
 > `dirsearch`/`feroxbuster` exigem o binário no `PATH`; as wordlists externas são
 > resolvidas por `PENTAGENT_WORDLISTS_DIR` (nome) ou caminho direto. Detalhes em
@@ -424,11 +425,17 @@ mesclagem, garantindo unicidade mesmo com deduplicação entre lotes de síntese
 > `cloud_s3_probe`/`cloud_azure_blob_probe`/`cloud_gcs_probe` cobrem **cobertura
 > cloud** (tipo de pentest `cloud`, aliases `aws`/`azure`/`gcp`/`gcs`/`s3`/`nuvem`):
 > enumeração anônima de armazenamento de objetos publicamente exposto nos 3
-> provedores. Identidade/AD (Entra ID, IAM, AD on-prem) e qualquer recurso que
-> exija credenciais (mesmo de leitura) ainda **não** estão cobertos — próximo
-> incremento. O recurso (bucket, ou `account/container` no caso do Azure) é o
+> provedores. O recurso (bucket, ou `account/container` no caso do Azure) é o
 > alvo e precisa estar na allowlist de escopo (`--scope`), mesmo quando o nome
 > não tem formato de domínio (ex.: `meu-bucket-prod`).
+>
+> `cloud_aad_tenant_probe` é o primeiro incremento de **cobertura
+> identidade/AD** (tipo de pentest `identity`, aliases
+> `ad`/`aad`/`entra`/`iam`/`identidade`): reconhecimento anônimo de tenant
+> Azure AD/Entra ID (existe? tenant_id? é federado com AD on-prem via ADFS?)
+> sem testar nenhum usuário/credencial específico. Enumeração de usuários,
+> AD on-prem via LDAP e análise de políticas IAM ainda **não** estão
+> cobertos — próximos incrementos.
 
 O catálogo é injetado no prompt do Executor a cada passo — em Windows, `nmap -Pn -sT` é recomendado (SYN scan precisa de Npcap/admin).
 

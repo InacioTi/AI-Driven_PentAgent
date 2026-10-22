@@ -8,6 +8,30 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Cobertura identidade/AD - incremento inicial: recon anonimo de tenant
+  Azure AD/Entra ID (2026-10-22)**: nova ferramenta nativa
+  "cloud_aad_tenant_probe" - reconhecimento ANONIMO (sem credenciais) de
+  tenant Azure AD a partir de um dominio, usando dois endpoints publicos
+  da propria Microsoft (openid-configuration + userrealm). Revela se o
+  dominio tem tenant Azure AD, o tenant_id e se e federado (ADFS/AD
+  on-prem) - NAO testa nenhum usuario/credencial especifico. SAFE.
+  - Novo tipo de pentest "identity" (aliases ad/aad/entra/iam/identidade)
+    com checklist dedicado.
+  - Escopo: o dominio ja tem formato de dominio, entao a extracao
+    GENERICA de hosts do Scope ja cobre - diferente do bucket/container
+    (cloud_s3_probe/cloud_azure_blob_probe), nao precisou de caso especial
+    em scope.py.
+  - Cobertura desta fase: so recon de tenant. Enumeracao de usuarios
+    especificos (GetCredentialType), AD on-prem via LDAP (exige alcance de
+    rede ao DC - normalmente so na rede do cliente) e analise de politicas
+    IAM (exige credenciais) ficam para incrementos futuros -
+    deliberadamente fora desta fatia.
+  - Testes: tests/test_identity_aad_probe.py (28 casos, mockados - httpx
+    simulado, sem rede). Validacao end-to-end nao pode ser executada neste
+    sandbox (proxy de saida bloqueia login.microsoftonline.com, mesma
+    restricao geral ja observada com amazonaws.com/google.com) -
+    recomendado rodar localmente.
+
 - **Cobertura cloud - enumeracao anonima de storage AWS/Azure/GCP
   (2026-10-21)**: tres ferramentas nativas ANONIMAS (sem credenciais) e
   SAFE (somente leitura):

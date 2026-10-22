@@ -31,6 +31,7 @@ from pentagent.tools.cloud import (
     parse_cloud_s3_probe, parse_cloud_azure_blob_probe,
     parse_cloud_gcs_probe,
 )
+from pentagent.tools.identity import parse_cloud_aad_tenant_probe
 
 
 class ToolValidationError(ValueError):
@@ -333,6 +334,11 @@ def _b_cloud_gcs_probe(p: Dict[str, Any]) -> str:
     if p.get("max_keys"):
         cmd += f" --max-keys {p['max_keys']}"
     return cmd
+
+
+def _b_cloud_aad_tenant_probe(p: Dict[str, Any]) -> str:
+    """Monta 'cloud_aad_tenant_probe <dominio>'."""
+    return f"cloud_aad_tenant_probe {p['domain']}"
 
 
 def parse_auth_login(text: str) -> Dict[str, Any]:
@@ -977,6 +983,26 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
         postconditions=("dict {bucket, public, object_count, objects, "
                         "error}"),
     ),
+    "cloud_aad_tenant_probe": ToolSpec(
+        name="cloud_aad_tenant_probe",
+        summary=("Reconhecimento ANONIMO (sem credenciais) de tenant Azure "
+                 "AD/Entra ID a partir de um dominio: existencia do tenant, "
+                 "tenant_id e se e federado (ADFS/AD on-prem). NAO testa "
+                 "usuarios/credenciais especificos. SAFE."),
+        risk="safe",
+        noise="quiet",
+        params=[
+            ParamSpec("domain", "str",
+                      pattern=r"^[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,24}$",
+                      help="dominio do tenant (ex: contoso.com)"),
+        ],
+        build=_b_cloud_aad_tenant_probe,
+        parse=parse_cloud_aad_tenant_probe,
+        example='{"tool":"cloud_aad_tenant_probe","params":{"domain":"ALVO.com"}}',
+        preconditions="dominio no escopo (allowlist)",
+        postconditions=("dict {domain, tenant_exists, tenant_id, "
+                        "namespace_type, federation_brand, cloud_instance}"),
+    ),
     "browser": ToolSpec(
         name="browser",
         summary=("Renderiza SPAs (React/FastAPI): backend opcional Playwright "
@@ -1278,6 +1304,12 @@ TOOL_ALIASES = {
     "gcs_probe": "cloud_gcs_probe",
     "gcs": "cloud_gcs_probe",
     "gcp": "cloud_gcs_probe",
+    "cloud_aad_tenant_probe": "cloud_aad_tenant_probe",
+    "aad_tenant_probe": "cloud_aad_tenant_probe",
+    "aad": "cloud_aad_tenant_probe",
+    "entra": "cloud_aad_tenant_probe",
+    "azuread": "cloud_aad_tenant_probe",
+    "tenant_probe": "cloud_aad_tenant_probe",
     "browser": "browser",
     "render": "browser",
     "browser_login": "browser_login",

@@ -68,6 +68,12 @@ ALIASES: Dict[str, str] = {
     "azure": "cloud",
     "gcp": "cloud",
     "gcs": "cloud",
+    "identity": "identity",
+    "identidade": "identity",
+    "ad": "identity",
+    "aad": "identity",
+    "entra": "identity",
+    "iam": "identity",
 }
 
 
@@ -670,9 +676,50 @@ def _cloud() -> Engagement:
     )
 
 
+def _identity() -> Engagement:
+    """Fase 18: cobertura de IDENTIDADE/AD - primeiro incremento (recon
+    anonimo de tenant Azure AD/Entra ID).
+
+    IMPORTANTE (honestidade de escopo): cobre so reconhecimento ANONIMO de
+    tenant (existencia, tenant_id, se e federado). NAO cobertos ainda:
+      - Enumeracao de usuarios especificos (mais invasivo, precisa de
+        classificacao de risco propria);
+      - AD on-prem via LDAP (exige alcance de rede ao controlador de
+        dominio - normalmente so na rede do cliente);
+      - Analise de politicas IAM (AWS/Azure/GCP) - exige credenciais.
+    Esses ficam para incrementos futuros, deliberadamente fora desta fatia.
+    """
+    it = [
+        ChecklistItem("IDENT-RECON-01", "recon",
+                      "Reconhecimento de tenant Azure AD/Entra ID",
+                      "Verificar se o dominio esta associado a um tenant "
+                      "Azure AD, obter tenant_id e tipo (Managed/Federated) "
+                      "sem credenciais nem testar usuarios especificos.",
+                      "AAD", ("cloud_aad_tenant_probe",)),
+        ChecklistItem("IDENT-VERIF-01", "verify",
+                      "Revalidar achados de reconhecimento de tenant",
+                      "Confirmar os metadados do tenant encontrados e "
+                      "documentar como evidencia.",
+                      "VERIF", ("cloud_aad_tenant_probe",)),
+    ]
+    return Engagement(
+        id="identity",
+        name="Pentest de Identidade/AD (recon de tenant - incremento inicial)",
+        standard="Tecnicas de recon publico (nao-oficial) - MITRE ATT&CK "
+                 "T1589/T1590 (cobertura parcial)",
+        description="Identidade e diretorio. Cobertura atual: reconhecimento "
+                    "ANONIMO de tenant Azure AD/Entra ID a partir de um "
+                    "dominio (existencia, tenant_id, federacao). Enumeracao "
+                    "de usuarios, AD on-prem (LDAP) e analise de politicas "
+                    "IAM ainda NAO estao cobertos - roadmap de proximos "
+                    "incrementos.",
+        items=it,
+    )
+
+
 PROFILES: Dict[str, Engagement] = {
     e.id: e for e in (_web(), _api(), _mobile(), _ai(), _infra(), _binary(),
-                      _cloud())
+                      _cloud(), _identity())
 }
 
 
