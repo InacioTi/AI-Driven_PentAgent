@@ -3,7 +3,7 @@
 *Pentest autônomo guiado por IA, com controlador determinístico, escopo obrigatório, classificação de risco e aprovação humana — **a IA nunca é a autoridade.***
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-1045%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-1072%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -447,6 +447,8 @@ mesclagem, garantindo unicidade mesmo com deduplicação entre lotes de síntese
 > ao escopo automaticamente: eles aparecem no relatório como **sugestão**
 > para revisão humana, e qualquer comando subsequente contra eles continua
 > bloqueado pelo Guard até entrarem explicitamente na allowlist (`--scope`).
+
+> `search_exploit` consulta a base de conhecimento de exploração offline (`pentagent/knowledge/data/exploits.jsonl`, BM25 puro-Python, sem GPU/internet), hoje com **41 técnicas** mapeadas para MITRE ATT&CK — cobrindo desde classes classicas (SQLi, XSS, IDOR, SSRF) até CSRF, HTTP Parameter Pollution, SSTI, XXE, deserialização insegura, JWT (alg=none/kid), mass assignment, rate limiting, GraphQL introspection, upload irrestrito, clickjacking, LDAP/NoSQL injection, subdomain takeover, AXFR/SNMP/SSH mal configurados e a cadeia SSRF→IMDS→roubo de credenciais cloud (`EXP-CLOUD-IMDS-SSRF`, técnica T1552.005). Extensível com corpus próprio via `PENTAGENT_RAG_PATH`.
 
 O catálogo é injetado no prompt do Executor a cada passo — em Windows, `nmap -Pn -sT` é recomendado (SYN scan precisa de Npcap/admin).
 

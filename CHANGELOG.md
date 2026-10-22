@@ -8,6 +8,43 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Base de conhecimento de exploracao ampliada (2026-10-22)**:
+  terceira e ultima parte do pedido do usuario ("alimentar isso com
+  exploracoes"). Expande `pentagent/knowledge/data/exploits.jsonl`
+  (BM25 offline, usado pela ferramenta `search_exploit`) de 17 para
+  41 documentos, todos mapeados para MITRE ATT&CK e citando
+  OWASP WSTG/CWE/CIS como fonte.
+  - Novas classes cobertas: CSRF, escalonamento de privilegio vertical/
+    horizontal, expiracao de sessao ausente, HTML Injection, HTTP
+    Parameter Pollution, injecao de comando de SO, SSTI, XXE,
+    deserializacao insegura, JWT (alg=none/chave fraca/kid injection),
+    mass assignment/BOPLA, ausencia de rate limiting, introspeccao
+    GraphQL exposta, upload de arquivo irrestrito, clickjacking,
+    injecao LDAP, injecao NoSQL, subdomain takeover, transferencia de
+    zona DNS (AXFR), community string SNMP padrao, configuracao fraca
+    de SSH.
+  - Duas entradas fecham o ciclo com incrementos anteriores desta
+    sessao: `EXP-CLOUD-IMDS-SSRF` (SSRF ate metadados de instancia
+    cloud -> roubo de credenciais; tecnica T1552.005, a tecnica MITRE
+    especifica para Cloud Instance Metadata API, ligada ao item de
+    checklist `CLOUD-ENUM-04`) e `EXP-CLOUD-STORAGE-PIVOT` (pivot a
+    partir de bucket/container publico para acesso mais amplo a conta
+    cloud, ligada a `cloud_s3_probe`/`cloud_azure_blob_probe`/
+    `cloud_gcs_probe`) e `EXP-OSINT-MULTISOURCE-RECON` (recon passivo
+    multi-fonte, ligada ao `bbot_run`, reforcando textualmente a
+    politica de nunca auto-testar ativo descoberto fora do escopo).
+  - Todas as entradas seguem o estilo/profundidade das 17 originais:
+    resumo tecnico conciso + deteccao + impacto, sem payload pronto
+    para copiar/colar - uma base de conhecimento tecnico, nao um
+    gerador de exploit.
+  - Testes: tests/test_rag_mitre.py (+27 casos) - corpus >= 41 docs,
+    cada nova entrada e encontrada por `rag.search()` com uma query
+    tematica, e tem `source`/`technique` MITRE preenchidos.
+  - Suite completa: 1072 passed, ruff limpo.
+  - Com este incremento, as tres frentes do pedido original do usuario
+    ("alimentar com exploracoes" + "web/api/infra/cloud mais completo"
+    + "melhorar recon com bbot") estao concluidas.
+
 - **Checklists mais completos - web/api/infra/cloud (2026-10-22)**:
   segunda parte do pedido do usuario ("deixar web/api/infra/cloud mais
   completo"). Todos os itens novos usam ferramentas JA existentes -

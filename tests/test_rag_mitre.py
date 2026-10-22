@@ -88,6 +88,75 @@ def test_cite_inclui_fonte_e_mitre():
     assert "fonte:" in txt and "MITRE:" in txt
 
 
+
+def test_corpus_tem_pelo_menos_41_documentos_fase20():
+    """Fase 20: corpus de exploracao foi ampliado (17 -> 41+ docs)."""
+    docs = rag.load_docs()
+    assert len(docs) >= 41
+
+
+@pytest.mark.parametrize("query,expected_id", [
+    ("csrf token anti forgery", "EXP-CSRF"),
+    ("escalonamento de privilegio vertical horizontal", "EXP-PRIV-ESC-WEB"),
+    ("ausencia de expiracao de sessao apos logout", "EXP-SESSION-TIMEOUT"),
+    ("html injection sem execucao de script", "EXP-HTML-INJECTION"),
+    ("http parameter pollution parametro duplicado", "EXP-HTTP-PARAM-POLLUTION"),
+    ("injecao de comando de sistema operacional shell", "EXP-OS-COMMAND-INJECTION"),
+    ("server side template injection jinja2 twig", "EXP-SSTI"),
+    ("xml external entity xxe billion laughs", "EXP-XXE"),
+    ("deserializacao insegura gadgets rce", "EXP-INSECURE-DESERIALIZATION"),
+    ("jwt alg none chave fraca kid injection", "EXP-JWT-WEAKNESS"),
+    ("mass assignment bopla propriedade nao autorizada", "EXP-MASS-ASSIGNMENT"),
+    ("rate limiting ausente brute force otp", "EXP-RATE-LIMIT-ABUSE"),
+    ("graphql introspeccao schema exposto", "EXP-GRAPHQL-INTROSPECTION"),
+    ("upload de arquivo webshell irrestrito", "EXP-UNRESTRICTED-UPLOAD"),
+    ("clickjacking iframe x-frame-options", "EXP-CLICKJACKING"),
+    ("injecao ldap filtro diretorio", "EXP-LDAP-INJECTION"),
+    ("injecao nosql mongodb where", "EXP-NOSQL-INJECTION"),
+    ("subdomain takeover cname desprovisionado", "EXP-SUBDOMAIN-TAKEOVER"),
+    ("transferencia de zona dns axfr", "EXP-DNS-ZONE-TRANSFER"),
+    ("snmp community string padrao public private", "EXP-SNMP-DEFAULT-COMMUNITY"),
+    ("ssh cifras legadas algoritmos fracos", "EXP-SSH-WEAK-CONFIG"),
+    ("ssrf metadados de instancia cloud imds credenciais", "EXP-CLOUD-IMDS-SSRF"),
+    ("pivot a partir de storage cloud publico bucket", "EXP-CLOUD-STORAGE-PIVOT"),
+    ("recon osint multi-fonte bbot subdominio esquecido", "EXP-OSINT-MULTISOURCE-RECON"),
+])
+def test_search_encontra_novas_entradas_fase20(query, expected_id):
+    res = rag.search(query, k=5)
+    assert any(r["id"] == expected_id for r in res), (
+        f"esperava {expected_id} no top-5 para '{query}', veio "
+        f"{[r['id'] for r in res]}"
+    )
+
+
+def test_novas_entradas_tem_fonte_e_tecnica_mitre_fase20():
+    novos_ids = {
+        "EXP-CSRF", "EXP-PRIV-ESC-WEB", "EXP-SESSION-TIMEOUT",
+        "EXP-HTML-INJECTION", "EXP-HTTP-PARAM-POLLUTION",
+        "EXP-OS-COMMAND-INJECTION", "EXP-SSTI", "EXP-XXE",
+        "EXP-INSECURE-DESERIALIZATION", "EXP-JWT-WEAKNESS",
+        "EXP-MASS-ASSIGNMENT", "EXP-RATE-LIMIT-ABUSE",
+        "EXP-GRAPHQL-INTROSPECTION", "EXP-UNRESTRICTED-UPLOAD",
+        "EXP-CLICKJACKING", "EXP-LDAP-INJECTION", "EXP-NOSQL-INJECTION",
+        "EXP-SUBDOMAIN-TAKEOVER", "EXP-DNS-ZONE-TRANSFER",
+        "EXP-SNMP-DEFAULT-COMMUNITY", "EXP-SSH-WEAK-CONFIG",
+        "EXP-CLOUD-IMDS-SSRF", "EXP-CLOUD-STORAGE-PIVOT",
+        "EXP-OSINT-MULTISOURCE-RECON",
+    }
+    docs = {d.id: d for d in rag.load_docs()}
+    assert novos_ids <= set(docs.keys())
+    for doc_id in novos_ids:
+        d = docs[doc_id]
+        assert d.source, f"{doc_id} sem fonte"
+        assert d.technique.get("id"), f"{doc_id} sem tecnica ATT&CK"
+
+
+def test_cloud_imds_mapeado_para_tecnica_especifica_fase20():
+    docs = {d.id: d for d in rag.load_docs()}
+    assert docs["EXP-CLOUD-IMDS-SSRF"].technique["id"] == "T1552.005"
+    assert docs["EXP-CLOUD-STORAGE-PIVOT"].technique["id"] == "T1619"
+
+
 def test_rag_path_extra(monkeypatch, tmp_path):
     extra = tmp_path / "extra.jsonl"
     extra.write_text(json.dumps({
