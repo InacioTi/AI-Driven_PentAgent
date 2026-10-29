@@ -707,10 +707,12 @@ def _cloud() -> Engagement:
     do Azure), nao um host de rede tradicional; o escopo e obrigatorio do
     mesmo jeito (ver pentagent.safety.scope.CLOUD_RESOURCE_TOOLS).
 
-    IMPORTANTE (honestidade de escopo): este checklist cobre so ENUMERACAO
-    ANONIMA de armazenamento de objetos (S3/Blob/GCS). Identidade/AD (Entra
-    ID, IAM, AD on-prem) e qualquer recurso que exija credenciais (mesmo de
-    leitura) NAO estao cobertos aqui - ficam para incrementos futuros,
+    IMPORTANTE (honestidade de escopo): este checklist cobre ENUMERACAO
+    ANONIMA de armazenamento de objetos (S3/Blob/GCS) + analise ESTATICA
+    de documento de politica IAM local fornecido pelo operador (Fase 21 -
+    sem chamada de API/credencial). Identidade/AD (Entra ID, AD on-prem) e
+    qualquer recurso que exija CHAMADA de API de nuvem (mesmo so-leitura)
+    NAO estao cobertos aqui - ficam para incrementos futuros,
     deliberadamente fora desta fatia.
     """
     it = [
@@ -747,12 +749,21 @@ def _cloud() -> Engagement:
                       "alcanca o servico de metadados da instancia "
                       "(169.254.169.254) e vaza credenciais temporarias.",
                       "IMDS", ("http_request",), risk="caution", gate=True),
+        ChecklistItem("CLOUD-IAM-01", "enumerate",
+                      "Analise estatica de politica IAM (AWS)",
+                      "Analisar heuristicamente um documento de politica "
+                      "IAM LOCAL fornecido pelo operador (exportado do "
+                      "console/Terraform/CloudFormation): admin efetivo, "
+                      "privilege escalation conhecido, wildcard de "
+                      "servico, Principal publico, NotAction/NotResource. "
+                      "Nenhuma chamada de API/credencial de nuvem.",
+                      "IAM", ("cloud_iam_policy_lint",)),
         ChecklistItem("CLOUD-VERIF-01", "verify",
-                      "Revalidar achados de exposicao publica",
-                      "Confirmar a exposicao encontrada e documentar os "
-                      "objetos acessiveis como evidencia.",
+                      "Revalidar achados de exposicao publica e de politica IAM",
+                      "Confirmar a exposicao encontrada e os achados de "
+                      "politica IAM e documentar como evidencia.",
                       "VERIF", ("cloud_s3_probe", "cloud_azure_blob_probe",
-                                "cloud_gcs_probe")),
+                                "cloud_gcs_probe", "cloud_iam_policy_lint")),
     ]
     return Engagement(
         id="cloud", name="Pentest de Cloud (armazenamento publico - AWS/Azure/GCP)",
@@ -760,8 +771,9 @@ def _cloud() -> Engagement:
                  "armazenamento de objetos",
         description="Recursos cloud publicamente expostos. Cobertura atual: "
                     "enumeracao anonima de buckets S3 (AWS), containers Blob "
-                    "(Azure) e buckets Cloud Storage (GCP). Identidade/AD "
-                    "(Entra ID, IAM, AD on-prem) ainda NAO esta cobertos - "
+                    "(Azure), buckets Cloud Storage (GCP) e analise estatica "
+                    "de documento de politica IAM local (AWS). Identidade/AD "
+                    "(Entra ID, AD on-prem) ainda NAO esta cobertos - "
                     "roadmap de proximos incrementos.",
         items=it,
     )

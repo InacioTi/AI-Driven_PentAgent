@@ -43,13 +43,14 @@ from pentagent.tools.identity import (
 from pentagent.tools.recon import bbot_run_cli
 from pentagent.tools.browser import browser_cli, browser_login_cli
 from pentagent.tools.burp_mcp import burp_mcp_cli
+from pentagent.tools.iam_lint import cloud_iam_policy_lint_cli
 
 NATIVE_TOOLS = {"http_probe", "dirfuzz", "http_request", "header_probe",
                 "form_probe", "search_exploit",
                 "auth_login", "browser", "browser_login", "bin_hash",
                 "burp_mcp", "cloud_s3_probe", "cloud_azure_blob_probe",
                 "cloud_gcs_probe", "cloud_aad_tenant_probe", "cloud_aad_user_probe",
-                "bbot_run"}
+                "cloud_iam_policy_lint", "bbot_run"}
 # ferramentas tipadas resolvidas por ToolSpec (Fase 3)
 TYPED_TOOLS = set(TOOL_SPECS)
 MAX_OUTPUT_CHARS = 100_000
@@ -156,6 +157,8 @@ def run_native(tool: str, args: str, timeout: float = 30) -> ExecResult:
             out = cloud_aad_tenant_probe_cli(args, timeout=timeout)
         elif tool == "cloud_aad_user_probe":
             out = cloud_aad_user_probe_cli(args, timeout=timeout)
+        elif tool == "cloud_iam_policy_lint":
+            out = cloud_iam_policy_lint_cli(args, timeout=timeout)
         elif tool == "bbot_run":
             out = bbot_run_cli(args, timeout=timeout)
         else:

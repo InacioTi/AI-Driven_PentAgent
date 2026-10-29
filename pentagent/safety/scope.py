@@ -31,6 +31,17 @@ LOCAL_FILE_TOOLS = frozenset({
     "exiftool", "7z", "unzip",
 })
 
+# Fase 21: ferramentas NATIVAS (python, sem shell - ver tools/base.py) que
+# tambem operam so em ARTEFATO local (bin_hash, cloud_iam_policy_lint), nao
+# em host de rede. Mesmo bug de LOCAL_FILE_TOOLS acima se aplica aqui: um
+# nome de artefato tipo 'policy.json' ou 'relatorio.csv' tem formato de
+# dominio e seria lido (erroneamente) como alvo fora de escopo. A extensao
+# ja filtrada em _SCRIPT_EXTENSIONS cobre scripts/binarios citados dentro de
+# um comando de SHELL; aqui a ferramenta inteira so enxerga arquivo local,
+# entao a solucao correta e a mesma usada por LOCAL_FILE_TOOLS: validar so
+# URLs explicitas, nunca a extracao generica de hosts.
+NATIVE_LOCAL_ARTIFACT_TOOLS = frozenset({"bin_hash", "cloud_iam_policy_lint"})
+
 # Fase 13: ferramentas de enumeracao de conteudo que, alem do alvo, recebem uma
 # WORDLIST (arquivo local). O valor da wordlist NAO e alvo de rede, mas o nome
 # do arquivo (ex: common.txt) seria lido como dominio -> falso "fora do escopo".
@@ -228,6 +239,20 @@ class Scope:
                 return False, f"alvo fora do escopo: '{target}'"
             return True, ""
         if first in LOCAL_FILE_TOOLS:
+            for m in _URL_RE.finditer(text):
+                host = urlparse(m.group(0)).hostname or ""
+                if not host:
+                    continue
+                if self.is_denied(host):
+                    return False, (
+                        f"alvo explicitamente NAO autorizado (denylist): '{host}'")
+                if not self.contains_host(host):
+                    return False, f"alvo fora do escopo: '{host}'"
+            return True, ""
+        if first in NATIVE_LOCAL_ARTIFACT_TOOLS:
+            # mesma logica de LOCAL_FILE_TOOLS: so URLs explicitas contam
+            # como alvo de rede; o caminho do artefato nunca e extraido
+            # como dominio (mesmo com nome tipo 'policy.json').
             for m in _URL_RE.finditer(text):
                 host = urlparse(m.group(0)).hostname or ""
                 if not host:

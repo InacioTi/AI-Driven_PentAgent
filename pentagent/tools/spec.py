@@ -34,6 +34,7 @@ from pentagent.tools.cloud import (
 from pentagent.tools.identity import (
     parse_cloud_aad_tenant_probe, parse_cloud_aad_user_probe,
 )
+from pentagent.tools.iam_lint import parse_cloud_iam_policy_lint
 from pentagent.tools.recon import parse_bbot_run
 
 
@@ -382,6 +383,11 @@ def _b_cloud_aad_tenant_probe(p: Dict[str, Any]) -> str:
 def _b_cloud_aad_user_probe(p: Dict[str, Any]) -> str:
     """Monta 'cloud_aad_user_probe <email>'."""
     return f"cloud_aad_user_probe {p['email']}"
+
+
+def _b_cloud_iam_policy_lint(p: Dict[str, Any]) -> str:
+    """Monta 'cloud_iam_policy_lint <path>' - path validado como artefato local."""
+    return f"cloud_iam_policy_lint {_bin_quote(resolve_artifact(p['path']))}"
 
 
 def _b_bbot_run(p: Dict[str, Any]) -> str:
@@ -1103,6 +1109,25 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
         postconditions=("dict {email, if_exists_result, exists, federated, "
                         "throttle_status, federation_redirect_url}"),
     ),
+    "cloud_iam_policy_lint": ToolSpec(
+        name="cloud_iam_policy_lint",
+        summary=("Analise ESTATICA/heuristica de um documento de politica "
+                 "IAM AWS (arquivo LOCAL fornecido pelo operador - nenhuma "
+                 "chamada de API/credencial de nuvem): admin efetivo, "
+                 "privilege escalation conhecido, wildcard de servico, "
+                 "Principal publico, NotAction/NotResource. SAFE."),
+        risk="safe",
+        noise="quiet",
+        params=[
+            ParamSpec("path", "str", pattern=_ARTIFACT_PATH_PATTERN,
+                      help="caminho local do documento de politica (JSON)"),
+        ],
+        build=_b_cloud_iam_policy_lint,
+        parse=parse_cloud_iam_policy_lint,
+        example='{"tool":"cloud_iam_policy_lint","params":{"path":"artifacts/policy.json"}}',
+        preconditions="arquivo local (dentro de PENTAGENT_ARTIFACTS_DIR se definido)",
+        postconditions="dict {path, statements, achados}",
+    ),
     "bbot_run": ToolSpec(
         name="bbot_run",
         summary=("Recon multi-fonte via bbot (OSINT: DNS passivo, "
@@ -1448,6 +1473,9 @@ TOOL_ALIASES = {
     "cloud_aad_user_probe": "cloud_aad_user_probe",
     "aad_user_probe": "cloud_aad_user_probe",
     "user_probe": "cloud_aad_user_probe",
+    "cloud_iam_policy_lint": "cloud_iam_policy_lint",
+    "iam_policy_lint": "cloud_iam_policy_lint",
+    "iam_lint": "cloud_iam_policy_lint",
     "bbot_run": "bbot_run",
     "bbot": "bbot_run",
     "browser": "browser",

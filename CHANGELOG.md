@@ -8,6 +8,46 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Analise estatica de politica IAM AWS (2026-10-29)**: novo
+  `cloud_iam_policy_lint <path>` em `pentagent/tools/iam_lint.py`.
+  Analisa HEURISTICAMENTE um documento de politica IAM (formato AWS -
+  Version/Statement) fornecido LOCALMENTE pelo operador - sem chamar
+  NENHUMA API de nuvem nem exigir credenciais. Detecta: admin efetivo
+  (`Action "*"` + `Resource "*"`, Allow), privilege escalation conhecido
+  (lista baseada em pesquisa publica: `iam:PassRole`, `sts:AssumeRole`,
+  `iam:CreatePolicyVersion`, `iam:AttachUserPolicy` etc.), wildcard de
+  servico sensivel (`s3:*`, `iam:*`, `ec2:*`...) + `Resource "*"`,
+  `Principal "*"` (com/sem `Condition`) e uso de `NotAction`/
+  `NotResource`. `Effect: Deny` e corretamente ignorado (so Allow importa
+  para exposicao/privesc).
+  - Documento tratado como ARTEFATO local (mesma convencao de `bin_hash`:
+    `resolve_artifact` + `PENTAGENT_ARTIFACTS_DIR`), import tardio de
+    `resolve_artifact` em `iam_lint.py` para evitar ciclo de import com
+    `pentagent/tools/spec.py` (que importa o parser deste modulo).
+  - `parse_cloud_iam_policy_lint`: extrator estruturado (path, statements,
+    achados).
+  - Registro completo: `NATIVE_TOOLS` (`pentagent/tools/base.py`),
+    `TOOL_SPECS`/`TOOL_ALIASES` (`pentagent/tools/spec.py`, risco="safe").
+  - Checklist: tipo de pentest `cloud` ganhou `CLOUD-IAM-01` e
+    `CLOUD-VERIF-01` passou a referenciar tambem a nova ferramenta.
+  - **Bug real corrigido de passagem**: `bin_hash` (Fase 12) e agora
+    `cloud_iam_policy_lint` operam sobre um ARQUIVO local, mas o Scope
+    extraia o NOME do arquivo (ex.: `policy.json`, `relatorio.csv`) como
+    se fosse um DOMINIO fora de escopo - falso positivo real (`bin_hash
+    artifacts/policy.json` era bloqueado por "alvo fora do escopo:
+    'policy.json'"). Corrigido com um novo conjunto
+    `NATIVE_LOCAL_ARTIFACT_TOOLS` em `pentagent/safety/scope.py`, que
+    trata essas ferramentas como `LOCAL_FILE_TOOLS` ja trata binarios de
+    shell (`file`/`readelf`/etc.): so URLs explicitas contam como alvo de
+    rede, o caminho do artefato nunca e extraido como dominio.
+  - Testes: tests/test_iam_policy_lint.py (24 casos) - admin efetivo,
+    privesc, wildcard de servico, Principal publico com/sem Condition,
+    NotAction/NotResource, Deny ignorado, policy sem achados, erros
+    (sem args, arquivo inexistente, JSON invalido, sem Statement),
+    ToolSpec/build_command/aliases, regressao do bug de escopo (inclui
+    `bin_hash` explicitamente), Guard, dispatch, checklist `cloud`.
+  - Suite completa: 1169 passed, ruff limpo.
+
 - **Enumeracao anonima de usuario Azure AD/Entra ID (2026-10-29)**: novo
   `cloud_aad_user_probe <email-ou-UPN>` em `pentagent/tools/identity.py`,
   complementando `cloud_aad_tenant_probe` (Fase 18, que so cobre o tenant

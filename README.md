@@ -3,7 +3,7 @@
 *Pentest autônomo guiado por IA, com controlador determinístico, escopo obrigatório, classificação de risco e aprovação humana — **a IA nunca é a autoridade.***
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-1145%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-1169%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -414,6 +414,10 @@ mesclagem, garantindo unicidade mesmo com deduplicação entre lotes de síntese
 | `cloud_azure_blob_probe` | nativa (httpx, REST) | SAFE | enumeração **anônima** de container Azure Blob Storage público (sem SDK) |
 | `cloud_gcs_probe` | nativa (httpx, REST) | SAFE | enumeração **anônima** de bucket GCP Cloud Storage público (API XML compatível com S3, sem SDK) |
 | `cloud_aad_tenant_probe` | nativa (httpx, REST) | SAFE | reconhecimento **anônimo** de tenant Azure AD/Entra ID a partir de um domínio (existência, tenant_id, federação) |
+| `cloud_aad_user_probe` | nativa (httpx, REST) | SAFE | enumeração **anônima** de existência de usuário/UPN via `GetCredentialType` — sem testar senha |
+| `cloud_iam_policy_lint` | nativa (análise local, zero rede) | SAFE | análise **estática/heurística** de documento de política IAM AWS local (admin efetivo, privilege escalation, Principal público) |
+| `header_probe` | nativa (httpx, REST) | SAFE | análise determinística de cabeçalhos de segurança HTTP (HSTS/CSP/X-Frame-Options/etc) + flags de Set-Cookie |
+| `form_probe` | nativa (httpx + `html.parser`) | SAFE | extração de formulários HTML (action/method/campos) — mapeia CSRF/mass assignment/upload |
 | `bbot_run` | nativa (shell: binário `bbot`) | CAUTION | recon multi-fonte (OSINT) via **bbot** — DNS passivo, certificados, subdomain enum, módulos de terceiros (Shodan/IntelX/Censys etc.) |
 
 > `dirsearch`/`feroxbuster` exigem o binário no `PATH`; as wordlists externas são
@@ -438,8 +442,17 @@ mesclagem, garantindo unicidade mesmo com deduplicação entre lotes de síntese
 > `cloud_aad_user_probe` é enumeração anônima de USUÁRIO/UPN específico via
 > `GetCredentialType` (a conta existe no tenant? é federada?) — **sem
 > testar nenhuma senha**, igual em espírito ao probe de tenant. AD on-prem
-> via LDAP e análise de políticas IAM ainda **não** estão cobertos —
-> próximos incrementos.
+> via LDAP ainda **não** está cobertos — próximo incremento.
+>
+> `cloud_iam_policy_lint` (tipo `cloud`) analisa ESTATICAMENTE um documento
+> de política IAM AWS **local** (fornecido pelo operador — exportado do
+> console/Terraform/CloudFormation), sem chamar nenhuma API de nuvem nem
+> exigir credenciais: admin efetivo (`Action "*"` + `Resource "*"`),
+> privilege escalation conhecido (`iam:PassRole`, `sts:AssumeRole` etc.),
+> wildcard de serviço sensível (`s3:*`, `iam:*`...), `Principal "*"` sem
+> `Condition` e uso de `NotAction`/`NotResource`. É heurística — sempre um
+> ponto de partida para revisão humana, nunca um veredito definitivo.
+> Azure RBAC/GCP IAM ainda **não** estão cobertos — próximo incremento.
 >
 > `bbot_run` integra o [bbot](https://github.com/blacklanternsecurity/bbot)
 > (requer o binário no `PATH`: `pipx install bbot`) e aparece no recon de
@@ -661,6 +674,16 @@ O plano de evolução por fases (com critérios de aceite e nota de VPS) está e
   federada, **sem testar nenhuma senha**. Complementa `cloud_aad_tenant_probe`
   (Fase 18, que só cobre o tenant). Risco `safe`. O tipo de pentest
   `identity` ganhou o item de checklist `IDENT-RECON-02`
+
+- [x] **Análise estática de política IAM (AWS)** (2026-10) —
+  `cloud_iam_policy_lint <path>` analisa heuristicamente um documento de
+  política IAM AWS **local** (sem chamada de API/credencial): admin
+  efetivo, privilege escalation conhecido, wildcard de serviço sensível,
+  Principal público, NotAction/NotResource. Registrada no tipo de pentest
+  `cloud` (`CLOUD-IAM-01`). De passagem, corrigido um bug real de escopo
+  que também afetava `bin_hash`: um artefato local com nome formato-de-
+  domínio (`policy.json`) era lido como alvo de rede fora de escopo
+  (`NATIVE_LOCAL_ARTIFACT_TOOLS` em `pentagent/safety/scope.py`)
 
 Itens menores: SQL injection explícita no playbook de demo (via HITL de
 payload).
