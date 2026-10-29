@@ -14,6 +14,7 @@ from typing import Optional
 
 from pentagent.engagements.scope_file import BOX_SOURCE_DECLARED
 from pentagent.knowledge import mitre
+from pentagent.reporting.dedup import dedupe_for_report
 from pentagent.memory import PHASES, RunState
 from pentagent.safety import confidence as evidence_confidence
 from pentagent.safety import cvss as cvss_score
@@ -133,18 +134,37 @@ def generate_report(state: RunState, run_dir: Path,
             md.append(f"<!-- origem box_mode: {state.box_mode_source} -->")
     md.append("")
 
+    # Fase 21: deduplicacao DETERMINISTICA de achados quase-duplicados -
+    # so no RELATORIO (nao reescreve state.findings, o Findings DB de
+    # engajamento nem SARIF/DefectDojo/Faraday). Da aqui pra baixo, a
+    # variavel local 'findings' (nunca mais state.findings direto) e a
+    # lista usada em toda contagem/secao do relatorio.
+    _dedup = dedupe_for_report(state.findings)
+    findings = _dedup.kept
+
     # ------------------------------------------------------------------ #
     md.append("## Resumo Executivo")
     md.append("")
-    if state.findings:
-        counts = Counter(f.severity for f in state.findings)
+    if findings:
+        counts = Counter(f.severity for f in findings)
         parts = ", ".join(f"{counts.get(s, 0)} {s}" for s in SEV_ORDER if counts.get(s))
-        md.append(f"Foram identificados **{len(state.findings)} achados** ({parts}).")
+        md.append(f"Foram identificados **{len(findings)} achados** ({parts}).")
     else:
         md.append("Nenhum achado registrado neste run (verifique cobertura e limitacoes).")
+    if _dedup.folded:
+        md.append("")
+        _fold_parts = ", ".join(
+            f"{', '.join(ids)} -> {primary}" for primary, ids in _dedup.folded.items()
+        )
+        md.append(
+            f"_Deduplicacao determinística (texto quase-identico no mesmo "
+            f"alvo): {_dedup.folded_count} achado(s) agrupado(s) sob outro "
+            f"ja listado - {_fold_parts}. Nenhum dado foi descartado, apenas "
+            f"nao repetido nesta visao do relatorio._"
+        )
     md.append("")
     for sev in SEV_ORDER:
-        for f in state.findings:
+        for f in findings:
             if f.severity == sev:
                 status = f" ({f.status})" if f.status != "confirmado" else ""
                 md.append(f"- **[{sev}]** {f.title} - alvo `{f.target or 'N/A'}`{status}")
@@ -155,10 +175,10 @@ def generate_report(state: RunState, run_dir: Path,
     # (captura crua reproduzivel pelo caminho independente P2.3) de alegacao
     # declarada pelo Synth. Nao e estimativa do LLM - deriva dos sinais ja
     # registrados no achado; nada aqui PROMOVE um achado.
-    if state.findings:
+    if findings:
         md.append("## Confianca dos Achados")
         md.append("")
-        _bands = evidence_confidence.bands_summary(state.findings)
+        _bands = evidence_confidence.bands_summary(findings)
         md.append("Distribuicao por faixa: "
                   + ", ".join(f"**{b}**: {_bands[b]}"
                               for b in evidence_confidence.BANDS))
@@ -166,7 +186,7 @@ def generate_report(state: RunState, run_dir: Path,
         for _b in evidence_confidence.BANDS:
             md.append(f"- **{_b}** - {evidence_confidence.BAND_DESC[_b]}")
         md.append("")
-        md.append(evidence_confidence.markdown_table(state.findings))
+        md.append(evidence_confidence.markdown_table(findings))
         md.append("")
         md.append("_Score deterministico (nao e estimativa do LLM). Um achado que o "
                   "Synth declarou `confirmado` sem passar pelo caminho independe"
@@ -178,9 +198,9 @@ def generate_report(state: RunState, run_dir: Path,
 
     # ------------------------------------------------------------------ #
     md.append("## Achados Detalhados")
-    if not state.findings:
+    if not findings:
         md.append("_Nenhum achado._")
-    for i, f in enumerate(state.findings, 1):
+    for i, f in enumerate(findings, 1):
         md.append("")
         md.append(f"### {i}. [{f.severity}] {f.title} (`{f.id}`)")
         md.append("")
@@ -283,8 +303,8 @@ def generate_report(state: RunState, run_dir: Path,
     # ------------------------------------------------------------------ #
     md.append("## Mapeamento MITRE ATT&CK")
     md.append("")
-    if state.findings:
-        cov = mitre.coverage(state.findings)
+    if findings:
+        cov = mitre.coverage(findings)
         md.append("Tecnicas observadas (visao de kill-chain e de negocio):")
         md.append("")
         md.append("| Tecnica ATT&CK | Tatica | Achados | Qtd |")
@@ -298,7 +318,7 @@ def generate_report(state: RunState, run_dir: Path,
         md.append("")
         md.append("| Achado | Tecnica | Tatica |")
         md.append("|--------|---------|--------|")
-        for r in mitre.table_rows(state.findings):
+        for r in mitre.table_rows(findings):
             md.append(f"| {r['id']} {r['title']} | {r['technique']} | {r['tactic']} |")
     else:
         md.append("_Nenhum achado para mapear._")
@@ -314,20 +334,20 @@ def generate_report(state: RunState, run_dir: Path,
     # ------------------------------------------------------------------ #
     # Fase 11: engenharia de deteccao (MITRE -> Sigma/SPL/KQL).
     from pentagent.reporting import detections  # import tardio (evita ciclo)
-    md.append(detections.markdown_section(state.findings))
+    md.append(detections.markdown_section(findings))
     md.append("")
 
     # ------------------------------------------------------------------ #
     # Fase 14 / P3.4: pontuacao CVSS v3.1 BASE deterministica por achado.
-    if state.findings:
+    if findings:
         md.append("## Pontuacao CVSS v3.1 (deterministica)")
         md.append("")
         md.append("Vetor e score BASE derivados dos sinais estruturados do achado "
                   "(categoria/alvo), nao de estimativa do LLM. O operador deve "
                   "revisar o vetor conforme o contexto real do alvo.")
         md.append("")
-        md.append(cvss_score.markdown_table(state.findings))
-        _cv = cvss_score.summary(state.findings)
+        md.append(cvss_score.markdown_table(findings))
+        _cv = cvss_score.summary(findings)
         md.append("")
         md.append("Distribuicao por rating: "
                   + ", ".join(f"{k}={v}" for k, v in _cv.items() if v))
@@ -383,7 +403,7 @@ def generate_report(state: RunState, run_dir: Path,
 
     # ------------------------------------------------------------------ #
     # Fase 14 / P3.2: indice de anexos de evidencia bruta (portavel no laudo).
-    _index = evidence_raw.write_index(run_dir, state.findings)
+    _index = evidence_raw.write_index(run_dir, findings)
     if _index:
         md.append("## Anexos de Evidencia Bruta")
         md.append("")

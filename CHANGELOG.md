@@ -8,6 +8,33 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Deduplicacao deterministica de achados quase-duplicados no relatorio
+  final (2026-10-29)**: resolve a limitacao explicitamente apontada no
+  README ("o Sintetizador pode gerar achados quase duplicados a partir de
+  um unico evento real"). O dedup ESTRUTURADO exato (categoria+alvo+
+  parametro) de `RunState.merge_findings` (Fase 4) continua existindo na
+  ingestao; este e um dedup de SEGUNDA passada, so na hora de montar o
+  relatorio Markdown, via similaridade de texto (titulo+descricao+
+  evidencia) com `difflib.SequenceMatcher` - puro Python stdlib,
+  deterministico, sem LLM.
+  - Novo modulo `pentagent/reporting/dedup.py` (`dedupe_for_report`):
+    agrupa achados do MESMO alvo (e mesma categoria estruturada, quando
+    ambos a informam) com similaridade >= 0.72; o primeiro da lista vence,
+    os demais sao "dobrados" sob ele.
+  - Nao destrutivo: `state.findings`/Findings DB de engajamento/SARIF/
+    DefectDojo/Faraday ficam intactos - so o relatorio Markdown
+    (`generate_report`) usa a lista deduplicada em toda contagem/secao
+    (resumo executivo, achados detalhados, confianca, MITRE, CVSS,
+    deteccoes, indice de evidencia bruta), com uma nota explicita listando
+    quais IDs foram agrupados sob qual achado principal.
+  - Testes: tests/test_dedup_achados.py (8 casos) - funde texto
+    quase-identico no mesmo alvo, NAO funde alvos diferentes nem
+    categorias estruturadas diferentes, NAO funde achados genuinamente
+    distintos no mesmo alvo, funde 3+ quase-duplicados sob o primeiro, e
+    verifica a integracao com `generate_report` (contagem reduzida + nota
+    de fusao aparecendo/nao aparecendo conforme o caso).
+  - Suite completa: 1084 passed, ruff limpo.
+
 - **Base de conhecimento de exploracao ampliada (2026-10-22)**:
   terceira e ultima parte do pedido do usuario ("alimentar isso com
   exploracoes"). Expande `pentagent/knowledge/data/exploits.jsonl`

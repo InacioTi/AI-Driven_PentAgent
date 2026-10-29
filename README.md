@@ -3,7 +3,7 @@
 *Pentest autônomo guiado por IA, com controlador determinístico, escopo obrigatório, classificação de risco e aprovação humana — **a IA nunca é a autoridade.***
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-1072%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-1084%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -596,9 +596,7 @@ autoavaliando).
   fora da lista passa como `SAFE` por omissão — não é análise semântica.
 - `--yes` ainda é tudo-ou-nada por run (desliga HITL para toda `CAUTION`, não
   por classe de ação). Use apenas em laboratório/CI.
-- O Sintetizador pode gerar achados quase duplicados a partir de um único
-  evento real — ainda não há deduplicação determinística por similaridade de
-  evidência no relatório final (desenho pendente).
+- ~~O Sintetizador pode gerar achados quase duplicados a partir de um único evento real~~ **Resolvido:** o relatório final agora deduplica por similaridade de texto (título + descrição + evidência, mesmo alvo e categoria) via `difflib.SequenceMatcher` puro-Python - determinístico, sem LLM (`pentagent/reporting/dedup.py`). Achados dobrados aparecem numa nota explícita no relatório; nada é descartado do `RunState`/Findings DB/SARIF, só não é repetido na visão do relatório Markdown.
 - XBEN real (104 desafios) e taxa de FP em amostra grande continuam **não
   executados** nesta máquina.
 
