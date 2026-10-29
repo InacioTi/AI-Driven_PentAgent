@@ -3,7 +3,7 @@
 *Pentest autônomo guiado por IA, com controlador determinístico, escopo obrigatório, classificação de risco e aprovação humana — **a IA nunca é a autoridade.***
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-1096%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-1107%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -633,9 +633,16 @@ O plano de evolução por fases (com critérios de aceite e nota de VPS) está e
   (`difflib.SequenceMatcher`) na hora de montar o relatório Markdown; não
   reescreve `state.findings`/Findings DB/SARIF
 
+- [x] **Replay de run salvo** (2026-10) — `pentagent replay --run-dir <dir>`
+  revisita a timeline passo a passo (fase/objetivo/comando/veredito do
+  Guard/exit code/duração), SÓ LEITURA — reconstrói tudo a partir de
+  `state.json`+`audit.jsonl` já salvos, nunca reexecuta nada, nunca usa
+  rede. Diferente do `retest`, que re-executa achados contra o alvo real
+  para confirmar se persistem. Aceita `--json` (scripting) e `--step N`
+  (um passo específico)
+
 Itens menores: SQL injection explícita no playbook de demo (via HITL de
-payload); mais ferramentas nativas (form/header probe); replay de run
-(`state.json`).
+payload); mais ferramentas nativas (form/header probe).
 
 ## Referências
 

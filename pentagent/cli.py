@@ -13,6 +13,7 @@ Comandos:
   viewer  - viewer local read-only dos runs (Fase 14 / P2.3)
   ci      - escopo de CI/CD derivado do diff (Fase 14 / P2.4)
   retest  - reexecuta achados de um laudo anterior (Fase 14 / P5)
+  replay  - revisita um run salvo passo a passo, so leitura (Fase 21)
   mcp-servers - lista os servidores MCP configurados (Fase 14 / P2.1)
   skills  - catalogo de skills consultivas (list/show/verify/select/context/scan/import)
 """
@@ -302,6 +303,80 @@ def cmd_report(args) -> int:
         _sig = _deliv["signature"]
         console.print(f"[dim]assinatura: {'OK' if _sig.get('valid') else 'FALHOU'} "
                       f"- {_sig.get('reason')}[/dim]")
+    return 0
+
+
+def cmd_replay(args) -> int:
+    """Fase 21: revisita um run salvo passo a passo - SO LEITURA.
+
+    Nunca executa nenhum comando, nunca usa o Guard, nunca toca a rede -
+    reconstroi a timeline inteiramente de state.json (+ audit.jsonl,
+    quando presente). Diferente de `retest`, que RE-EXECUTA achados
+    contra o alvo real para confirmar se persistem.
+    """
+    from rich.markup import escape as _esc
+
+    from pentagent.reporting.replay import load_replay
+
+    run_dir = Path(args.run_dir)
+    try:
+        result = load_replay(run_dir)
+    except FileNotFoundError as e:
+        console.print(f"[red]{e}[/red]")
+        return 2
+
+    if getattr(args, "json", False):
+        # print() puro (nao console.print) - o Rich faz soft-wrap de linhas
+        # longas no terminal, o que quebraria o JSON inserindo newlines no
+        # meio de strings (scripting/pipe para jq precisa do JSON intacto).
+        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        return 0
+
+    console.print(f"[bold]replay do run {result.run_id}[/bold] "
+                  f"({result.provider}/{result.model} | modo={result.mode})")
+    console.print(f"alvos: {', '.join(result.targets)}")
+    console.print(f"passos executados: {result.steps_done} | "
+                  f"concluido: {result.done} | "
+                  f"encerramento: {result.stop_reason or 'N/A'} | "
+                  f"achados: {result.findings_count}")
+    console.print()
+
+    only_step = getattr(args, "step", 0) or 0
+    status_color = {"ok": "green", "falha": "red", "bloqueado": "yellow",
+                    "timeout": "red", "sem_proposta": "dim", "dry_run": "cyan"}
+    shown = 0
+    for s_ in result.steps:
+        if only_step and s_.step != only_step:
+            continue
+        shown += 1
+        # Fase 21: phase/objetivo/comando/digest vem do LLM e podem conter
+        # colchetes literais - escapar antes de interpolar numa string que
+        # o Rich tambem usa para MARCACAO de estilo (ex.: [bold]), senao o
+        # Rich interpreta "[algo]" do dado como tag de estilo e o some.
+        # os colchetes de "[fase]" sao literais (nao e marcacao de estilo do
+        # Rich) - escapados com \[ \] para nao colidir com a sintaxe de
+        # estilo (ex.: [bold]) nem desaparecer se o Rich nao reconhecer a
+        # fase como uma tag valida.
+        console.print(f"[bold]#{s_.step}[/bold] \[{_esc(s_.phase)}] "
+                      f"{_esc(s_.objective)} [dim]({s_.ts})[/dim]")
+        console.print(f"  comando: {_esc(s_.command) or '(nenhum)'}")
+        if s_.guard_verdict:
+            console.print(f"  guard: {s_.guard_verdict} - {_esc(s_.guard_reason)} "
+                          f"(aprovado={s_.guard_approved})")
+        cor = status_color.get(s_.status, "white")
+        extra = ""
+        if s_.exit_code is not None:
+            extra += f" | exit_code={s_.exit_code}"
+        if s_.duration_s is not None:
+            extra += f" | {s_.duration_s:.2f}s"
+        console.print(f"  status: [{cor}]{s_.status}[/{cor}]{extra}")
+        if s_.digest:
+            console.print(f"  saida: {_esc(s_.digest[:300])}")
+        console.print()
+    if only_step and not shown:
+        console.print(f"[yellow]passo #{only_step} nao encontrado neste run "
+                      f"(0..{result.steps_done})[/yellow]")
+        return 2
     return 0
 
 
@@ -1608,6 +1683,15 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--export", dest="export_only", action="store_true",
                     help="apenas gera os formatos de plataforma (sem regerar)")
 
+    rl = sub.add_parser(
+        "replay", help="revisita um run salvo passo a passo (Fase 21, so "
+        "LEITURA - nunca executa nada, nunca usa o Guard/rede)")
+    rl.add_argument("--run-dir", required=True, help="caminho do diretorio do run")
+    rl.add_argument("--json", action="store_true",
+                    help="imprime a timeline como JSON (scripting)")
+    rl.add_argument("--step", type=int, default=0,
+                    help="mostra so este numero de passo (detalhado)")
+
     lb = sub.add_parser("lab", help="sobe o lab vulneravel local")
     lb.add_argument("--port", type=int, default=8008)
 
@@ -1885,6 +1969,7 @@ def main(argv=None) -> int:
         "viewer": cmd_viewer, "ci": cmd_ci, "retest": cmd_retest,
         "skills": cmd_skills,
         "mcp-servers": cmd_mcp_servers,
+        "replay": cmd_replay,
     }[args.cmd](args)
 
 

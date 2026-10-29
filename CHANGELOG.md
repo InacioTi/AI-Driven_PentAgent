@@ -8,6 +8,34 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Replay de run salvo (2026-10-29)**: resolve o item "Itens menores" do
+  README. Novo comando `pentagent replay --run-dir <dir>` revisita a
+  timeline de um run passo a passo - SO LEITURA, nunca executa nada,
+  nunca usa o Guard, nunca toca a rede. Reconstroi tudo a partir dos
+  artefatos ja salvos (`state.json` obrigatorio, `audit.jsonl` opcional -
+  quando presente, enriquece cada passo com o veredito do Guard e o
+  exit_code/duracao da execucao real). Diferente de `pentagent retest`,
+  que RE-EXECUTA achados contra o alvo real para confirmar se persistem.
+  - Novo modulo `pentagent/reporting/replay.py` (`load_replay`,
+    `ReplayResult`/`ReplayStep`) - casa eventos de auditoria por NUMERO
+    DE PASSO (nao por texto do comando, que pode se repetir em passos
+    diferentes do mesmo run).
+  - CLI: `--json` (timeline como JSON para scripting/pipe) e `--step N`
+    (mostra so um passo especifico).
+  - Bug pego e corrigido durante o desenvolvimento: fase/objetivo/comando
+    vem do LLM e podem conter colchetes literais, que o Rich interpretava
+    como marcacao de ESTILO (ex.: `[test]` desaparecia do console) -
+    corrigido escapando com `rich.markup.escape` antes de interpolar, e a
+    saida `--json` usa `print()` puro (nao `console.print`) para o Rich
+    nao quebrar o JSON com soft-wrap de linha longa.
+  - Testes: tests/test_replay.py (11 casos) - reconstrucao da timeline com
+    guard/execucao, funciona sem audit.jsonl, nunca reexecuta nada mesmo
+    com comando CAUTION no historico, serializacao JSON, comando CLI
+    (run-dir inexistente, --json valido, console sem quebrar colchetes,
+    --step filtra um passo, passo inexistente, parser aceita o
+    subcomando).
+  - Suite completa: 1107 passed, ruff limpo.
+
 - **Exportacao do relatorio em HTML/PDF (2026-10-29)**: resolve o item
   "Itens menores" do README. Ate aqui so havia Markdown + SARIF/
   DefectDojo/Faraday; agora cada run gera tambem `report.html` e
