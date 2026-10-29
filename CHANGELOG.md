@@ -8,6 +8,42 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Novas ferramentas nativas: `header_probe` e `form_probe` (2026-10-29)**:
+  resolve o item "Itens menores" (form/header probe) do README. Ate aqui
+  nenhuma ferramenta analisava DETERMINISTICAMENTE cabecalhos de seguranca
+  HTTP nem extraia formularios HTML - ficava por conta do LLM ler o texto
+  cru de `http_probe`/`http_request` e inferir.
+  - `header_probe(url, timeout=10.0)` (GET-only): relata TODOS os
+    cabecalhos recebidos e, separadamente, quais dos cabecalhos de
+    seguranca conhecidos (HSTS, CSP, X-Frame-Options, X-Content-Type-
+    Options, Referrer-Policy, Permissions-Policy) estao presentes vs
+    ausentes, mais as flags Secure/HttpOnly/SameSite de cada Set-Cookie.
+  - `form_probe(url, timeout=10.0)` (GET-only): extrai `<form>`s
+    (action/method/campos) via `html.parser` da stdlib (zero dependencia
+    nova), marcando campo oculto como possivel mass assignment, `type`
+    file como upload de arquivo, e nome contendo "csrf"/"token" como
+    possivel token anti-CSRF (as tres marcas sao cumulativas - um campo
+    hidden chamado `csrf_token` recebe as duas marcas pertinentes).
+  - `parse_header_probe`/`parse_form_probe`: extratores estruturados para
+    uso programatico (orchestrator/relatorio), espelhados em
+    `pentagent/tools/spec.py` para o catalogo tipado.
+  - Registro completo: `NATIVE_TOOLS` (`pentagent/tools/base.py`),
+    `TOOL_SPECS`/`TOOL_ALIASES` (`pentagent/tools/spec.py`, risco="safe",
+    GET-only) e dispatch em `run_native`/`parse_tool_call`.
+  - Checklist: `WSTG-CONF-02` ("Cabecalhos de seguranca HTTP") passou a
+    referenciar `("header_probe", "http_probe")`; `WSTG-SESS-02` ("CSRF")
+    passou a referenciar `("form_probe", "http_request")`
+    (`pentagent/engagements/profiles.py`).
+  - Guard: ambas classificam como `safe` (somente leitura/scan nao
+    intrusivo), consistente com o restante das ferramentas nativas GET.
+  - Testes: tests/test_header_form_probe.py (20 casos) - cabecalhos
+    ausentes/presentes, flags de cookie seguro/inseguro, URL sem esquema,
+    host inalcancavel, extracao de formularios/campos, marcacoes
+    cumulativas (mass assignment + upload + CSRF), pagina sem formulario,
+    extratores estruturados, registro no catalogo, dispatch via
+    `run_native`, classificacao do Guard.
+  - Suite completa: 1127 passed, ruff limpo.
+
 - **Replay de run salvo (2026-10-29)**: resolve o item "Itens menores" do
   README. Novo comando `pentagent replay --run-dir <dir>` revisita a
   timeline de um run passo a passo - SO LEITURA, nunca executa nada,

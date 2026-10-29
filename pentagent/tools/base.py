@@ -20,7 +20,9 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 
-from pentagent.tools.http import http_probe, dirfuzz, http_request
+from pentagent.tools.http import (
+    http_probe, dirfuzz, http_request, header_probe, form_probe,
+)
 from pentagent.tools.spec import (
     TOOL_SPECS, get_spec, catalog_text_typed, resolve_artifact,
 )
@@ -40,7 +42,8 @@ from pentagent.tools.recon import bbot_run_cli
 from pentagent.tools.browser import browser_cli, browser_login_cli
 from pentagent.tools.burp_mcp import burp_mcp_cli
 
-NATIVE_TOOLS = {"http_probe", "dirfuzz", "http_request", "search_exploit",
+NATIVE_TOOLS = {"http_probe", "dirfuzz", "http_request", "header_probe",
+                "form_probe", "search_exploit",
                 "auth_login", "browser", "browser_login", "bin_hash",
                 "burp_mcp", "cloud_s3_probe", "cloud_azure_blob_probe",
                 "cloud_gcs_probe", "cloud_aad_tenant_probe", "bbot_run"}
@@ -122,6 +125,12 @@ def run_native(tool: str, args: str, timeout: float = 30) -> ExecResult:
             out = _run_dirfuzz(args, timeout=timeout)
         elif tool == "http_request":
             out = _run_http_request(args, timeout=timeout)
+        elif tool == "header_probe":
+            out = header_probe(args.strip().split()[0] if args.strip() else "",
+                               timeout=timeout)
+        elif tool == "form_probe":
+            out = form_probe(args.strip().split()[0] if args.strip() else "",
+                             timeout=timeout)
         elif tool == "search_exploit":
             out = search_exploit_cli(args)
         elif tool == "auth_login":

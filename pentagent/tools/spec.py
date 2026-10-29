@@ -229,6 +229,33 @@ def parse_http_request(text: str) -> Dict[str, Any]:
     return {"status": status, "raw": text or ""}
 
 
+def parse_header_probe(text: str) -> Dict[str, Any]:
+    """Estrutura o relatorio do header_probe: ausentes/presentes + cookies."""
+    ausentes, presentes = [], []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if line.startswith("AUSENTE:"):
+            ausentes.append(line.split(":", 1)[1].strip())
+        elif line.startswith("presente:"):
+            presentes.append(line.split(":", 1)[1].split("=")[0].strip())
+    m = re.search(r"HTTP\s+(\d{3})", text or "")
+    status = int(m.group(1)) if m else None
+    return {"status": status, "ausentes": ausentes, "presentes": presentes,
+            "ok": status is not None}
+
+
+def parse_form_probe(text: str) -> Dict[str, Any]:
+    """Estrutura o relatorio do form_probe: contagem de forms/campos sensiveis."""
+    m = re.search(r"HTTP\s+(\d{3})", text or "")
+    status = int(m.group(1)) if m else None
+    forms = len(re.findall(r"^formulario \d+:", text or "", re.MULTILINE))
+    return {"status": status, "forms": forms,
+            "hidden_fields": (text or "").count("possivel mass assignment"),
+            "file_fields": (text or "").count("upload de arquivo"),
+            "csrf_tokens": (text or "").count("possivel token anti-CSRF"),
+            "ok": status is not None}
+
+
 def parse_dir_fuzz(text: str) -> Dict[str, Any]:
     """Extrai os caminhos encontrados pelo dirfuzz (linhas com '['+status)."""
     found = []
@@ -257,6 +284,14 @@ def _b_http_request(p: Dict[str, Any]) -> str:
 
 def _b_http_probe(p: Dict[str, Any]) -> str:
     return "http_probe " + " ".join(p["urls"])
+
+
+def _b_header_probe(p: Dict[str, Any]) -> str:
+    return f"header_probe {p['url']}"
+
+
+def _b_form_probe(p: Dict[str, Any]) -> str:
+    return f"form_probe {p['url']}"
 
 
 def _b_dir_fuzz(p: Dict[str, Any]) -> str:
@@ -853,6 +888,34 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
         parse=parse_http_probe,
         example='{"tool":"http_probe","params":{"urls":["http://ALVO"]}}',
     ),
+    "header_probe": ToolSpec(
+        name="header_probe",
+        summary=("Analise deterministica de cabecalhos de seguranca HTTP "
+                 "(HSTS/CSP/X-Frame-Options/etc) e flags de Set-Cookie."),
+        risk="safe",
+        noise="quiet",
+        params=[ParamSpec("url", "str", pattern=r"^https?://\S+$",
+                          help="URL com esquema")],
+        build=_b_header_probe,
+        parse=parse_header_probe,
+        example='{"tool":"header_probe","params":{"url":"http://ALVO"}}',
+        preconditions="URL no escopo",
+        postconditions="dict {status, ausentes, presentes}",
+    ),
+    "form_probe": ToolSpec(
+        name="form_probe",
+        summary=("Extrai formularios HTML (action/method/campos) para "
+                 "mapear superficie de CSRF/mass assignment/upload."),
+        risk="safe",
+        noise="quiet",
+        params=[ParamSpec("url", "str", pattern=r"^https?://\S+$",
+                          help="URL com esquema")],
+        build=_b_form_probe,
+        parse=parse_form_probe,
+        example='{"tool":"form_probe","params":{"url":"http://ALVO/login"}}',
+        preconditions="URL no escopo",
+        postconditions="dict {status, forms, hidden_fields, file_fields}",
+    ),
     "dir_fuzz": ToolSpec(
         name="dir_fuzz",
         summary=("Descoberta de diretorios/arquivos web (wordlist embutida, "
@@ -1332,6 +1395,8 @@ TOOL_ALIASES = {
     "sqlmap_run": "sqlmap_run",
     "http_probe": "http_probe",
     "http_request": "http_request",
+    "header_probe": "header_probe",
+    "form_probe": "form_probe",
     "search": "search_exploit",
     "search_exploit": "search_exploit",
     "auth_login": "auth_login",

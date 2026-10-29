@@ -272,7 +272,7 @@ def _web() -> Engagement:
                       "Cabecalhos de seguranca HTTP",
                       "Verificar HSTS, CSP, X-Frame-Options, X-Content-Type-"
                       "Options e outros cabecalhos de seguranca ausentes.",
-                      "CONF", ("http_probe",)),
+                      "CONF", ("header_probe", "http_probe")),
         ChecklistItem("WSTG-CONF-07", "enumerate",
                       "Manipulacao de extensao de arquivo",
                       "Testar extensoes alternativas (.bak/.old/.~) que "
@@ -292,7 +292,7 @@ def _web() -> Engagement:
                       "CSRF (Cross-Site Request Forgery)",
                       "Testar ausencia de token anti-CSRF em acoes que "
                       "alteram estado.",
-                      "SESS", ("http_request",), risk="caution"),
+                      "SESS", ("form_probe", "http_request"), risk="caution"),
         ChecklistItem("WSTG-SESS-04", "test",
                       "Expiracao/timeout de sessao",
                       "Verificar se a sessao expira apos inatividade e se "

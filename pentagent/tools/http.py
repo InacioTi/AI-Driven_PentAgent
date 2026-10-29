@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import concurrent.futures as cf
 import re
+from html.parser import HTMLParser as _HTMLParser
 from typing import List, Optional
 from urllib.parse import urlparse, urljoin
 
@@ -180,3 +181,200 @@ def http_request(method: str, url: str, headers: Optional[dict] = None,
         lines.append("--- corpo (2000B) ---")
         lines.append(snippet)
     return "\n".join(lines)
+
+
+# --------------------------------------------------------------------------- #
+# Fase 21: probe DEDICADO de cabecalhos de seguranca HTTP.
+#
+# http_probe/http_request ja reportam alguns cabecalhos avulsos, mas nenhum
+# dos dois avalia DETERMINISTICAMENTE quais cabecalhos de seguranca estao
+# ausentes (HSTS/CSP/X-Frame-Options/etc) nem as flags de Set-Cookie
+# (Secure/HttpOnly/SameSite) - isso ficava por conta do LLM ler o texto cru
+# e inferir, sem uma lista fixa de criterios. header_probe fecha essa lacuna
+# com um relatorio SEMPRE no mesmo formato (chave: valor).
+_SECURITY_HEADERS = [
+    "strict-transport-security",
+    "content-security-policy",
+    "x-frame-options",
+    "x-content-type-options",
+    "referrer-policy",
+    "permissions-policy",
+]
+
+
+def _cookie_flags(set_cookie_values: List[str]) -> List[str]:
+    """Para cada Set-Cookie, lista as flags Secure/HttpOnly/SameSite ausentes."""
+    out = []
+    for raw in set_cookie_values:
+        name = raw.split("=", 1)[0].strip() or "(sem nome)"
+        low = raw.lower()
+        faltando = []
+        if "secure" not in low:
+            faltando.append("Secure")
+        if "httponly" not in low:
+            faltando.append("HttpOnly")
+        if "samesite" not in low:
+            faltando.append("SameSite")
+        if faltando:
+            out.append(f"{name}: faltam {', '.join(faltando)}")
+        else:
+            out.append(f"{name}: Secure+HttpOnly+SameSite presentes")
+    return out
+
+
+def header_probe(url: str, timeout: float = 10.0) -> str:
+    """Probe dedicado de cabecalhos de seguranca HTTP (somente GET).
+
+    Relata TODOS os cabecalhos da resposta e, separadamente, quais dos
+    cabecalhos de seguranca conhecidos (HSTS/CSP/X-Frame-Options/
+    X-Content-Type-Options/Referrer-Policy/Permissions-Policy) estao
+    PRESENTES vs AUSENTES, alem das flags de cada Set-Cookie (Secure/
+    HttpOnly/SameSite). Determinismo: a mesma resposta sempre produz o
+    mesmo relatorio, sem inferencia do LLM sobre o texto cru.
+    """
+    url = (url or "").strip()
+    if not url.startswith(("http://", "https://")):
+        return f"[erro] URL sem esquema: {url}"
+    req_headers = {"User-Agent": "pentagent-header_probe/0.1",
+                  **SESSION.headers_for(url)}
+    try:
+        with httpx.Client(timeout=timeout, follow_redirects=False, verify=False,
+                          headers=req_headers) as client:
+            r = client.get(url)
+    except httpx.HTTPError as e:
+        return f"[erro] {type(e).__name__}: {e}"
+
+    lines = [f"{url} -> HTTP {r.status_code}", "", "cabecalhos recebidos:"]
+    for k, v in r.headers.items():
+        lines.append(f"  {k}: {v}")
+
+    lines.append("")
+    lines.append("cabecalhos de seguranca:")
+    present = {k.lower() for k in r.headers.keys()}
+    for h in _SECURITY_HEADERS:
+        if h in present:
+            lines.append(f"  presente: {h} = {r.headers.get(h)}")
+        else:
+            lines.append(f"  AUSENTE: {h}")
+
+    set_cookie = r.headers.get_list("set-cookie") if hasattr(r.headers, "get_list") \
+        else ([r.headers["set-cookie"]] if "set-cookie" in r.headers else [])
+    if set_cookie:
+        lines.append("")
+        lines.append("flags de Set-Cookie:")
+        for c in _cookie_flags(set_cookie):
+            lines.append(f"  {c}")
+    return "\n".join(lines)
+
+
+def parse_header_probe(text: str) -> dict:
+    """Extrai {url, status, ausentes: [...], presentes: [...]} do relatorio."""
+    out = {"url": "", "status": 0, "ausentes": [], "presentes": []}
+    for line in (text or "").splitlines():
+        line = line.strip()
+        m = re.match(r"^(\S+) -> HTTP (\d+)$", line)
+        if m:
+            out["url"] = m.group(1)
+            out["status"] = int(m.group(2))
+            continue
+        if line.startswith("AUSENTE:"):
+            out["ausentes"].append(line.split(":", 1)[1].strip())
+        elif line.startswith("presente:"):
+            out["presentes"].append(line.split(":", 1)[1].split("=")[0].strip())
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Fase 21: probe DEDICADO de formularios HTML - mapeia superficie de ataque
+# (CSRF, mass assignment, upload de arquivo) sem depender de uma lib externa
+# de parsing HTML (html.parser e stdlib, consistente com o restante do
+# projeto que evita dependencias pesadas quando regex/stdlib bastam).
+class _FormParser(_HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.forms: List[dict] = []
+        self._current: Optional[dict] = None
+
+    def handle_starttag(self, tag, attrs):
+        d = dict(attrs)
+        if tag == "form":
+            self._current = {
+                "action": d.get("action", ""),
+                "method": (d.get("method") or "GET").upper(),
+                "fields": [],
+            }
+            self.forms.append(self._current)
+        elif tag in ("input", "select", "textarea") and self._current is not None:
+            self._current["fields"].append({
+                "tag": tag,
+                "name": d.get("name", ""),
+                "type": d.get("type", "text" if tag == "input" else tag),
+            })
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self._current = None
+
+
+def form_probe(url: str, timeout: float = 10.0) -> str:
+    """Extrai formularios HTML (action/method/campos) de uma pagina (GET).
+
+    Util para mapear superficie de CSRF (token anti-CSRF presente entre os
+    campos?), mass assignment (campos ocultos que o cliente nao deveria
+    controlar) e upload de arquivo (``type="file"``) ANTES de testar - sem
+    isso, essas analises dependiam do LLM ler o HTML cru inteiro.
+    """
+    url = (url or "").strip()
+    if not url.startswith(("http://", "https://")):
+        return f"[erro] URL sem esquema: {url}"
+    req_headers = {"User-Agent": "pentagent-form_probe/0.1",
+                  **SESSION.headers_for(url)}
+    try:
+        with httpx.Client(timeout=timeout, follow_redirects=True, verify=False,
+                          headers=req_headers) as client:
+            r = client.get(url)
+    except httpx.HTTPError as e:
+        return f"[erro] {type(e).__name__}: {e}"
+
+    parser = _FormParser()
+    try:
+        parser.feed(r.text[:200_000])
+    except Exception:  # HTML malformado nunca derruba o probe
+        pass
+
+    if not parser.forms:
+        return f"{url} -> HTTP {r.status_code} | nenhum formulario encontrado"
+
+    lines = [f"{url} -> HTTP {r.status_code} | {len(parser.forms)} formulario(s)"]
+    for i, f in enumerate(parser.forms, 1):
+        action = urljoin(url, f["action"]) if f["action"] else url
+        lines.append(f"formulario {i}: method={f['method']} action={action}")
+        if not f["fields"]:
+            lines.append("  (sem campos)")
+        for field in f["fields"]:
+            marcas = []
+            nome_low = (field["name"] or "").lower()
+            if "csrf" in nome_low or "token" in nome_low:
+                marcas.append("possivel token anti-CSRF")
+            if field["type"] == "hidden":
+                marcas.append("campo oculto (possivel mass assignment)")
+            elif field["type"] == "file":
+                marcas.append("upload de arquivo")
+            marca = f"  <- {'; '.join(marcas)}" if marcas else ""
+            lines.append(f"  campo: name={field['name']!r} type={field['type']}{marca}")
+    return "\n".join(lines)
+
+
+def parse_form_probe(text: str) -> dict:
+    """Extrai {url, status, forms, hidden_fields, file_fields, csrf_tokens}."""
+    out = {"url": "", "status": 0, "forms": 0, "hidden_fields": 0,
+           "file_fields": 0, "csrf_tokens": 0}
+    m = re.search(r"^(\S+) -> HTTP (\d+)", text or "")
+    if m:
+        out["url"] = m.group(1)
+        out["status"] = int(m.group(2))
+    out["forms"] = len(re.findall(r"^formulario \d+:", text or "", re.MULTILINE))
+    out["hidden_fields"] = (text or "").count("possivel mass assignment")
+    out["file_fields"] = (text or "").count("upload de arquivo")
+    out["csrf_tokens"] = (text or "").count("possivel token anti-CSRF")
+    return out

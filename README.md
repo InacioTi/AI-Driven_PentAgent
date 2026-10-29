@@ -3,7 +3,7 @@
 *Pentest autônomo guiado por IA, com controlador determinístico, escopo obrigatório, classificação de risco e aprovação humana — **a IA nunca é a autoridade.***
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-1107%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-1127%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -641,8 +641,19 @@ O plano de evolução por fases (com critérios de aceite e nota de VPS) está e
   para confirmar se persistem. Aceita `--json` (scripting) e `--step N`
   (um passo específico)
 
+- [x] **Novas ferramentas nativas: `header_probe` e `form_probe`** (2026-10)
+  — `header_probe(url)` analisa deterministicamente a presença/ausência de
+  HSTS, CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy e
+  Permissions-Policy, além das flags Secure/HttpOnly/SameSite de cada
+  Set-Cookie; `form_probe(url)` extrai `<form>`s (action/method/campos) via
+  `html.parser` da stdlib (sem dependência nova), marcando campos ocultos
+  (mass assignment), upload de arquivo e possível token anti-CSRF. Ambas
+  GET-only, risco `safe`, registradas em `NATIVE_TOOLS`/`TOOL_SPECS`/
+  `TOOL_ALIASES`; `WSTG-CONF-02` e `WSTG-SESS-02` do checklist passaram a
+  referenciá-las
+
 Itens menores: SQL injection explícita no playbook de demo (via HITL de
-payload); mais ferramentas nativas (form/header probe).
+payload).
 
 ## Referências
 
