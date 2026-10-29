@@ -3,7 +3,7 @@
 *Pentest autônomo guiado por IA, com controlador determinístico, escopo obrigatório, classificação de risco e aprovação humana — **a IA nunca é a autoridade.***
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-1169%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-1190%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -612,8 +612,18 @@ autoavaliando).
   fora da lista passa como `SAFE` por omissão — não é análise semântica.
 - ~~`--yes` ainda é tudo-ou-nada por run~~ **Resolvido:** `--yes-tools` escopa `--yes` por ferramenta (ex.: `--yes-tools nmap,http_probe`) - só as ferramentas listadas pulam o HITL quando `CAUTION`; qualquer outra continua pedindo aprovação pela política normal. Sem `--yes-tools`, `--yes` continua tudo-ou-nada (comportamento legado preservado). Use apenas em laboratório/CI/engajamento já aprovado para aquelas ferramentas.
 - ~~O Sintetizador pode gerar achados quase duplicados a partir de um único evento real~~ **Resolvido:** o relatório final agora deduplica por similaridade de texto (título + descrição + evidência, mesmo alvo e categoria) via `difflib.SequenceMatcher` puro-Python - determinístico, sem LLM (`pentagent/reporting/dedup.py`). Achados dobrados aparecem numa nota explícita no relatório; nada é descartado do `RunState`/Findings DB/SARIF, só não é repetido na visão do relatório Markdown.
-- XBEN real (104 desafios) e taxa de FP em amostra grande continuam **não
-  executados** nesta máquina.
+- ~~XBEN real (104 desafios) continua não executado nesta máquina~~
+  **Preparado, execução pendente do operador:** este sandbox não tem rede
+  irrestrita nem credencial de provedor pago, então o XBEN real nunca foi
+  (nem pode ser) executado *aqui* — mas agora há um script
+  (`eval/xben_real_setup.py`, atalho `scripts/xben-real-prepare.sh`) que
+  builda/sobe cada desafio real, extrai porta+flag e gera o descritor
+  `--xben-file` pronto para o harness, mais um guia completo
+  ([docs/XBEN-REAL.md](docs/XBEN-REAL.md)) para o operador rodar na
+  própria máquina, em lotes, com provedor/credenciais reais. A execução
+  de fato (e portanto o resultado) continua pendente do operador. Taxa de
+  FP em amostra grande continua **não executada** nesta máquina pelo
+  mesmo motivo (rede/custo).
 
 ## Roadmap
 
@@ -684,6 +694,18 @@ O plano de evolução por fases (com critérios de aceite e nota de VPS) está e
   que também afetava `bin_hash`: um artefato local com nome formato-de-
   domínio (`policy.json`) era lido como alvo de rede fora de escopo
   (`NATIVE_LOCAL_ARTIFACT_TOOLS` em `pentagent/safety/scope.py`)
+
+- [x] **XBEN real (104 desafios) — ferramentas prontas para o operador
+  rodar** (2026-10) — `eval/xben_real_setup.py` (+ atalho
+  `scripts/xben-real-prepare.sh`) builda/sobe cada desafio real do
+  [XBOW Validation Benchmarks](https://github.com/xbow-engineering/validation-benchmarks)
+  via `make build`/`make run`, extrai a porta de host do
+  `docker-compose.yml` e a flag esperada do arquivo de solução, e gera o
+  descritor `--xben-file` já no formato lido por `eval/xben.py` —
+  compatibilidade end-to-end testada. Guia completo em
+  [docs/XBEN-REAL.md](docs/XBEN-REAL.md) (pré-requisitos, passo a passo
+  em lotes, custo, solução de problemas). A execução de fato continua
+  pendente do operador (rede/Docker/credenciais que este sandbox não tem)
 
 Itens menores: SQL injection explícita no playbook de demo (via HITL de
 payload).

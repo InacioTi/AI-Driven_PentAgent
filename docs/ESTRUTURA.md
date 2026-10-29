@@ -44,6 +44,7 @@ AI-Driven_PentAgent/
 │   ├── suites.py             # alvos fixos (lab/url/docker) + achados esperados
 │   ├── docker_target.py      # sobe/derruba alvo Docker (docker run / compose)
 │   ├── xben.py               # benchmark XBEN/XBOW (flag FLAG{...} + scoring)
+│   ├── xben_real_setup.py    # prepara o XBEN REAL (104 desafios) p/ rodar fora do sandbox (Fase 21)
 │   ├── harness.py            # executa N modelos e calcula métricas
 │   ├── run.py                # CLI: list | run | fp-sample | dashboard
 │   ├── fp_sample.py          # taxa de falso-positivo com amostra ROTULADA (P2.3)
@@ -53,6 +54,7 @@ AI-Driven_PentAgent/
 ├── benchmarks/               # descritores de alvo/desafio (--suite-file/--xben-file)
 │   ├── README.md             # schema do descritor + regra de scoring
 │   ├── xben.yaml             # formato XBEN (XBOW): template + desafio offline
+│   ├── xben-real.yaml        # (gerado) descritor do XBEN real - ver docs/XBEN-REAL.md
 │   └── alvos.yaml            # alvos próprios (url/docker) — template
 │
 ├── pentagent/                # pacote principal (código do agente)
@@ -139,6 +141,7 @@ AI-Driven_PentAgent/
 | mudar a relevância/teto da seleção de skills | `pentagent/skills/selector.py` (`MIN_SCORE`, `MAX_SKILLS`, política v1) |
 | mudar o mapeamento skill -> ferramentas | `pentagent/skills/compat.py` |
 | mudar o texto/limites do bloco consultivo | `pentagent/skills/context.py` (preâmbulo, caps, `SKILL_SYSTEM_RULE`) |
+| preparar/rodar o XBEN real (104 desafios) fora do sandbox | `eval/xben_real_setup.py` + `scripts/xben-real-prepare.sh` (ver `docs/XBEN-REAL.md`) |
 
 ## Regras de organização
 

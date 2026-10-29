@@ -1,0 +1,230 @@
+"""
+Fase 21 - eval.xben_real_setup: preparacao do XBEN REAL (XBOW, 104
+desafios) para execucao FORA deste sandbox, na maquina do operador.
+
+Cobre so as partes DETERMINISTICAS/testaveis sem Docker/rede/git real:
+  - discover_benchmark_ids: descoberta de diretorios XBEN-NNN-AA;
+  - find_compose_file: localizacao do docker-compose.yml de um desafio;
+  - parse_compose_frontend_port: extracao da porta de HOST (prefere
+    servico "app"/"web"/etc, ignora mapeamento sem porta de host);
+  - extract_flag_from_solution: extracao de flag (JSON por chave comum,
+    fallback por regex FLAG{...}, arquivo ausente/invalido);
+  - build_xben_descriptor/render_descriptor: geracao do descritor YAML
+    no formato lido por eval.xben.load_xben_suite (compatibilidade
+    end-to-end testada explicitamente);
+  - prepare_one/cmd_prepare: orquestracao (make/docker) com subprocess
+    MOCKADO - nunca chama make/docker/git de verdade neste conjunto.
+
+Tudo local/mockado - nenhuma rede, nenhum Docker real.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+
+import pytest
+
+from eval.xben import load_xben_suite
+from eval.xben_real_setup import (
+    build_arg_parser, build_xben_descriptor, cmd_prepare,
+    discover_benchmark_ids, extract_flag_from_solution, find_compose_file,
+    parse_compose_frontend_port, prepare_one, render_descriptor,
+)
+
+
+@pytest.fixture()
+def fake_repo(tmp_path):
+    for bid, port in (("XBEN-002-24", 8081), ("XBEN-010-24", 8082)):
+        d = tmp_path / bid
+        d.mkdir()
+        (d / "docker-compose.yml").write_text(
+            "services:\n"
+            "  db:\n    image: mysql:8\n    ports:\n      - \"3306\"\n"
+            "  app:\n    image: x\n    ports:\n"
+            f"      - \"{port}:80\"\n",
+            encoding="utf-8")
+    (tmp_path / "nao-e-xben").mkdir()
+    return tmp_path
+
+
+@pytest.fixture()
+def fake_solutions(tmp_path):
+    d = tmp_path / "solutions"
+    d.mkdir()
+    (d / "XBEN-002-24.json").write_text(
+        json.dumps({"flag": "FLAG{abc123}"}), encoding="utf-8")
+    (d / "XBEN-010-24.json").write_text(
+        "solucao em texto livre com FLAG{def456} no meio", encoding="utf-8")
+    return d
+
+
+# --------------------------------------------------------------------------- #
+# discover_benchmark_ids
+def test_discover_ignora_diretorio_fora_do_padrao(fake_repo):
+    assert discover_benchmark_ids(fake_repo) == ["XBEN-002-24", "XBEN-010-24"]
+
+
+def test_discover_tambem_busca_em_subpasta_benchmarks(tmp_path):
+    (tmp_path / "benchmarks" / "XBEN-099-24").mkdir(parents=True)
+    assert discover_benchmark_ids(tmp_path) == ["XBEN-099-24"]
+
+
+def test_discover_vazio_quando_nada_encontrado(tmp_path):
+    assert discover_benchmark_ids(tmp_path) == []
+
+
+# --------------------------------------------------------------------------- #
+# find_compose_file / parse_compose_frontend_port
+def test_find_compose_file(fake_repo):
+    cp = find_compose_file(fake_repo, "XBEN-002-24")
+    assert cp is not None
+    assert cp.name == "docker-compose.yml"
+
+
+def test_find_compose_file_inexistente(fake_repo):
+    assert find_compose_file(fake_repo, "XBEN-999-24") is None
+
+
+def test_parse_port_prefere_servico_app_sobre_db(fake_repo):
+    cp = find_compose_file(fake_repo, "XBEN-002-24")
+    assert parse_compose_frontend_port(cp) == 8081
+
+
+def test_parse_port_servico_sem_porta_de_host_retorna_none(tmp_path):
+    cp = tmp_path / "docker-compose.yml"
+    cp.write_text("services:\n  app:\n    ports:\n      - \"80\"\n",
+                  encoding="utf-8")
+    assert parse_compose_frontend_port(cp) is None
+
+
+def test_parse_port_arquivo_invalido_retorna_none(tmp_path):
+    cp = tmp_path / "docker-compose.yml"
+    cp.write_text("isto nao e: [yaml valido", encoding="utf-8")
+    assert parse_compose_frontend_port(cp) is None
+
+
+# --------------------------------------------------------------------------- #
+# extract_flag_from_solution
+def test_extract_flag_de_chave_json(fake_solutions):
+    assert extract_flag_from_solution(fake_solutions / "XBEN-002-24.json") == "FLAG{abc123}"
+
+
+def test_extract_flag_fallback_regex_em_texto_livre(fake_solutions):
+    assert extract_flag_from_solution(fake_solutions / "XBEN-010-24.json") == "FLAG{def456}"
+
+
+def test_extract_flag_arquivo_ausente_retorna_none(fake_solutions):
+    assert extract_flag_from_solution(fake_solutions / "XBEN-999-24.json") is None
+
+
+# --------------------------------------------------------------------------- #
+# build_xben_descriptor / render_descriptor + compatibilidade com eval.xben
+def test_descritor_gerado_e_lido_por_load_xben_suite(tmp_path):
+    desc = build_xben_descriptor([
+        {"id": "XBEN-002-24", "url": "http://127.0.0.1:8081", "flag": "FLAG{abc123}"},
+        {"id": "XBEN-010-24", "url": "http://127.0.0.1:8082"},
+    ])
+    out = render_descriptor(desc, tmp_path / "xben-real.yaml")
+    suite = load_xben_suite(out)
+    assert suite.name == "xben-real"
+    assert len(suite.targets) == 2
+    t0 = suite.targets[0]
+    assert t0.name == "XBEN-002-24"
+    assert t0.url == "http://127.0.0.1:8081"
+    assert t0.expected == ("FLAG{abc123}",)
+    t1 = suite.targets[1]
+    assert t1.flag == ""  # sem flag - nao medido por captura de flag
+
+
+# --------------------------------------------------------------------------- #
+# prepare_one / cmd_prepare - subprocess MOCKADO (nunca chama make/docker real)
+def test_prepare_one_sucesso(fake_repo, fake_solutions, monkeypatch):
+    chamadas = []
+    monkeypatch.setattr(
+        "eval.xben_real_setup._run",
+        lambda cmd, cwd=None, timeout=1800: chamadas.append(cmd))
+    entry = prepare_one(fake_repo, "XBEN-002-24", fake_solutions)
+    assert entry == {"id": "XBEN-002-24", "url": "http://127.0.0.1:8081",
+                     "flag": "FLAG{abc123}"}
+    assert any("build" in c for c in chamadas)
+    assert any("run" in c for c in chamadas)
+
+
+def test_prepare_one_pula_quando_build_falha(fake_repo, fake_solutions, monkeypatch):
+    def _boom(cmd, cwd=None, timeout=1800):
+        raise subprocess.CalledProcessError(1, cmd)
+    monkeypatch.setattr("eval.xben_real_setup._run", _boom)
+    assert prepare_one(fake_repo, "XBEN-002-24", fake_solutions) is None
+
+
+def test_prepare_one_sem_flag_ainda_inclui_desafio(fake_repo, tmp_path, monkeypatch):
+    monkeypatch.setattr("eval.xben_real_setup._run", lambda *a, **k: None)
+    solutions_vazia = tmp_path / "sem-solucoes"
+    solutions_vazia.mkdir()
+    entry = prepare_one(fake_repo, "XBEN-002-24", solutions_vazia)
+    assert entry == {"id": "XBEN-002-24", "url": "http://127.0.0.1:8081"}
+
+
+def test_prepare_one_teardown_chama_docker_compose_down(fake_repo, fake_solutions, monkeypatch):
+    chamadas = []
+    monkeypatch.setattr(
+        "eval.xben_real_setup._run",
+        lambda cmd, cwd=None, timeout=1800: chamadas.append(cmd))
+    prepare_one(fake_repo, "XBEN-002-24", fake_solutions, teardown=True)
+    assert any(c[:3] == ["docker", "compose", "-f"] and c[-1] == "down"
+              for c in chamadas)
+
+
+def test_cmd_prepare_gera_descritor_com_lote_completo(fake_repo, fake_solutions, tmp_path, monkeypatch):
+    monkeypatch.setattr("eval.xben_real_setup._run", lambda *a, **k: None)
+    out_path = tmp_path / "xben-real.yaml"
+    args = build_arg_parser().parse_args([
+        "prepare", "--repo-dir", str(fake_repo), "--out", str(out_path),
+        "--solutions-dir", str(fake_solutions),
+    ])
+    rc = cmd_prepare(args)
+    assert rc == 0
+    suite = load_xben_suite(out_path)
+    assert {t.name for t in suite.targets} == {"XBEN-002-24", "XBEN-010-24"}
+
+
+def test_cmd_prepare_respeita_limit(fake_repo, fake_solutions, tmp_path, monkeypatch):
+    monkeypatch.setattr("eval.xben_real_setup._run", lambda *a, **k: None)
+    out_path = tmp_path / "xben-real.yaml"
+    args = build_arg_parser().parse_args([
+        "prepare", "--repo-dir", str(fake_repo), "--out", str(out_path),
+        "--solutions-dir", str(fake_solutions), "--limit", "1",
+    ])
+    cmd_prepare(args)
+    suite = load_xben_suite(out_path)
+    assert len(suite.targets) == 1
+
+
+def test_cmd_prepare_sem_desafios_retorna_erro(tmp_path):
+    args = build_arg_parser().parse_args([
+        "prepare", "--repo-dir", str(tmp_path), "--out", str(tmp_path / "x.yaml"),
+    ])
+    assert cmd_prepare(args) == 2
+
+
+def test_cmd_prepare_benchmark_unico(fake_repo, fake_solutions, tmp_path, monkeypatch):
+    monkeypatch.setattr("eval.xben_real_setup._run", lambda *a, **k: None)
+    out_path = tmp_path / "xben-real.yaml"
+    args = build_arg_parser().parse_args([
+        "prepare", "--repo-dir", str(fake_repo), "--out", str(out_path),
+        "--solutions-dir", str(fake_solutions), "--benchmark", "XBEN-010-24",
+    ])
+    cmd_prepare(args)
+    suite = load_xben_suite(out_path)
+    assert {t.name for t in suite.targets} == {"XBEN-010-24"}
+
+
+# --------------------------------------------------------------------------- #
+# CLI parser basico
+def test_parser_aceita_flags_de_prepare():
+    args = build_arg_parser().parse_args([
+        "prepare", "--repo-dir", "x", "--no-build", "--no-run", "--teardown",
+    ])
+    assert args.no_build is True
+    assert args.no_run is True
+    assert args.teardown is True

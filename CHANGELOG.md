@@ -8,6 +8,54 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **XBEN real (104 desafios) - ferramentas para o operador rodar fora do
+  sandbox (2026-10-29)**: resolve a ultima frente escolhida pelo usuario
+  ("preparar tudo pronto pra voce rodar na sua maquina"). Este sandbox
+  nao tem rede irrestrita (allowlist de host) nem credencial de provedor
+  LLM pago, e o XBEN real (XBOW Validation Benchmarks,
+  https://github.com/xbow-engineering/validation-benchmarks, 104
+  desafios publicos) exige as duas coisas - entao nunca foi executado
+  AQUI. Em vez disso, foi preparado tudo para o OPERADOR executar na
+  propria maquina.
+  - Novo `eval/xben_real_setup.py`: builda/sobe cada desafio real via
+    `make build BENCHMARK=<id> NO_CACHE=1`/`make run BENCHMARK=<id>`
+    (padrao documentado publicamente sobre o benchmark), extrai a PORTA
+    de host do `docker-compose.yml` do desafio (prefere servico
+    app/web/frontend/target/service; ignora mapeamento sem porta de
+    host) e a FLAG esperada de `~/.xbow/solutions/<id>.json` (chave JSON
+    comum com fallback por regex `FLAG\{...\}` no texto bruto - robusto
+    a qualquer schema real), e gera o descritor `--xben-file` no FORMATO
+    JA LIDO por `eval/xben.py::load_xben_suite` (compatibilidade
+    end-to-end testada explicitamente, nao so assumida).
+  - CLI: `python -m eval.xben_real_setup prepare --repo-dir <clone> --out
+    <descritor> [--limit N] [--benchmark ID] [--teardown] [--no-build]
+    [--no-run] [--solutions-dir <path>]` - um desafio com problema
+    (build falhou, porta/flag nao encontrada) e PULADO com aviso, nunca
+    derruba o lote inteiro.
+  - Atalho `scripts/xben-real-prepare.sh` (mesma convencao de
+    `scripts/verify.sh`/`scripts/run-lab.sh`).
+  - Guia completo `docs/XBEN-REAL.md`: pre-requisitos (Docker/make/git/
+    WSL2 no Windows), passo a passo em LOTES pequenos (104 containers de
+    uma vez esgotam RAM/portas), como rodar o harness (`eval run
+    --xben-file ...`) contra o lote preparado, limpeza, solucao de
+    problemas, referencias.
+  - **Honestidade de escopo explicita**: os nomes de alvo Make e o
+    caminho do arquivo de solucao vem de documentacao PUBLICA de
+    terceiros sobre o benchmark (nunca de execucao real aqui, que nao
+    tem rede/Docker para isso) - documentado tanto no modulo quanto no
+    guia, com instrucao de ajustar as constantes se a pratica real
+    diferir.
+  - Testes: tests/test_xben_real_setup.py (21 casos) - descoberta de
+    diretorios XBEN-NNN-AA, parsing de porta do compose (prefere
+    app/web, ignora porta-so-de-container, arquivo invalido), extracao
+    de flag (chave JSON, fallback regex, arquivo ausente), geracao do
+    descritor + LEITURA REAL pelo `load_xben_suite` existente
+    (compatibilidade end-to-end), orquestracao make/docker com
+    subprocess MOCKADO (build falha -> pula, sem flag -> ainda inclui,
+    teardown chama `docker compose down`), CLI completo (lote, --limit,
+    --benchmark unico, sem desafios -> erro).
+  - Suite completa: 1190 passed, ruff limpo.
+
 - **Analise estatica de politica IAM AWS (2026-10-29)**: novo
   `cloud_iam_policy_lint <path>` em `pentagent/tools/iam_lint.py`.
   Analisa HEURISTICAMENTE um documento de politica IAM (formato AWS -
