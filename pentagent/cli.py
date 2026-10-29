@@ -76,6 +76,20 @@ def _finalize_deliverables(state, run_dir, audit=None, export=True,
     out: dict = {"exports": {}, "signature": None}
     if export:
         out["exports"] = sarif_mod.write_all(state, run_dir)
+        # Fase 21: HTML/PDF sao exportados SEMPRE que `export` esta ativo
+        # (mesma flag --no-export que controla SARIF/DefectDojo/Faraday) -
+        # sao visualizacoes do MESMO report.md, nao um formato de ingestao
+        # de plataforma, entao nao ganham sua propria flag de liga/desliga.
+        try:
+            from pentagent.reporting.export_html import write_html
+            out["exports"]["html"] = write_html(run_dir)
+        except Exception as e:  # nunca derruba o run por um exportador best-effort
+            out["exports"]["html_erro"] = str(e)
+        try:
+            from pentagent.reporting.export_pdf import write_pdf
+            out["exports"]["pdf"] = write_pdf(run_dir)
+        except Exception as e:
+            out["exports"]["pdf_erro"] = str(e)
     # Assinatura: explicita (--approver/--sign-key) ou via env PENTAGENT_SIGN_KEY.
     want_sign = bool(approver) or bool(sign_key) or bool(
         os.getenv("PENTAGENT_SIGN_KEY", ""))
@@ -91,6 +105,16 @@ def _finalize_deliverables(state, run_dir, audit=None, export=True,
                              signed_at=signed_at)
         generate_report(state, run_dir, audit)
         sarif_mod.write_all(state, run_dir)
+        try:
+            from pentagent.reporting.export_html import write_html
+            out["exports"]["html"] = write_html(run_dir)
+        except Exception as e:
+            out["exports"]["html_erro"] = str(e)
+        try:
+            from pentagent.reporting.export_pdf import write_pdf
+            out["exports"]["pdf"] = write_pdf(run_dir)
+        except Exception as e:
+            out["exports"]["pdf_erro"] = str(e)
     sign_mod.sign_report(run_dir, approver=approver, key=sign_key or None,
                          signed_at=signed_at)
     out["signature"] = sign_mod.verify_signature(run_dir, key=sign_key or None)

@@ -7,3 +7,8 @@ rich==15.0.0
 PyYAML==6.0.3
 # AWS S3 (Fase 16 - cobertura cloud, enumeracao anonima de bucket).
 boto3==1.43.116
+# Exportacao do relatorio em HTML/PDF (Fase 21). markdown converte o
+# report.md puro Python; fpdf2 renderiza PDF sem motor de navegador nem
+# bibliotecas nativas (Pango/Cairo) - instala e roda igual em Windows/Linux.
+markdown==3.7
+fpdf2==2.8.2

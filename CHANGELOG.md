@@ -8,6 +8,36 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Exportacao do relatorio em HTML/PDF (2026-10-29)**: resolve o item
+  "Itens menores" do README. Ate aqui so havia Markdown + SARIF/
+  DefectDojo/Faraday; agora cada run gera tambem `report.html` e
+  `report.pdf` a partir do MESMO `report.md`, sob a mesma flag
+  `--no-export` que ja controlava os outros formatos.
+  - `pentagent/reporting/export_html.py` (`render_fragment`/`write_html`):
+    converte o Markdown via biblioteca `markdown` (puro Python) numa
+    pagina HTML autonoma com CSS embutido - abre offline, sem rede, em
+    qualquer navegador.
+  - `pentagent/reporting/export_pdf.py` (`write_pdf`): renderiza o MESMO
+    fragmento HTML via `fpdf2` - puro Python, sem motor de navegador nem
+    bibliotecas nativas (Pango/Cairo, que o WeasyPrint exigiria), entao
+    instala e roda igual em Windows/Linux/macOS sem nenhum binario
+    externo. fpdf2 usa fontes CORE (latin-1); caracteres fora disso
+    (travessao em-dash, aspas tipograficas, etc - comuns no texto gerado
+    pelo relatorio) sao normalizados para o equivalente ASCII mais
+    proximo antes de renderizar, com uma rede de seguranca final que
+    nunca derruba a geracao do PDF por um caractere exotico isolado.
+  - Novas dependencias (requirements.txt): `markdown==3.7`, `fpdf2==2.8.2`.
+  - Integrado em `_finalize_deliverables` (pentagent/cli.py) nos dois
+    pontos em que SARIF ja era (re)exportado, incluindo apos a assinatura
+    do laudo - o HTML/PDF sempre reflete a versao final do `report.md`.
+    Best-effort: uma falha no exportador HTML/PDF nunca derruba o run.
+  - Testes: tests/test_export_html_pdf.py (7 casos) - conversao de
+    titulos/tabelas, pagina HTML autonoma com CSS embutido, sanitizacao
+    de pontuacao tipografica para latin-1 (nunca lanca excecao mesmo com
+    caractere exotico remanescente), PDF valido (assinatura `%PDF-`) e
+    nao-vazio.
+  - Suite completa: 1096 passed, ruff limpo.
+
 - **--yes GRANULAR por ferramenta (--yes-tools) (2026-10-29)**: resolve a
   limitacao apontada no README ("--yes ainda e tudo-ou-nada por run").
   Nova flag `--yes-tools` (lista de ferramentas separada por virgula)

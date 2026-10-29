@@ -3,7 +3,7 @@
 *Pentest autônomo guiado por IA, com controlador determinístico, escopo obrigatório, classificação de risco e aprovação humana — **a IA nunca é a autoridade.***
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-1089%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-1096%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -623,10 +623,19 @@ O plano de evolução por fases (com critérios de aceite e nota de VPS) está e
 - [x] Fase 14 — endurecimento + relatório auditável (evidência bruta, cadeia de ataque, CVSS determinístico, export SARIF/DefectDojo/Faraday, assinatura, dashboard do eval, cache do grafo, MCP do Burp) + integrações CLI: cliente MCP genérico, viewer web local, escopo por diff de CI/CD e modo Reteste
 - [x] **Validação de campo + correção de bugs reais** (2026-10) — primeiro run contra alvo autorizado real via OpenRouter/Claude Sonnet 4.5; análise forense do relatório revelou e corrigiu três bugs reais (preço de modelo ausente, falso positivo de login, comando malformado derrubando o run) e motivou a aprovação HITL por tarefa
 
+- [x] **Exportação HTML/PDF do relatório** (2026-10) — além do Markdown/
+  SARIF/DefectDojo/Faraday, cada run agora gera `report.html` (página
+  autônoma com CSS embutido, abre offline) e `report.pdf` (fpdf2, puro
+  Python, sem motor de navegador nem libs nativas) a partir do mesmo
+  `report.md` — controlado pela mesma flag `--no-export`
+- [x] **Deduplicação determinística de achados quase-duplicados no
+  relatório final** (2026-10) — segunda passada por similaridade de texto
+  (`difflib.SequenceMatcher`) na hora de montar o relatório Markdown; não
+  reescreve `state.findings`/Findings DB/SARIF
+
 Itens menores: SQL injection explícita no playbook de demo (via HITL de
-payload); mais ferramentas nativas (form/header probe); exportação HTML/PDF;
-replay de run (`state.json`); deduplicação determinística de achados quase
-idênticos no relatório final.
+payload); mais ferramentas nativas (form/header probe); replay de run
+(`state.json`).
 
 ## Referências
 
