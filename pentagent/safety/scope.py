@@ -69,6 +69,17 @@ _DOMAIN_RE = re.compile(
     r"[a-zA-Z]{2,24}\b"
 )
 
+# Fase 21: nomes de SCRIPT (ex: 'secretsdump.py', 'GetNPUsers.py') tem o
+# mesmo formato textual de um dominio ('nome.extensao') e seriam tratados
+# como alvo de rede fora de escopo por omissao - um falso positivo real
+# ao invocar ferramentas AD/Impacket legitimas via 'cmd'. Essas extensoes
+# sao de SCRIPT/BINARIO, nao de dominio real, e sao filtradas da extracao
+# generica de hosts (o alvo de rede em si, se presente no comando, ainda
+# e extraido e verificado normalmente).
+_SCRIPT_EXTENSIONS = frozenset({
+    "py", "sh", "ps1", "rb", "pl", "bat", "exe", "jar",
+})
+
 
 class _HostMatcher:
     """Conjunto de IPs, ranges CIDR e dominios normalizados."""
@@ -246,7 +257,11 @@ class Scope:
         for m in _IPV4_RE.finditer(cmd_no_urls):
             found.append(m.group(0))
         for m in _DOMAIN_RE.finditer(cmd_no_urls):
-            found.append(m.group(0).lower())
+            candidate = m.group(0).lower()
+            ext = candidate.rsplit(".", 1)[-1]
+            if ext in _SCRIPT_EXTENSIONS:
+                continue  # nome de script, nao e um alvo de rede
+            found.append(candidate)
         # dedup preservando ordem
         seen, out = set(), []
         for h in found:

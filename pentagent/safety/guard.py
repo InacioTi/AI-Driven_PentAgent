@@ -40,6 +40,14 @@ _BLOCK_PATTERNS = [
     r">\s*/dev/sd[a-z]",                                  # sobrescrever disco
     r"\bwmic\s+process\s+call\s+create\b.*powershell",
     r"\bwevtutil\s+cl\b",                                 # limpar logs do host
+    # Fase 21: mais padroes destrutivos/evasao de defesa - cobertura
+    # ampliada do catalogo de regex do Guard (item de roadmap).
+    r"\bvssadmin\s+delete\s+shadows\b",                  # apaga shadow copies (ransomware-like)
+    r"\bbcdedit\b.*(deletevalue|/set\b)",                 # altera bootloader
+    r"\bcipher\s+/w\b",                                   # sobrescrita segura de disco livre
+    r"\bwbadmin\s+delete\s+(catalog|backup)\b",           # apaga backups do host
+    r"\bnet\s+localgroup\s+administrators\b.*\s/add\b", # escalonamento de conta local
+    r"\bDisable-WindowsOptionalFeature\b|\bSet-MpPreference\b.*-DisableRealtimeMonitoring",  # desligar defesas do host
 ]
 
 # --------------------------------------------------------------------------- #
@@ -65,6 +73,19 @@ _CAUTION_PATTERNS = [
     # CAUTION; leitura do Proxy/Scanner (issues/history/tools) permanece SAFE.
     r"\bburp_mcp\b\s+action\s*=\s*(request|repeater|scan|collaborator)",
     r"\b\d{3,}\s*(?=\s*(?:-t|-p))|\b-t\s*(5[1-9]|[6-9]\d)\b",  # paralelismo alto
+    # Fase 21: ferramentas de mercado comuns em pentest/AD que hoje
+    # passariam como SAFE por omissao quando invocadas via 'cmd'.
+    r"\bgobuster\b|\bffuf\b|\bwfuzz\b",                   # fuzzers web via shell generico
+    r"\bjohn\b|\bhashcat\b",                               # quebra de hash offline
+    r"\bresponder\b|\bmitm6\b",                            # envenenamento LLMNR/NBT-NS/DHCPv6
+    r"\bcrackmapexec\b|\bnetexec\b",                       # spray/lateral AD
+    r"\bimpacket-?(secretsdump|psexec|wmiexec|smbexec|getnpusers|getuserspns|dcomexec|atexec)\b",  # Impacket
+    r"\bsecretsdump\.py\b|\bgetnpusers\.py\b|\bgetuserspns\.py\b",  # mesmos scripts, invocacao direta
+    r"\bbloodhound-python\b|\bsharphound\b",               # coleta de grafo AD (BloodHound)
+    r"\bevil-winrm\b",                                      # shell remoto via WinRM
+    r"\bmimikatz\b",                                        # dump de credenciais em memoria
+    r"\bxfreerdp\b|\brdesktop\b",                          # login remoto RDP
+    r"\bchisel\b|\bligolo-?(ng)?\b",                       # pivoting/tunelamento
 ]
 
 # --------------------------------------------------------------------------- #
