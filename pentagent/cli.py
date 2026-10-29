@@ -186,6 +186,10 @@ def cmd_run(args) -> int:
         model=args.model, base_url=args.base_url, api_key=args.api_key,
         temperature=args.temperature, mode=args.mode, max_steps=args.max_steps,
         runs_dir=PROJECT_ROOT / "runs", auto_yes=args.yes,
+        auto_yes_tools=frozenset(
+            t.strip().lower() for t in getattr(args, 'yes_tools', '').split(',')
+            if t.strip()
+        ),
         timeout_cmd=args.timeout, focus_phase=args.focus_phase,
         run_id=args.run_id or "", pentest_type=pentest_type,
         engagement=engagement, standard=standard, scope_deny=scope_deny,
@@ -1515,6 +1519,14 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--max-steps", type=int, default=25)
     r.add_argument("--yes", action="store_true",
                    help="auto-aprova comandos intrusivos (usar com criterio)")
+    r.add_argument("--yes-tools", default="",
+                   help="Fase 21: escopo granular do --yes. Lista de "
+                        "ferramentas separadas por virgula (ex.: "
+                        "'nmap,http_probe') que --yes aprova automaticamente "
+                        "quando CAUTION; qualquer OUTRA ferramenta CAUTION "
+                        "continua pedindo aprovacao humana normalmente. "
+                        "Vazio (default) preserva o comportamento legado de "
+                        "--yes: aprova TODO comando CAUTION do run.")
     r.add_argument("--timeout", type=float, default=90,
                    help="timeout por comando em segundos")
     r.add_argument("--focus-phase", default="", choices=["", "recon", "enumerate",

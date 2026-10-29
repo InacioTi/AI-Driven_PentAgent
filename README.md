@@ -3,7 +3,7 @@
 *Pentest autônomo guiado por IA, com controlador determinístico, escopo obrigatório, classificação de risco e aprovação humana — **a IA nunca é a autoridade.***
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-1084%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-1089%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -289,6 +289,7 @@ Flags principais de `run`:
 | `--mode` | `interactive` (HITL), `auto` (SAFE automático) ou `dry` (plano) |
 | `--max-steps` | limite de passos (default 25) |
 | `--yes` | auto-aprova CAUTION (equivale a `auto` + `--yes`) |
+| `--yes-tools` | escopa `--yes` por ferramenta (ex.: `nmap,http_probe`) - so essas pulam o HITL quando CAUTION; qualquer outra continua pedindo aprovacao. Vazio = `--yes` tudo-ou-nada (legado) |
 | `--focus-phase` | restringe a fase (recon/enumerate/test/exploit/verify) |
 | `--timeout` | timeout por comando em segundos (default 90) |
 | `--task-approval-cap` | quantas vezes uma aprovação "por tarefa" (`t`) pode ser reaproveitada antes de perguntar de novo (default 15) |
@@ -594,8 +595,7 @@ autoavaliando).
 - A classificação de risco (`SAFE`/`CAUTION`/`BLOCKED`) é uma lista de regex.
   Cobre bem o catálogo de ferramentas atual, mas qualquer binário ou sintaxe
   fora da lista passa como `SAFE` por omissão — não é análise semântica.
-- `--yes` ainda é tudo-ou-nada por run (desliga HITL para toda `CAUTION`, não
-  por classe de ação). Use apenas em laboratório/CI.
+- ~~`--yes` ainda é tudo-ou-nada por run~~ **Resolvido:** `--yes-tools` escopa `--yes` por ferramenta (ex.: `--yes-tools nmap,http_probe`) - só as ferramentas listadas pulam o HITL quando `CAUTION`; qualquer outra continua pedindo aprovação pela política normal. Sem `--yes-tools`, `--yes` continua tudo-ou-nada (comportamento legado preservado). Use apenas em laboratório/CI/engajamento já aprovado para aquelas ferramentas.
 - ~~O Sintetizador pode gerar achados quase duplicados a partir de um único evento real~~ **Resolvido:** o relatório final agora deduplica por similaridade de texto (título + descrição + evidência, mesmo alvo e categoria) via `difflib.SequenceMatcher` puro-Python - determinístico, sem LLM (`pentagent/reporting/dedup.py`). Achados dobrados aparecem numa nota explícita no relatório; nada é descartado do `RunState`/Findings DB/SARIF, só não é repetido na visão do relatório Markdown.
 - XBEN real (104 desafios) e taxa de FP em amostra grande continuam **não
   executados** nesta máquina.

@@ -61,7 +61,7 @@ from pentagent.executor import (
     EXECUTOR_SYSTEM, SYNTH_SYSTEM, parse_call, parse_findings_ex,
 )
 from pentagent.tools import catalog_text, dispatch
-from pentagent.tools.base import TYPED_TOOLS, parse_output
+from pentagent.tools.base import TYPED_TOOLS, parse_output, parse_tool_call
 from pentagent.tools.spec import (
     ToolValidationError,
     build_command,
@@ -105,6 +105,12 @@ class RunConfig:
     run_id: str = ""
     runs_dir: Path = field(default_factory=lambda: Path("runs"))
     auto_yes: bool = False             # aprova caution automaticamente
+    # Fase 21: granularidade do --yes. Vazio (padrao) preserva o
+    # comportamento legado - --yes aprova TODO comando CAUTION do run.
+    # Nao vazio - --yes so aprova automaticamente as ferramentas listadas
+    # aqui (ex.: {"nmap", "http_probe"}); qualquer outra ferramenta
+    # CAUTION continua exigindo aprovacao humana normalmente.
+    auto_yes_tools: frozenset = field(default_factory=frozenset)
     timeout_cmd: float = 90
     focus_phase: str = ""
     # Fase 10: tipo de pentest, escopo estruturado e validacao humana (HITL).
@@ -185,10 +191,13 @@ class Orchestrator:
         if cfg.scope_file:
             self._init_scope_watcher(cfg.scope_file)
 
+        self._auto_yes_tools = frozenset(
+            t.strip().lower() for t in (cfg.auto_yes_tools or []) if t.strip()
+        )
         self.risk_policy = dict(RISK_POLICY_DEFAULT)
         if cfg.mode == "dry":
             self.risk_policy = {"safe": "never", "caution": "never", "blocked": "never"}
-        elif cfg.auto_yes:
+        elif cfg.auto_yes and not self._auto_yes_tools:
             self.risk_policy["caution"] = "auto"
             # Producao / P-HARDEN1: --yes remove o unico gate humano do run
             # (TODO comando CAUTION passa a executar sem aprovacao, nao so os
@@ -201,6 +210,19 @@ class Orchestrator:
                 "classificado CAUTION (sqlmap, hydra, auth_login, etc.) vai "
                 "executar [bold]sem aprovacao humana[/bold] neste run. "
                 "Use apenas em laboratorio/CI; nao recomendado em engajamento real."
+            )
+        elif cfg.auto_yes and self._auto_yes_tools:
+            # Fase 21: --yes GRANULAR (--yes-tools) - so as ferramentas
+            # listadas pulam o HITL; todo o resto CAUTION continua pedindo
+            # aprovacao pela politica normal (ask/never). Mantem
+            # self.risk_policy["caution"] como estava (nao vira "auto" aqui);
+            # quem decide por ferramenta e _effective_caution_policy().
+            console.print(
+                "[bold yellow]AVISO:[/bold yellow] --yes-tools esta ativo - "
+                "SO estas ferramentas vao executar sem aprovacao humana "
+                f"quando CAUTION: {', '.join(sorted(self._auto_yes_tools))}. "
+                "Qualquer outro comando CAUTION continua pedindo aprovacao "
+                "normalmente."
             )
 
         # Roteamento por papel (Fase 1): um cliente LLM por papel.
@@ -261,13 +283,20 @@ class Orchestrator:
                              hitl_steps=cfg.hitl_steps,
                              box_mode=state.box_mode or "(nao informado)",
                              box_mode_source=state.box_mode_source or "",
-                             auto_yes_caution_bypass=bool(cfg.auto_yes))
-        if cfg.auto_yes:
+                             auto_yes_caution_bypass=bool(cfg.auto_yes),
+                             auto_yes_tools=sorted(self._auto_yes_tools))
+        if cfg.auto_yes and not self._auto_yes_tools:
             # Evento dedicado (alem do campo acima no lifecycle "run criado"):
             # facilita filtrar/alertar sobre runs sem gate HITL sem precisar
             # reparsear o lifecycle inteiro.
             self.audit.lifecycle("auto_yes_caution_bypass_ativo",
                                  detalhe="--yes ativo: CAUTION executa sem HITL neste run")
+        elif cfg.auto_yes and self._auto_yes_tools:
+            self.audit.lifecycle(
+                "auto_yes_caution_bypass_ativo",
+                detalhe="--yes-tools ativo: so as ferramentas listadas "
+                        "executam CAUTION sem HITL",
+                ferramentas=sorted(self._auto_yes_tools))
         # Skills: estado do Registry entra na trilha uma vez por run (modo,
         # proveniencia pinada, contagens e erros de carga/hash).
         self._audit_skills_loaded()
@@ -933,7 +962,7 @@ class Orchestrator:
             g.verdict = "DRY"
             g.reason = g.reason + " | modo dry: execucao suprimida"
         elif (g.verdict == CAUTION and not self.approve_all_caution
-              and self.risk_policy["caution"] == "ask"
+              and self._effective_caution_policy(call.tool) == "ask"
               and self._task_approved == task_key
               and self._task_approval_reuses < self.cfg.task_approval_max_reuse):
             # 2026-10-21: operador ja aprovou esta TAREFA (fase+objetivo) com
@@ -961,8 +990,7 @@ class Orchestrator:
             approved = Guard.request_approval(
                 call.command, g,
                 {"safe": "auto",
-                 "caution": "auto" if self.approve_all_caution
-                 else self.risk_policy["caution"],
+                 "caution": self._effective_caution_policy(call.tool),
                  "blocked": "never"},
                 noise=noise_of(call.command),
                 scope_sink=scope_sink,
@@ -1130,6 +1158,29 @@ class Orchestrator:
         self.state.save(self._state_path())
 
     # ------------------------------------------------------------------ #
+    def _effective_caution_policy(self, tool: str) -> str:
+        """Fase 21: --yes GRANULAR por ferramenta (``--yes-tools``).
+
+        Antes, ``--yes`` era tudo-ou-nada: desligava o HITL para TODO
+        comando CAUTION do run inteiro. Agora, quando o operador passa
+        ``--yes-tools``, ``--yes`` so aprova automaticamente as
+        ferramentas listadas; qualquer outra ferramenta CAUTION continua
+        pedindo aprovacao pela politica normal (ask/never). Sem
+        ``--yes-tools``, o comportamento legado (tudo-ou-nada) e mantido.
+
+        A aprovacao interativa 'a' (aprovar TODOS os caution do run, dada
+        pelo PROPRIO operador durante o HITL) nao e escopada por
+        ``--yes-tools`` - e uma escolha humana explicita feita em tempo
+        real, diferente do bypass de linha de comando.
+        """
+        if self.approve_all_caution:
+            return "auto"
+        if self.cfg.auto_yes:
+            if not self._auto_yes_tools or (tool or "").lower() in self._auto_yes_tools:
+                return "auto"
+        return self.risk_policy["caution"]
+
+    # ------------------------------------------------------------------ #
     def _guarded_execute(self, step_no: int, command: str) -> dict:
         """Executa UM comando pelo mesmo caminho seguro do loop principal.
 
@@ -1151,8 +1202,8 @@ class Orchestrator:
         approved = Guard.request_approval(
             command, g,
             {"safe": "auto",
-             "caution": "auto" if self.approve_all_caution
-             else self.risk_policy["caution"],
+             "caution": self._effective_caution_policy(
+                 parse_tool_call(command)[0]),
              "blocked": "never"},
             noise=noise_of(command),
         )

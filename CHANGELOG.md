@@ -8,6 +8,29 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **--yes GRANULAR por ferramenta (--yes-tools) (2026-10-29)**: resolve a
+  limitacao apontada no README ("--yes ainda e tudo-ou-nada por run").
+  Nova flag `--yes-tools` (lista de ferramentas separada por virgula)
+  escopa o bypass de HITL: so as ferramentas listadas pulam a aprovacao
+  quando CAUTION; qualquer OUTRA ferramenta CAUTION continua pedindo
+  aprovacao pela politica normal (ask/never - fail-closed sem TTY). Sem
+  `--yes-tools`, `--yes` preserva o comportamento legado (tudo-ou-nada).
+  - `RunConfig.auto_yes_tools` (novo campo) + `Orchestrator.
+    _effective_caution_policy(tool)` decidem por ferramenta, nos dois
+    caminhos que chamam `Guard.request_approval` (loop principal e a
+    verificacao pareada `_guarded_execute`).
+  - A aprovacao interativa 'a' (aprovar TODOS os caution do run) continua
+    tudo-ou-nada de proposito - e uma escolha humana explicita em tempo
+    real, diferente do bypass de linha de comando.
+  - Trilha de auditoria: evento `auto_yes_caution_bypass_ativo` agora leva
+    a lista de ferramentas escopadas quando `--yes-tools` esta ativo (e o
+    lifecycle `run criado` grava `auto_yes_tools` sempre, vazio ou nao).
+  - Testes: tests/test_yes_tools_granular.py (5 casos) - legado preservado
+    sem a flag, escopo funciona (ferramenta listada aprova, outra CAUTION
+    continua pedindo aprovacao), auditoria registra a lista corretamente,
+    case-insensitive.
+  - Suite completa: 1089 passed, ruff limpo.
+
 - **Deduplicacao deterministica de achados quase-duplicados no relatorio
   final (2026-10-29)**: resolve a limitacao explicitamente apontada no
   README ("o Sintetizador pode gerar achados quase duplicados a partir de
