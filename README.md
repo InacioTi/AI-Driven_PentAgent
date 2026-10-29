@@ -3,7 +3,7 @@
 *Pentest autônomo guiado por IA, com controlador determinístico, escopo obrigatório, classificação de risco e aprovação humana — **a IA nunca é a autoridade.***
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-1127%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-1145%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -431,13 +431,15 @@ mesclagem, garantindo unicidade mesmo com deduplicação entre lotes de síntese
 > alvo e precisa estar na allowlist de escopo (`--scope`), mesmo quando o nome
 > não tem formato de domínio (ex.: `meu-bucket-prod`).
 >
-> `cloud_aad_tenant_probe` é o primeiro incremento de **cobertura
-> identidade/AD** (tipo de pentest `identity`, aliases
-> `ad`/`aad`/`entra`/`iam`/`identidade`): reconhecimento anônimo de tenant
-> Azure AD/Entra ID (existe? tenant_id? é federado com AD on-prem via ADFS?)
-> sem testar nenhum usuário/credencial específico. Enumeração de usuários,
-> AD on-prem via LDAP e análise de políticas IAM ainda **não** estão
-> cobertos — próximos incrementos.
+> `cloud_aad_tenant_probe`/`cloud_aad_user_probe` cobrem **identidade/AD**
+> (tipo de pentest `identity`, aliases `ad`/`aad`/`entra`/`iam`/`identidade`):
+> `cloud_aad_tenant_probe` é reconhecimento anônimo de TENANT Azure AD/Entra
+> ID (existe? tenant_id? é federado com AD on-prem via ADFS?);
+> `cloud_aad_user_probe` é enumeração anônima de USUÁRIO/UPN específico via
+> `GetCredentialType` (a conta existe no tenant? é federada?) — **sem
+> testar nenhuma senha**, igual em espírito ao probe de tenant. AD on-prem
+> via LDAP e análise de políticas IAM ainda **não** estão cobertos —
+> próximos incrementos.
 >
 > `bbot_run` integra o [bbot](https://github.com/blacklanternsecurity/bbot)
 > (requer o binário no `PATH`: `pipx install bbot`) e aparece no recon de
@@ -651,6 +653,14 @@ O plano de evolução por fases (com critérios de aceite e nota de VPS) está e
   GET-only, risco `safe`, registradas em `NATIVE_TOOLS`/`TOOL_SPECS`/
   `TOOL_ALIASES`; `WSTG-CONF-02` e `WSTG-SESS-02` do checklist passaram a
   referenciá-las
+
+- [x] **Enumeração anônima de usuário Azure AD/Entra ID** (2026-10) —
+  `cloud_aad_user_probe <email>` consulta o endpoint público
+  `GetCredentialType` da Microsoft (mesma técnica do o365creeper/
+  MSOLSpray) para verificar se uma conta EXISTE no tenant e se é
+  federada, **sem testar nenhuma senha**. Complementa `cloud_aad_tenant_probe`
+  (Fase 18, que só cobre o tenant). Risco `safe`. O tipo de pentest
+  `identity` ganhou o item de checklist `IDENT-RECON-02`
 
 Itens menores: SQL injection explícita no playbook de demo (via HITL de
 payload).

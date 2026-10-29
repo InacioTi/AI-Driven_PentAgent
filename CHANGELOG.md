@@ -8,6 +8,35 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Enumeracao anonima de usuario Azure AD/Entra ID (2026-10-29)**: novo
+  `cloud_aad_user_probe <email-ou-UPN>` em `pentagent/tools/identity.py`,
+  complementando `cloud_aad_tenant_probe` (Fase 18, que so cobre o tenant
+  como um todo). Consulta o endpoint publico `GetCredentialType` (POST
+  `{"Username": <email>}`) - mesma tecnica usada por ferramentas de recon
+  publicas (o365creeper/MSOLSpray/AADInternals) - e le `IfExistsResult`
+  (0/2/4/6 = existe em variacoes, 1 = nao existe, 5 = throttle) SEM
+  testar nenhuma senha.
+  - `parse_cloud_aad_user_probe`: extrator estruturado (email,
+    if_exists_result, exists, federated, throttle_status,
+    federation_redirect_url).
+  - Registro completo: `NATIVE_TOOLS` (`pentagent/tools/base.py`),
+    `TOOL_SPECS`/`TOOL_ALIASES` (`pentagent/tools/spec.py`, risco="safe"),
+    dispatch em `run_native`.
+  - Scope: o dominio do e-mail (parte apos o `@`) ja e capturado pela
+    extracao GENERICA de hosts (`_DOMAIN_RE`), igual ao
+    `cloud_aad_tenant_probe` - sem necessidade de caso especial.
+  - Checklist: tipo de pentest `identity` ganhou `IDENT-RECON-02`
+    ("Enumeracao anonima de usuario especifico") e `IDENT-VERIF-01` passou
+    a referenciar tambem a nova ferramenta
+    (`pentagent/engagements/profiles.py`).
+  - Testes: tests/test_identity_aad_user_probe.py (19 casos) - usuario
+    existente/inexistente/federado/throttle, email invalido, erro HTTP,
+    ToolSpec/build_command/aliases, Scope dentro/fora do escopo, Guard
+    safe/blocked, dispatch via `run_native`, checklist `identity`
+    referencia a ferramenta. `tests/test_identity_aad_probe.py` ajustado
+    (o conjunto de ferramentas do tipo `identity` cresceu).
+  - Suite completa: 1145 passed, ruff limpo.
+
 - **Novas ferramentas nativas: `header_probe` e `form_probe` (2026-10-29)**:
   resolve o item "Itens menores" (form/header probe) do README. Ate aqui
   nenhuma ferramenta analisava DETERMINISTICAMENTE cabecalhos de seguranca

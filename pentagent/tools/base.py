@@ -37,7 +37,9 @@ from pentagent.tools.auth import auth_login_cli
 from pentagent.tools.cloud import (
     cloud_s3_probe_cli, cloud_azure_blob_probe_cli, cloud_gcs_probe_cli,
 )
-from pentagent.tools.identity import cloud_aad_tenant_probe_cli
+from pentagent.tools.identity import (
+    cloud_aad_tenant_probe_cli, cloud_aad_user_probe_cli,
+)
 from pentagent.tools.recon import bbot_run_cli
 from pentagent.tools.browser import browser_cli, browser_login_cli
 from pentagent.tools.burp_mcp import burp_mcp_cli
@@ -46,7 +48,8 @@ NATIVE_TOOLS = {"http_probe", "dirfuzz", "http_request", "header_probe",
                 "form_probe", "search_exploit",
                 "auth_login", "browser", "browser_login", "bin_hash",
                 "burp_mcp", "cloud_s3_probe", "cloud_azure_blob_probe",
-                "cloud_gcs_probe", "cloud_aad_tenant_probe", "bbot_run"}
+                "cloud_gcs_probe", "cloud_aad_tenant_probe", "cloud_aad_user_probe",
+                "bbot_run"}
 # ferramentas tipadas resolvidas por ToolSpec (Fase 3)
 TYPED_TOOLS = set(TOOL_SPECS)
 MAX_OUTPUT_CHARS = 100_000
@@ -151,6 +154,8 @@ def run_native(tool: str, args: str, timeout: float = 30) -> ExecResult:
             out = cloud_gcs_probe_cli(args, timeout=timeout)
         elif tool == "cloud_aad_tenant_probe":
             out = cloud_aad_tenant_probe_cli(args, timeout=timeout)
+        elif tool == "cloud_aad_user_probe":
+            out = cloud_aad_user_probe_cli(args, timeout=timeout)
         elif tool == "bbot_run":
             out = bbot_run_cli(args, timeout=timeout)
         else:

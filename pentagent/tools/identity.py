@@ -26,18 +26,38 @@ Scope (``_extract_hosts``) ja cobre - nao precisa de caso especial como
 ``CLOUD_RESOURCE_TOOLS`` (nomes de bucket podem nao ter pontos; dominio
 sempre tem).
 
-Limitacao conhecida (fase inicial de identidade/AD): cobre so RECON de
-tenant Azure AD/Entra ID a partir do dominio. NAO cobertos ainda:
-  - Enumeracao de USUARIOS especificos (GetCredentialType por e-mail) -
-    tecnica mais invasiva (vazamento de "IfExistsResult" por conta), fica
-    para um incremento futuro com classificacao de risco propria (CAUTION).
+Ferramenta nativa "cloud_aad_user_probe" (Fase 21):
+
+    cloud_aad_user_probe <email-ou-UPN>
+
+Enumeracao ANONIMA de USUARIO especifico via endpoint publico
+``GetCredentialType`` (a mesma tecnica usada por o365creeper/MSOLSpray/
+AADIntReconAsOutsider): um POST com {"Username": <email>} responde com
+``IfExistsResult`` (0 = conta existe, 1 = nao existe, 5/6 = throttle/
+desabilitada) SEM testar nenhuma senha - e so metadados publicos sobre a
+EXISTENCIA da conta, igual em espirito ao cloud_aad_tenant_probe (so
+muda o nivel: tenant vs usuario dentro do tenant). Revela tambem se a
+conta e federada (ADFS) e a URL de redirecionamento, quando aplicavel.
+
+Seguranca: classificada SAFE (mesma categoria do tenant probe - uma
+unica consulta de leitura a um endpoint publico e nao-autenticado da
+Microsoft, sem tentativa de autenticacao). Uso em LOTE/alto volume (
+spray de muitos e-mails) e um padrao diferente - fica a cargo do
+operador nao abusar da ferramenta; o Guard continua cobrindo
+paralelismo alto via o padrao generico ja existente.
+
+Limitacao conhecida (fase inicial de identidade/AD): cobre RECON de
+tenant + existencia de usuario especifico no Azure AD/Entra ID. NAO
+cobertos ainda:
   - AD on-prem via LDAP (``ldapsearch``/bind anonimo) - exige alcance de
     rede ao controlador de dominio, normalmente so disponivel na rede do
     cliente (fora do alcance deste sandbox) e com uma politica de escopo
     de rede ja coberta por ``nmap_scan``/``cmd`` no tipo de pentest "infra".
-  - Analise de politicas IAM da AWS (ex.: roles/policies excessivamente
-    permissivas) - exige credenciais (mesmo de leitura), que o projeto
-    ainda nao tem um fluxo seguro para gerenciar.
+  - Analise de politicas IAM (AWS/Azure/GCP) - exige credenciais (mesmo
+    de leitura), que o projeto ainda nao tem um fluxo seguro para
+    gerenciar. Ver Fase 21 (``cloud_iam_policy_lint``) para a primeira
+    cobertura (analise estatica/heuristica de um documento de policy
+    fornecido pelo operador, sem exigir chamada de API).
 """
 from __future__ import annotations
 
@@ -151,4 +171,89 @@ def parse_cloud_aad_tenant_probe(text: str) -> Dict[str, object]:
     m = re.search(r"^\s*cloud_instance:\s*(\S+)", text or "", re.M)
     if m:
         out["cloud_instance"] = m.group(1)
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Fase 21: enumeracao ANONIMA de usuario especifico (GetCredentialType).
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+# IfExistsResult da API GetCredentialType (documentado por ferramentas de
+# recon publicas - a Microsoft nao publica uma tabela oficial, mas os
+# valores abaixo sao estaveis e amplamente observados):
+_IF_EXISTS_RESULT = {
+    0: "existe",
+    1: "nao existe",
+    2: "existe (apenas federado)",
+    4: "existe (sem senha - ex.: so MFA/SSO)",
+    5: "throttle (muitas consultas - tente mais tarde)",
+    6: "existe (conta desabilitada ou bloqueada)",
+}
+
+
+def cloud_aad_user_probe_cli(args: str, timeout: float = 15.0) -> str:
+    """Enumeracao ANONIMA de usuario via GetCredentialType - NAO testa senha."""
+    toks = shlex.split((args or "").strip())
+    if not toks:
+        return "[erro] uso: cloud_aad_user_probe <email-ou-UPN>"
+    email = toks[0].strip().strip('"').strip("'")
+    if not _EMAIL_RE.match(email):
+        return f"[erro] email/UPN invalido: {email}"
+
+    url = "https://login.microsoftonline.com/common/GetCredentialType"
+    body = {"Username": email}
+    try:
+        with httpx.Client(timeout=timeout, headers={"User-Agent": _UA,
+                                                     "Content-Type": "application/json"}) as client:
+            r = client.post(url, json=body)
+            if r.status_code != 200:
+                return f"[erro] GetCredentialType HTTP {r.status_code}"
+            try:
+                data = r.json()
+            except ValueError:
+                return "[erro] resposta nao-JSON do GetCredentialType"
+    except httpx.HTTPError as e:
+        return f"[erro nativo] cloud_aad_user_probe: {type(e).__name__}: {e}"
+
+    if_exists = data.get("IfExistsResult")
+    is_federated = bool(data.get("IsFederatedNS") or data.get("FederationGlobalVersion", -1) != -1
+                         or data.get("FederationRedirectUrl"))
+    throttle = data.get("ThrottleStatus")
+    fed_url = data.get("FederationRedirectUrl") or ""
+
+    lines = [
+        f"cloud_aad_user_probe: usuario={email}",
+        f"  if_exists_result: {if_exists} ({_IF_EXISTS_RESULT.get(if_exists, 'desconhecido')})",
+        f"  federado: {'SIM' if is_federated else 'NAO'}",
+    ]
+    if throttle:
+        lines.append(f"  throttle_status: {throttle}")
+    if fed_url:
+        lines.append(f"  federation_redirect_url: {fed_url}")
+    return "\n".join(lines)
+
+
+def parse_cloud_aad_user_probe(text: str) -> Dict[str, object]:
+    """Parser estruturado de cloud_aad_user_probe para memoria/grafo."""
+    out: Dict[str, object] = {"email": "", "if_exists_result": None,
+                               "exists": None, "federated": None,
+                               "throttle_status": None,
+                               "federation_redirect_url": ""}
+    m = re.search(r"cloud_aad_user_probe:\s*usuario=(\S+)", text or "")
+    if m:
+        out["email"] = m.group(1)
+    m = re.search(r"^\s*if_exists_result:\s*(\d+)", text or "", re.M)
+    if m:
+        v = int(m.group(1))
+        out["if_exists_result"] = v
+        out["exists"] = v in (0, 2, 4, 6)
+    m = re.search(r"^\s*federado:\s*(SIM|NAO)", text or "", re.M)
+    if m:
+        out["federated"] = (m.group(1) == "SIM")
+    m = re.search(r"^\s*throttle_status:\s*(\d+)", text or "", re.M)
+    if m:
+        out["throttle_status"] = int(m.group(1))
+    m = re.search(r"^\s*federation_redirect_url:\s*(\S+)", text or "", re.M)
+    if m:
+        out["federation_redirect_url"] = m.group(1)
     return out

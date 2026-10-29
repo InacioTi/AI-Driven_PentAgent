@@ -31,7 +31,9 @@ from pentagent.tools.cloud import (
     parse_cloud_s3_probe, parse_cloud_azure_blob_probe,
     parse_cloud_gcs_probe,
 )
-from pentagent.tools.identity import parse_cloud_aad_tenant_probe
+from pentagent.tools.identity import (
+    parse_cloud_aad_tenant_probe, parse_cloud_aad_user_probe,
+)
 from pentagent.tools.recon import parse_bbot_run
 
 
@@ -375,6 +377,11 @@ def _b_cloud_gcs_probe(p: Dict[str, Any]) -> str:
 def _b_cloud_aad_tenant_probe(p: Dict[str, Any]) -> str:
     """Monta 'cloud_aad_tenant_probe <dominio>'."""
     return f"cloud_aad_tenant_probe {p['domain']}"
+
+
+def _b_cloud_aad_user_probe(p: Dict[str, Any]) -> str:
+    """Monta 'cloud_aad_user_probe <email>'."""
+    return f"cloud_aad_user_probe {p['email']}"
 
 
 def _b_bbot_run(p: Dict[str, Any]) -> str:
@@ -1077,6 +1084,25 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
         postconditions=("dict {domain, tenant_exists, tenant_id, "
                         "namespace_type, federation_brand, cloud_instance}"),
     ),
+    "cloud_aad_user_probe": ToolSpec(
+        name="cloud_aad_user_probe",
+        summary=("Enumeracao ANONIMA de EXISTENCIA de um usuario/UPN "
+                 "especifico no Azure AD/Entra ID via GetCredentialType "
+                 "(IfExistsResult) - NAO testa nenhuma senha. SAFE."),
+        risk="safe",
+        noise="quiet",
+        params=[
+            ParamSpec("email", "str",
+                      pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$",
+                      help="email/UPN do usuario a verificar"),
+        ],
+        build=_b_cloud_aad_user_probe,
+        parse=parse_cloud_aad_user_probe,
+        example='{"tool":"cloud_aad_user_probe","params":{"email":"user@ALVO.com"}}',
+        preconditions="dominio do email no escopo (allowlist)",
+        postconditions=("dict {email, if_exists_result, exists, federated, "
+                        "throttle_status, federation_redirect_url}"),
+    ),
     "bbot_run": ToolSpec(
         name="bbot_run",
         summary=("Recon multi-fonte via bbot (OSINT: DNS passivo, "
@@ -1419,6 +1445,9 @@ TOOL_ALIASES = {
     "entra": "cloud_aad_tenant_probe",
     "azuread": "cloud_aad_tenant_probe",
     "tenant_probe": "cloud_aad_tenant_probe",
+    "cloud_aad_user_probe": "cloud_aad_user_probe",
+    "aad_user_probe": "cloud_aad_user_probe",
+    "user_probe": "cloud_aad_user_probe",
     "bbot_run": "bbot_run",
     "bbot": "bbot_run",
     "browser": "browser",

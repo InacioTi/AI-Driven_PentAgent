@@ -768,13 +768,12 @@ def _cloud() -> Engagement:
 
 
 def _identity() -> Engagement:
-    """Fase 18: cobertura de IDENTIDADE/AD - primeiro incremento (recon
-    anonimo de tenant Azure AD/Entra ID).
+    """Fase 18/21: cobertura de IDENTIDADE/AD - recon anonimo de tenant
+    Azure AD/Entra ID + enumeracao anonima de usuario especifico (Fase 21).
 
-    IMPORTANTE (honestidade de escopo): cobre so reconhecimento ANONIMO de
-    tenant (existencia, tenant_id, se e federado). NAO cobertos ainda:
-      - Enumeracao de usuarios especificos (mais invasivo, precisa de
-        classificacao de risco propria);
+    IMPORTANTE (honestidade de escopo): cobre reconhecimento ANONIMO de
+    tenant (existencia, tenant_id, se e federado) e de usuario (existencia
+    via GetCredentialType, sem testar senha). NAO cobertos ainda:
       - AD on-prem via LDAP (exige alcance de rede ao controlador de
         dominio - normalmente so na rede do cliente);
       - Analise de politicas IAM (AWS/Azure/GCP) - exige credenciais.
@@ -794,11 +793,18 @@ def _identity() -> Engagement:
                       "Azure AD, obter tenant_id e tipo (Managed/Federated) "
                       "sem credenciais nem testar usuarios especificos.",
                       "AAD", ("cloud_aad_tenant_probe",)),
+        ChecklistItem("IDENT-RECON-02", "recon",
+                      "Enumeracao anonima de usuario especifico",
+                      "Verificar, a partir de um e-mail/UPN sugerido pelo "
+                      "OSINT (bbot) ou informado no escopo, se a conta "
+                      "EXISTE no tenant (GetCredentialType) - SEM testar "
+                      "nenhuma senha.",
+                      "AAD", ("cloud_aad_user_probe",)),
         ChecklistItem("IDENT-VERIF-01", "verify",
-                      "Revalidar achados de reconhecimento de tenant",
-                      "Confirmar os metadados do tenant encontrados e "
-                      "documentar como evidencia.",
-                      "VERIF", ("cloud_aad_tenant_probe",)),
+                      "Revalidar achados de reconhecimento de tenant/usuario",
+                      "Confirmar os metadados do tenant e a existencia dos "
+                      "usuarios encontrados e documentar como evidencia.",
+                      "VERIF", ("cloud_aad_tenant_probe", "cloud_aad_user_probe")),
     ]
     return Engagement(
         id="identity",
@@ -807,10 +813,11 @@ def _identity() -> Engagement:
                  "T1589/T1590 (cobertura parcial)",
         description="Identidade e diretorio. Cobertura atual: reconhecimento "
                     "ANONIMO de tenant Azure AD/Entra ID a partir de um "
-                    "dominio (existencia, tenant_id, federacao). Enumeracao "
-                    "de usuarios, AD on-prem (LDAP) e analise de politicas "
-                    "IAM ainda NAO estao cobertos - roadmap de proximos "
-                    "incrementos.",
+                    "dominio (existencia, tenant_id, federacao) e enumeracao "
+                    "anonima de usuario especifico (existencia via "
+                    "GetCredentialType, sem senha). AD on-prem (LDAP) e "
+                    "analise de politicas IAM ainda NAO estao cobertos - "
+                    "roadmap de proximos incrementos.",
         items=it,
     )
 
