@@ -8,6 +8,40 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **`--creds` - credenciais conhecidas do operador para login (2026-11-04)**:
+  resolve uma lacuna real descoberta ao preparar um run autenticado contra
+  uma aplicacao do proprio operador (CRM real, com credenciais). Ate aqui
+  o executor (LLM) nao tinha NENHUMA fonte de verdade para credenciais
+  reais: ao propor `auth_login`/`browser_login`, so poderia chutar
+  valores, e o fluxo de HITL so aprova/nega o comando proposto - nunca
+  permite EDITA-LO.
+  - `pentagent run --creds usuario:senha` (CLI, `pentagent/cli.py`) ->
+    `RunConfig.creds` (`pentagent/orchestrator.py`).
+  - No `Orchestrator.__init__`, o valor e parseado (`split(":", 1)` - a
+    SENHA pode conter `:`, so o primeiro separa) em uma DICA de texto
+    (`self._creds_hint`) formatada como `--user <U> --pass <P>` -
+    deliberadamente no MESMO formato de flag que
+    `pentagent.safety.redact` ja reconhece, para que a dica (e o comando
+    que a IA devolve com ela) saiam redigidas se algum dia forem
+    logadas, sem precisar de nenhuma regra nova de redacao.
+  - A dica e anexada ao FINAL do prompt do executor (`exec_prompt`) em
+    TODO passo do run quando `--creds` e fornecido - simples e previsivel
+    (sem logica condicional por checklist/ferramenta que poderia
+    silenciosamente deixar de disparar quando necessario).
+  - **Nunca e auto-aprovada**: nenhuma regra do Guard mudou -
+    `auth_login`/`browser_login` seguem `CAUTION` + `gate=True` nos
+    checklists normalmente; `--creds` so da a IA a INFORMACAO certa pra
+    propor, a decisao de executar continua 100% do Guard/HITL.
+  - Formato invalido (sem `:`) e ignorado com aviso no console, nunca
+    derruba o run.
+  - Testes: tests/test_creds_hint.py (10 casos) - parsing (valido,
+    ausente, invalido, senha com `:`), a dica chega de fato ao prompt do
+    executor num run real (nao so ao atributo interno) e esta ausente
+    quando `--creds` nao e passado, classificacao de risco do
+    `auth_login` inalterada, redacao da dica e do comando devolvido pela
+    IA, `--creds` chega da CLI ao `RunConfig`.
+  - Suite completa: 1200 passed, ruff limpo.
+
 - **XBEN real (104 desafios) - ferramentas para o operador rodar fora do
   sandbox (2026-10-29)**: resolve a ultima frente escolhida pelo usuario
   ("preparar tudo pronto pra voce rodar na sua maquina"). Este sandbox

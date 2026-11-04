@@ -3,7 +3,7 @@
 *Pentest autônomo guiado por IA, com controlador determinístico, escopo obrigatório, classificação de risco e aprovação humana — **a IA nunca é a autoridade.***
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-1190%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-1200%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -290,6 +290,7 @@ Flags principais de `run`:
 | `--max-steps` | limite de passos (default 25) |
 | `--yes` | auto-aprova CAUTION (equivale a `auto` + `--yes`) |
 | `--yes-tools` | escopa `--yes` por ferramenta (ex.: `nmap,http_probe`) - so essas pulam o HITL quando CAUTION; qualquer outra continua pedindo aprovacao. Vazio = `--yes` tudo-ou-nada (legado) |
+| `--creds` | credenciais CONHECIDAS do operador para login (`usuario:senha`) - DICA pro executor propor `auth_login`/`browser_login` com os valores certos; NUNCA é auto-aprovado, o comando proposto continua passando pelo Guard/HITL normalmente |
 | `--focus-phase` | restringe a fase (recon/enumerate/test/exploit/verify) |
 | `--timeout` | timeout por comando em segundos (default 90) |
 | `--task-approval-cap` | quantas vezes uma aprovação "por tarefa" (`t`) pode ser reaproveitada antes de perguntar de novo (default 15) |
@@ -706,6 +707,18 @@ O plano de evolução por fases (com critérios de aceite e nota de VPS) está e
   [docs/XBEN-REAL.md](docs/XBEN-REAL.md) (pré-requisitos, passo a passo
   em lotes, custo, solução de problemas). A execução de fato continua
   pendente do operador (rede/Docker/credenciais que este sandbox não tem)
+
+- [x] **`--creds` — credenciais conhecidas do operador para login** (2026-11)
+  — antes, a IA não tinha NENHUMA fonte de verdade para credenciais reais
+  de uma aplicação do próprio operador: ao propor `auth_login`/
+  `browser_login`, só poderia "chutar" valores, e o HITL (aprovar/negar)
+  nunca permite EDITAR o comando proposto. `--creds usuario:senha` passa
+  essas credenciais como uma DICA no prompt do executor — nunca é
+  auto-aprovado: o comando que a IA propõe com elas ainda passa pelo
+  Guard/HITL normalmente (`auth_login`/`browser_login` seguem
+  `CAUTION` + `gate=True`). Formato inválido é ignorado com aviso, nunca
+  derruba o run; a dica (e o comando que a IA devolve) são cobertos pela
+  redação determinística já existente (`--user`/`--pass`)
 
 Itens menores: SQL injection explícita no playbook de demo (via HITL de
 payload).

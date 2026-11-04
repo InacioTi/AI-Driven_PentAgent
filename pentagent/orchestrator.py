@@ -146,6 +146,21 @@ class RunConfig:
     # avaliados pelo Guard antes de qualquer logica de aprovacao. 0 desativa
     # o reuso (sempre pergunta de novo, comportamento legado).
     task_approval_max_reuse: int = 15
+    # Fase 21: credenciais CONHECIDAS do operador para fluxos de login
+    # (``user:pass``). Sem isso, o executor nao tem nenhuma fonte de
+    # verdade para as credenciais reais do alvo e so poderia "chutar"
+    # valores ao propor ``auth_login``/``browser_login`` - inutil contra
+    # uma aplicacao real do proprio operador. O valor e so uma DICA no
+    # prompt do executor (nunca e auto-aprovado): o comando que a IA
+    # propoe com essas credenciais ainda passa pelo Guard/HITL normalmente
+    # (``auth_login``/``browser_login`` sao CAUTION + gate=True nos
+    # checklists). Formato invalido (sem ``:``) e ignorado com aviso, nunca
+    # derruba o run. Nunca persiste em disco: so entra no PROMPT enviado
+    # ao provedor LLM (igual a qualquer credencial que o operador decida
+    # testar) - a trilha de auditoria so grava o COMANDO que a IA propoe
+    # de volta, e esse ja passa pela redacao existente (``--user``/``--pass``
+    # sao reconhecidos por ``pentagent.safety.redact``).
+    creds: str = ""
 
 
 class Orchestrator:
@@ -224,6 +239,31 @@ class Orchestrator:
                 "Qualquer outro comando CAUTION continua pedindo aprovacao "
                 "normalmente."
             )
+
+        # Fase 21: --creds (credenciais conhecidas para login). So uma DICA
+        # no prompt do executor - nunca e auto-aprovada (auth_login/
+        # browser_login seguem CAUTION + gate=True normalmente). Formato
+        # invalido (sem ':') e ignorado com aviso, nunca derruba o run.
+        self._creds_hint = ""
+        raw_creds = (cfg.creds or "").strip()
+        if raw_creds:
+            if ":" not in raw_creds:
+                console.print(
+                    "[bold yellow]AVISO:[/bold yellow] --creds ignorado "
+                    "(formato esperado: usuario:senha)")
+            else:
+                cred_user, cred_pass = raw_creds.split(":", 1)
+                self._creds_hint = (
+                    "\n\nCREDENCIAIS CONHECIDAS (fornecidas pelo operador, uso "
+                    "autorizado - proponha auth_login/browser_login com estes "
+                    "valores quando a tarefa for de login/autenticacao; nao "
+                    "chute outras credenciais): "
+                    f"--user {cred_user} --pass {cred_pass}"
+                )
+                console.print(
+                    "[dim]--creds fornecido - sera sugerido ao executor em "
+                    "tarefas de login; o comando proposto ainda passa pelo "
+                    "Guard/HITL normalmente (CAUTION).[/dim]")
 
         # Roteamento por papel (Fase 1): um cliente LLM por papel.
         # Precedencia: clients explicitos > llm unico injetado (testes/mock) >
@@ -870,6 +910,8 @@ class Orchestrator:
             f"TAREFA ATUAL:\n  fase: {phase}\n  objetivo: {objective}\n\n"
             f"{catalog_text()}\n\nProponha o comando para esta tarefa."
         )
+        if self._creds_hint:
+            exec_prompt += self._creds_hint
         exec_prompt = join_prompt(exec_prompt, self._skills_context(sel, "executor"))
         exec_prov, exec_model = self.role_meta["executor"]
         try:

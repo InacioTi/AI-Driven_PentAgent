@@ -220,6 +220,7 @@ def cmd_run(args) -> int:
         engagement=engagement, standard=standard, scope_deny=scope_deny,
         hitl_steps=args.hitl_steps,
         task_approval_max_reuse=getattr(args, 'task_approval_cap', 15),
+        creds=getattr(args, "creds", "") or "",
         # Fase 14 / P2.1: o arquivo de escopo passa a ser vigiado durante o run
         # (edicao em tempo real vira evento auditavel e reaplica o escopo).
         scope_file=(args.scope_file or ""),
@@ -1626,6 +1627,18 @@ def build_parser() -> argparse.ArgumentParser:
                         "continua pedindo aprovacao humana normalmente. "
                         "Vazio (default) preserva o comportamento legado de "
                         "--yes: aprova TODO comando CAUTION do run.")
+    r.add_argument("--creds", default="",
+                   help="Fase 21: credenciais CONHECIDAS do operador para "
+                        "fluxos de login, formato 'usuario:senha'. Sem isso, "
+                        "a IA nao tem fonte de verdade para credenciais "
+                        "reais e so poderia chutar valores ao propor "
+                        "auth_login/browser_login. O valor e so uma DICA no "
+                        "prompt do executor - NUNCA e auto-aprovado: o "
+                        "comando proposto ainda passa pelo Guard/HITL "
+                        "normalmente (auth_login/browser_login sao CAUTION "
+                        "+ gate=True). Nunca persiste em disco (so entra no "
+                        "prompt enviado ao provedor LLM); o comando que a "
+                        "IA devolve ja e redigido na auditoria normalmente.")
     r.add_argument("--timeout", type=float, default=90,
                    help="timeout por comando em segundos")
     r.add_argument("--focus-phase", default="", choices=["", "recon", "enumerate",
