@@ -221,6 +221,8 @@ def cmd_run(args) -> int:
         hitl_steps=args.hitl_steps,
         task_approval_max_reuse=getattr(args, 'task_approval_cap', 15),
         creds=getattr(args, "creds", "") or "",
+        session_cookies=getattr(args, "session_cookies", "") or "",
+        noise_profile=getattr(args, "noise_profile", "off") or "off",
         # Fase 14 / P2.1: o arquivo de escopo passa a ser vigiado durante o run
         # (edicao em tempo real vira evento auditavel e reaplica o escopo).
         scope_file=(args.scope_file or ""),
@@ -1639,6 +1641,29 @@ def build_parser() -> argparse.ArgumentParser:
                         "+ gate=True). Nunca persiste em disco (so entra no "
                         "prompt enviado ao provedor LLM); o comando que a "
                         "IA devolve ja e redigido na auditoria normalmente.")
+    r.add_argument("--session-cookies", default="",
+                   help="Fase 22: arquivo JSON com cookies de uma sessao JA "
+                        "AUTENTICADA, capturada manualmente pelo operador "
+                        "(util quando o login tem MFA/captcha/SSO e nao da "
+                        "pra reproduzir via auth_login). Aceita o formato "
+                        "nativo {\"<origin>\": {\"cookies\": {...}}} ou uma "
+                        "lista flat de cookies ({\"domain\",\"name\",\"value\"}, "
+                        "formato comum de extensoes de navegador). Os "
+                        "cookies sao carregados no SessionStore no inicio "
+                        "do run e reusados por http_probe/dirfuzz/"
+                        "http_request/browser; nunca sao logados em texto "
+                        "(so a contagem e as origens aparecem no console/"
+                        "auditoria).")
+    r.add_argument("--noise-profile", default="off",
+                   choices=["off", "quiet", "balanced", "aggressive"],
+                   help="Fase 22: governor de ruido por host para as "
+                        "ferramentas HTTP nativas (http_probe, dirfuzz, "
+                        "http_request, header_probe, form_probe). 'off' "
+                        "(default) preserva o comportamento legado - sem "
+                        "nenhuma pausa. 'quiet'/'balanced'/'aggressive' "
+                        "aplicam espacamento minimo por host e recuo "
+                        "automatico quando o alvo responde 429/503. Nao "
+                        "afeta Guard/Scope nem o comando shell generico.")
     r.add_argument("--timeout", type=float, default=90,
                    help="timeout por comando em segundos")
     r.add_argument("--focus-phase", default="", choices=["", "recon", "enumerate",

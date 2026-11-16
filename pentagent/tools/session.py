@@ -92,3 +92,85 @@ class SessionStore:
 
 # singleton de processo usado pelas ferramentas nativas
 SESSION = SessionStore()
+
+
+# --------------------------------------------------------------------------- #
+# Fase 22: importacao de sessao autenticada capturada manualmente.
+def _origin_from_domain(domain: str, secure: bool = True) -> str:
+    """Converte um dominio de cookie (ex.: '.virgocrm.com.br') numa origem
+    'scheme://host' usada pelo SessionStore. secure=False usa http://."""
+    d = str(domain or "").lstrip(".").strip()
+    if not d:
+        return ""
+    return f"{'https' if secure else 'http'}://{d}"
+
+
+def load_session_cookies(path) -> Dict[str, dict]:
+    """Le um arquivo JSON de cookies capturado manualmente pelo operador
+    (ex.: exportado de uma sessao ja autenticada no proprio navegador) e
+    normaliza para o formato aceito por ``SessionStore.hydrate``.
+
+    Motivacao: nem todo login e viavel de reproduzir via ``auth_login``
+    (MFA, captcha, SSO corporativo) - deixar o operador IMPORTAR cookies de
+    uma sessao que ele mesmo abriu e autorizou e mais confiavel do que so dar
+    uma dica de credenciais para a IA "tentar" logar (ver ``--creds``).
+
+    Aceita DOIS formatos de arquivo:
+      1) nativo: {"<origin>": {"cookies": {...}, "headers": {...}}, ...}
+      2) lista "flat" (formato comum de extensoes de navegador tipo Cookie
+         Editor/EditThisCookie): [{"domain": "...", "name": "...",
+         "value": "...", "secure": true}, ...]
+
+    Item invalido dentro de uma lista e ignorado (best-effort: um cookie mal
+    formado nao deve impedir os demais). Arquivo ilegivel ou com JSON
+    invalido levanta ValueError - fail-closed, o operador sabe explicitamente
+    que NADA foi carregado em vez de seguir com um subconjunto silencioso.
+
+    Nunca loga nem retorna os VALORES dos cookies em texto para fora deste
+    retorno estruturado - quem chama (orchestrator) so deve imprimir/auditar
+    contagens e origens, nunca os valores.
+    """
+    import json
+    from pathlib import Path as _Path
+
+    try:
+        raw = _Path(path).read_text(encoding="utf-8")
+        data = json.loads(raw)
+    except OSError as e:
+        raise ValueError(f"nao foi possivel ler o arquivo: {e}") from e
+    except json.JSONDecodeError as e:
+        raise ValueError(f"JSON invalido: {e}") from e
+
+    out: Dict[str, dict] = {}
+
+    if isinstance(data, dict):
+        for origin, node in data.items():
+            if not isinstance(node, dict):
+                continue
+            out[str(origin)] = {
+                "cookies": {str(k): str(v)
+                            for k, v in (node.get("cookies") or {}).items()},
+                "headers": {str(k): str(v)
+                            for k, v in (node.get("headers") or {}).items()},
+                "source": "session-cookies-file",
+            }
+        return out
+
+    if isinstance(data, list):
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            name = item.get("name")
+            value = item.get("value")
+            domain = item.get("domain")
+            if not name or value is None or not domain:
+                continue
+            origin = _origin_from_domain(domain, secure=bool(item.get("secure", True)))
+            if not origin:
+                continue
+            node = out.setdefault(
+                origin, {"cookies": {}, "headers": {}, "source": "session-cookies-file"})
+            node["cookies"][str(name)] = str(value)
+        return out
+
+    raise ValueError("formato nao reconhecido (esperado objeto ou lista JSON)")

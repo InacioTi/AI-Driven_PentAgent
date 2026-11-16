@@ -68,7 +68,8 @@ from pentagent.tools.spec import (
     get_spec,
     noise_of,
 )
-from pentagent.tools.session import SESSION
+from pentagent.tools.session import SESSION, load_session_cookies
+from pentagent.safety.throttle import THROTTLE
 from pentagent.knowledge import mitre
 from pentagent.engagements.profiles import Engagement, load_type
 from pentagent.engagements.scope_file import resolve_box_mode
@@ -161,6 +162,18 @@ class RunConfig:
     # de volta, e esse ja passa pela redacao existente (``--user``/``--pass``
     # sao reconhecidos por ``pentagent.safety.redact``).
     creds: str = ""
+    # Fase 22: arquivo JSON com cookies de uma sessao JA AUTENTICADA
+    # (capturada manualmente pelo operador - ver pentagent.tools.session.
+    # load_session_cookies). Mais confiavel que --creds quando o login
+    # tem MFA/captcha/SSO: carrega no SessionStore no inicio do run,
+    # reusado por http_probe/dirfuzz/http_request/browser. Vazio =
+    # comportamento legado (nenhuma sessao pre-carregada).
+    session_cookies: str = ""
+    # Fase 22: governor de ruido por host (pentagent.safety.throttle)
+    # para as ferramentas HTTP nativas. 'off' (default) preserva o
+    # comportamento legado byte-a-byte - sem nenhuma pausa entre
+    # requisicoes. Nao afeta Guard/Scope nem o shell generico.
+    noise_profile: str = "off"
 
 
 class Orchestrator:
@@ -264,6 +277,15 @@ class Orchestrator:
                     "[dim]--creds fornecido - sera sugerido ao executor em "
                     "tarefas de login; o comando proposto ainda passa pelo "
                     "Guard/HITL normalmente (CAUTION).[/dim]")
+
+        # Fase 22: governor de ruido por host (afeta so as ferramentas
+        # HTTP nativas; 'off' preserva o comportamento legado).
+        applied_profile = THROTTLE.configure(cfg.noise_profile)
+        if applied_profile != "off":
+            console.print(
+                f"[dim]--noise-profile={applied_profile}: espacamento "
+                "minimo por host + recuo automatico em 429/503 nas "
+                "ferramentas HTTP nativas.[/dim]")
 
         # Roteamento por papel (Fase 1): um cliente LLM por papel.
         # Precedencia: clients explicitos > llm unico injetado (testes/mock) >
@@ -609,6 +631,28 @@ class Orchestrator:
         n_sessions = SESSION.hydrate(self.state.graph.sessions)
         if n_sessions:
             console.print(f"  [dim]sessoes reidratadas do grafo: {n_sessions}[/dim]")
+
+        # Fase 22: --session-cookies (sessao ja autenticada, capturada
+        # manualmente pelo operador). Nunca imprime/audita VALORES de
+        # cookie - so contagem e origens.
+        raw_sc = (self.cfg.session_cookies or "").strip()
+        if raw_sc:
+            try:
+                parsed_sc = load_session_cookies(raw_sc)
+            except ValueError as e:
+                console.print(
+                    f"[bold yellow]AVISO:[/bold yellow] --session-cookies "
+                    f"ignorado: {e}")
+            else:
+                n_sc = SESSION.hydrate(parsed_sc)
+                origins_sc = sorted(parsed_sc.keys())
+                console.print(
+                    f"  [dim]--session-cookies carregado: {n_sc} "
+                    f"origem(ns) pre-autenticada(s) "
+                    f"({', '.join(origins_sc) or '-'}) - valores de "
+                    f"cookie nao sao exibidos aqui.[/dim]")
+                self.audit.log("session_cookies_loaded", origins=origins_sc,
+                               count=n_sc)
 
         try:
             while self.state.steps_done < self.cfg.max_steps and not self.state.done:

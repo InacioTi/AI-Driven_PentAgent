@@ -311,17 +311,27 @@ def render_run(summary: dict) -> str:
                  f"BRL={_esc(brl) if brl is not None else 'nao calculado'}</p>")
     parts.append(f"<p class='muted'>{_esc(c.get('basis',''))}</p>")
 
-    return _page(f"Run {rid}", "".join(parts))
+    refresh = None if summary.get("done") else 5
+    return _page(f"Run {rid}", "".join(parts), auto_refresh_s=refresh)
 
 
-def _page(title: str, body: str) -> str:
+def _page(title: str, body: str, auto_refresh_s: Optional[int] = None) -> str:
+    # Fase 22: auto-refresh so para runs EM ANDAMENTO (meta refresh simples,
+    # sem JS/websocket - o viewer so re-le os arquivos que ja existem em
+    # disco a cada carga). None/0 = sem refresh (pagina estatica).
+    refresh_tag = (f"<meta http-equiv='refresh' content='{int(auto_refresh_s)}'>"
+                  if auto_refresh_s else "")
     return (
         "<!doctype html><html lang='pt-br'><head><meta charset='utf-8'>"
+        f"{refresh_tag}"
         f"<title>PentAgent Viewer - {_esc(title)}</title>"
         f"<style>{_CSS}</style></head><body>"
         "<p class='muted'><a href='/'>&larr; runs</a></p>"
         f"{body}"
-        "<p class='muted'>read-only | loopback | dados redigidos (P1.1)</p>"
+        "<p class='muted'>read-only | loopback | dados redigidos (P1.1)"
+        + (" | atualiza a cada "
+           f"{int(auto_refresh_s)}s (run em andamento)" if auto_refresh_s else "")
+        + "</p>"
         "</body></html>")
 
 

@@ -3,7 +3,7 @@
 *Pentest autônomo guiado por IA, com controlador determinístico, escopo obrigatório, classificação de risco e aprovação humana — **a IA nunca é a autoridade.***
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-1200%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-1226%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -291,6 +291,8 @@ Flags principais de `run`:
 | `--yes` | auto-aprova CAUTION (equivale a `auto` + `--yes`) |
 | `--yes-tools` | escopa `--yes` por ferramenta (ex.: `nmap,http_probe`) - so essas pulam o HITL quando CAUTION; qualquer outra continua pedindo aprovacao. Vazio = `--yes` tudo-ou-nada (legado) |
 | `--creds` | credenciais CONHECIDAS do operador para login (`usuario:senha`) - DICA pro executor propor `auth_login`/`browser_login` com os valores certos; NUNCA é auto-aprovado, o comando proposto continua passando pelo Guard/HITL normalmente |
+| `--session-cookies` | arquivo JSON com cookies de uma sessão JÁ AUTENTICADA, capturada manualmente pelo operador (útil quando o login tem MFA/captcha/SSO e não dá pra reproduzir via `auth_login`) - carregados no `SessionStore` no início do run e reusados por `http_probe`/`dirfuzz`/`http_request`/`browser`; valores de cookie nunca são logados |
+| `--noise-profile` | `off` (default) / `quiet` / `balanced` / `aggressive` - governor de ruído por host para as ferramentas HTTP nativas: espaçamento mínimo + recuo automático em `429`/`503`. Não afeta Guard/Scope nem o shell genérico |
 | `--focus-phase` | restringe a fase (recon/enumerate/test/exploit/verify) |
 | `--timeout` | timeout por comando em segundos (default 90) |
 | `--task-approval-cap` | quantas vezes uma aprovação "por tarefa" (`t`) pode ser reaproveitada antes de perguntar de novo (default 15) |
@@ -719,6 +721,30 @@ O plano de evolução por fases (com critérios de aceite e nota de VPS) está e
   `CAUTION` + `gate=True`). Formato inválido é ignorado com aviso, nunca
   derruba o run; a dica (e o comando que a IA devolve) são cobertos pela
   redação determinística já existente (`--user`/`--pass`)
+
+- [x] **Governor de ruído por host (`--noise-profile`)** (2026-11) — as
+  ferramentas HTTP nativas (`http_probe`, `dirfuzz`, `http_request`,
+  `header_probe`, `form_probe`) não tinham NENHUM espaçamento entre
+  requisições para o mesmo host - `dirfuzz` em especial dispara até 12
+  requisições concorrentes por padrão. `pentagent/safety/throttle.py`
+  adiciona espaçamento mínimo configurável por perfil
+  (`quiet`/`balanced`/`aggressive`) e recuo automático (exponencial, com
+  teto) quando o alvo responde `429`/`503`, por host. `off` (default)
+  preserva o comportamento legado byte-a-byte - nenhum teste existente é
+  afetado. Não é um guardrail de autorização (isso é papel do
+  Guard/Scope) - é só timing
+
+- [x] **Importação de sessão autenticada (`--session-cookies`)**
+  (2026-11) — evolução do `--creds`: quando o login tem MFA/captcha/SSO
+  corporativo e não dá pra reproduzir via `auth_login`, o operador pode
+  exportar os cookies de uma sessão que ELE MESMO abriu e autorizou
+  (formato nativo ou lista flat tipo Cookie Editor/EditThisCookie) e
+  importar via `--session-cookies arquivo.json`. Os cookies entram no
+  `SessionStore` já existente (o mesmo usado por `auth_login`) no início
+  do run e são reusados automaticamente por `http_probe`/`dirfuzz`/
+  `http_request`/`browser` - sem a IA precisar "tentar" logar. Valores de
+  cookie nunca são impressos no console nem gravados na auditoria (só
+  contagem de origens)
 
 Itens menores: SQL injection explícita no playbook de demo (via HITL de
 payload).

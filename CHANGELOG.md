@@ -8,6 +8,55 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Governor de ruido por host - `--noise-profile` (2026-11-16)**:
+  comparacao com outro agente de pentest (ARTEX) expos uma lacuna real -
+  as ferramentas HTTP nativas nao tinham nenhum espacamento entre
+  requisicoes para o mesmo host (`dirfuzz` dispara ate 12 requisicoes
+  concorrentes por padrao).
+  - `pentagent/safety/throttle.py` (novo): `HostThrottle` com
+    espacamento minimo por host (`wait()`) e recuo exponencial em
+    429/503 (`observe()`), thread-safe (`threading.Lock`). Perfis
+    `off`/`aggressive`/`balanced`/`quiet` (intervalos 0.0/0.05/0.25/1.0s).
+    Singleton de processo `THROTTLE`.
+  - `pentagent/tools/http.py`: `THROTTLE.wait()`/`observe()` adicionados
+    nos 5 pontos de requisicao nativos (`http_probe`, `dirfuzz`,
+    `http_request`, `header_probe`, `form_probe`).
+  - CLI `--noise-profile {off,quiet,balanced,aggressive}` (default
+    `off`) -> `RunConfig.noise_profile` -> `THROTTLE.configure()` no
+    `Orchestrator.__init__`.
+  - `off` preserva o comportamento legado byte-a-byte (intervalo 0.0 =
+    `wait()` retorna imediatamente sem lock/sleep) - nenhum teste
+    existente afetado.
+  - Novo `tests/test_noise_governor.py` (10 testes).
+
+- **Importacao de sessao autenticada - `--session-cookies`
+  (2026-11-16)**: evolucao do `--creds` para o caso em que o login tem
+  MFA/captcha/SSO corporativo e nao e reproduzivel via `auth_login` - o
+  operador importa cookies de uma sessao que ELE MESMO autenticou
+  manualmente.
+  - `pentagent/tools/session.py`: `load_session_cookies(path)` (novo) -
+    le um JSON em formato nativo ({"<origin>": {"cookies":...}}) OU
+    lista flat (formato Cookie Editor/EditThisCookie:
+    [{"domain","name","value"}]), normaliza para o formato que
+    `SessionStore.hydrate()` ja aceita. JSON invalido/arquivo ilegivel ->
+    `ValueError` (fail-closed); item individual invalido numa lista e
+    ignorado (best-effort).
+  - CLI `--session-cookies arquivo.json` -> `RunConfig.session_cookies`
+    -> `SESSION.hydrate()` no inicio de `Orchestrator.run()` (junto da
+    rehidratacao existente do grafo). Formato invalido so gera AVISO no
+    console, nunca derruba o run.
+  - Nunca loga nem audita VALORES de cookie - so contagem e lista de
+    origens (`audit.log("session_cookies_loaded", origins=..., "
+    "count=...)`).
+  - Novo `tests/test_session_cookies_import.py` (9 testes).
+
+- **Viewer: auto-refresh em runs em andamento (2026-11-16)**: a pagina
+  `/run/<id>` do viewer local (`pentagent/reporting/viewer.py`) ganhou
+  `<meta http-equiv="refresh">` de 5s quando o run ainda nao terminou
+  (`summary['done'] is False`) - sem JS/websocket, so re-le os arquivos
+  que ja existem em disco a cada carga. Run concluido continua estatico
+  (sem refresh).
+
 - **`--creds` - credenciais conhecidas do operador para login (2026-11-04)**:
   resolve uma lacuna real descoberta ao preparar um run autenticado contra
   uma aplicacao do proprio operador (CRM real, com credenciais). Ate aqui

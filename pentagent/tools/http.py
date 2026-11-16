@@ -15,6 +15,7 @@ from urllib.parse import urlparse, urljoin
 import httpx
 
 from pentagent.tools.session import SESSION
+from pentagent.safety.throttle import THROTTLE
 
 # Fase 13: teto de entradas vindas de uma wordlist externa (bounding)
 MAX_WORDLIST_PATHS = 5000
@@ -58,7 +59,9 @@ def http_probe(urls: List[str], timeout: float = 10.0,
             if headers:
                 req_headers.update({str(k): str(v) for k, v in headers.items()})
             try:
+                THROTTLE.wait(url)
                 r = client.get(url, headers=req_headers or None)
+                THROTTLE.observe(url, r.status_code)
                 title = ""
                 m = TITLE_RE.search(r.text[:50_000])
                 if m:
@@ -117,9 +120,11 @@ def dirfuzz(base_url: str, timeout: float = 8.0, threads: int = 12,
 
     def check(p: str):
         url = f"{base_url}/{p}"
+        THROTTLE.wait(url)
         with httpx.Client(timeout=timeout, follow_redirects=False, verify=False,
                           headers=auth_headers) as c:
             r = c.get(url)
+        THROTTLE.observe(url, r.status_code)
         return p, r
 
     with cf.ThreadPoolExecutor(max_workers=threads) as pool:
@@ -168,7 +173,9 @@ def http_request(method: str, url: str, headers: Optional[dict] = None,
         hdrs.update({str(k): str(v) for k, v in headers.items()})
     with httpx.Client(timeout=timeout, follow_redirects=follow, verify=False,
                       headers=hdrs) as client:
+        THROTTLE.wait(url)
         r = client.request(method, url, content=(body.encode() if body else None))
+        THROTTLE.observe(url, r.status_code)
     interesting = {k: v for k, v in r.headers.items()
                    if k.lower() in ("server", "content-type", "location",
                                     "set-cookie", "x-powered-by", "allow")}
@@ -240,7 +247,9 @@ def header_probe(url: str, timeout: float = 10.0) -> str:
     try:
         with httpx.Client(timeout=timeout, follow_redirects=False, verify=False,
                           headers=req_headers) as client:
+            THROTTLE.wait(url)
             r = client.get(url)
+            THROTTLE.observe(url, r.status_code)
     except httpx.HTTPError as e:
         return f"[erro] {type(e).__name__}: {e}"
 
@@ -332,7 +341,9 @@ def form_probe(url: str, timeout: float = 10.0) -> str:
     try:
         with httpx.Client(timeout=timeout, follow_redirects=True, verify=False,
                           headers=req_headers) as client:
+            THROTTLE.wait(url)
             r = client.get(url)
+            THROTTLE.observe(url, r.status_code)
     except httpx.HTTPError as e:
         return f"[erro] {type(e).__name__}: {e}"
 
