@@ -9,9 +9,14 @@ Guardrails (todos verificados em tests/test_p2_viewer.py):
 
   * C1 - nada de credencial na UI: todo dado passa por `redact_obj` (P1.1) antes
     de ser renderizado ou serializado.
-  * C2 - estritamente READ-ONLY: so responde GET. Nao existe start_run, kill nem
-    aprovacao aqui (isso vive no MCP server, com auth por token). Metodo != GET
-    -> 405.
+  * C2 - READ-ONLY por padrao: so responde GET. Nao existe start_run nem kill
+    aqui. Metodo != GET -> 405 - COM UMA UNICA EXCECAO deliberada (Fase 23-B):
+    quando o viewer sobe com `--hitl-ui` (default: desligado), `POST
+    /api/run/<id>/approve` responde um portao HITL ESPECIFICO que o PROPRIO
+    agente ja abriu (`kind`/`key` tem que bater com o que esta em
+    `hitl_pending.json`) - nunca um comando arbitrario, nunca bypassa
+    Guard/Scope. Com `hitl_enabled=False` (o padrao), essa rota devolve 403 e
+    o viewer continua 100% read-only.
   * C3 - sem path traversal: `run_id` e validado contra a lista de runs
     conhecidos; nunca e concatenado direto no caminho. Desconhecido -> 404.
   * C4 - exposicao de rede: bind em 127.0.0.1 por padrao. Bind externo exige
@@ -31,6 +36,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, unquote, urlparse
 
+from pentagent.reporting import hitl_bridge as _hitl
 from pentagent.reporting import timing as _timing
 from pentagent.safety import confidence as _confidence
 from pentagent.safety.redact import redact_obj
@@ -139,6 +145,12 @@ def run_summary(run_id: str, runs_dir=None) -> Optional[dict]:
 
     llm_calls = sum(1 for e in events if e.get("event") == "llm_call")
 
+    graph = getattr(state, "graph", None) if state else None
+    gdict = graph.to_dict() if graph is not None else {
+        "assets": {}, "endpoints": {}, "credentials": [], "vulns": [],
+        "edges": [],
+    }
+
     summary = {
         "run_id": rid,
         "mode": getattr(state, "mode", "") if state else "",
@@ -146,6 +158,21 @@ def run_summary(run_id: str, runs_dir=None) -> Optional[dict]:
         "targets": list(getattr(state, "targets", []) or []) if state else [],
         "done": bool(getattr(state, "done", False)) if state else False,
         "phase_status": dict(getattr(state, "phase_status", {}) or {}) if state else {},
+        # Fase 23-B: so CONTAGENS aqui (o grafo detalhado - nos/arestas - vem
+        # de `graph_view`, numa pagina/endpoint proprios, para nao inflar o
+        # payload do resumo do run).
+        "graph": {
+            "assets": len(gdict.get("assets") or {}),
+            "endpoints": len(gdict.get("endpoints") or {}),
+            "credentials": len(gdict.get("credentials") or []),
+            "vulns": len(gdict.get("vulns") or []),
+            "edges": len(gdict.get("edges") or []),
+        },
+        # Fase 23-B: portao HITL pendente (se o run estiver usando
+        # `--hitl-ui`) - None quando nao ha nada pendente. `redact_obj`
+        # abaixo cobre o campo "what" (titulo do item/fase), que pode conter
+        # texto arbitrario do checklist.
+        "hitl_pending": _hitl.read_pending(run_path),
         "findings": {
             "total": len(findings),
             "by_severity": by_sev,
@@ -191,6 +218,63 @@ def run_timing(run_id: str, runs_dir=None) -> Optional[dict]:
     return s["timing"] if s else None
 
 
+_GRAPH_KIND_ORDER = ("asset", "port", "endpoint", "credential", "vuln")
+
+
+def graph_view(run_id: str, runs_dir=None) -> Optional[dict]:
+    """Nos/arestas do grafo de ativos (`GET /run/<id>/graph`, Fase 23-B).
+
+    Os ids dos nos seguem EXATAMENTE a convencao de `TargetGraph._link`
+    (`pentagent/knowledge/__init__.py`) para que as arestas gravadas pelo
+    agente resolvam contra os nos aqui montados: ativo = host; porta =
+    `"{host}:{porta}"`; credencial = `"cred:{username}"` (NUNCA o segredo -
+    so o nome de usuario entra no id/label, igual ao resto do projeto);
+    vulnerabilidade = `"vuln:{id}"`. Arestas cujo src/dst nao bate com
+    nenhum no conhecido sao descartadas (defesa em profundidade: nunca
+    desenha uma ponta solta).
+    """
+    rid = resolve_run_id(run_id, runs_dir)
+    if rid is None:
+        return None
+    base = _runs_dir(runs_dir)
+    state = _load_state(base / rid)
+    graph = getattr(state, "graph", None) if state else None
+
+    nodes: List[dict] = []
+    seen = set()
+
+    def _add(node_id: str, kind: str, label: str) -> None:
+        if not node_id or node_id in seen:
+            return
+        seen.add(node_id)
+        nodes.append({"id": node_id, "kind": kind, "label": label})
+
+    edges: List[dict] = []
+    if graph is not None:
+        for host, node in sorted((graph.assets or {}).items()):
+            _add(host, "asset", host)
+            for p in node.get("ports") or []:
+                port = p.get("port")
+                pid = f"{host}:{port}"
+                svc = p.get("service") or ""
+                _add(pid, "port", f"{host}:{port}" + (f" ({svc})" if svc else ""))
+        for url, node in sorted((graph.endpoints or {}).items()):
+            _add(url, "endpoint", f"{node.get('method', 'GET')} {url}")
+        for c in graph.credentials or []:
+            user = str(c.get("username", ""))
+            _add(f"cred:{user}", "credential", f"usuario: {user}")
+        for v in graph.vulns or []:
+            vid = str(v.get("id", ""))
+            _add(f"vuln:{vid}", "vuln", str(v.get("title") or vid))
+        edges = [dict(e) for e in (graph.edges or [])
+                if e.get("src") in seen and e.get("dst") in seen]
+
+    # C1: mesma redacao do resumo do run - defesa em profundidade (os labels
+    # ja sao montados sem segredo, mas uma URL em `endpoint` pode conter
+    # userinfo, por exemplo).
+    return redact_obj({"run_id": rid, "nodes": nodes, "edges": edges})
+
+
 # --------------------------------------------------------------------------- #
 # Render (HTML + SVG inline, CSS embutido - sem CDN)
 _CSS = (
@@ -217,6 +301,94 @@ def _bar(frac: float, width: int = 220) -> str:
         f'aria-label="progresso">'
         f'<rect width="{width}" height="12" fill="#1b2733" rx="6"/>'
         f'<rect width="{filled}" height="12" fill="#5cc8ff" rx="6"/></svg>')
+
+
+_GRAPH_KIND_COLOR = {
+    "asset": "#5cc8ff", "port": "#8b98a5", "endpoint": "#f2b84b",
+    "credential": "#ff6b6b", "vuln": "#e05fd0",
+}
+_GRAPH_KIND_LABEL = {
+    "asset": "Ativos", "port": "Portas", "endpoint": "Endpoints",
+    "credential": "Credenciais (so usuario)", "vuln": "Vulnerabilidades",
+}
+
+
+def _graph_svg(nodes: List[dict], edges: List[dict],
+               col_w: int = 260, row_h: int = 30, pad: int = 16) -> str:
+    """SVG inline deterministico: uma coluna por TIPO de no, arestas como
+    linhas retas entre os centros - sem JS, sem bibliotecas, 100% derivado
+    da ordem dos nos recebida (mesma decisao de guardrail do dashboard.py:
+    nada de `datetime.now()`/aleatoriedade no corpo do SVG).
+    """
+    by_kind: Dict[str, List[dict]] = {}
+    for n in nodes:
+        by_kind.setdefault(n.get("kind", ""), []).append(n)
+    cols = [k for k in _GRAPH_KIND_ORDER if by_kind.get(k)]
+    pos: Dict[str, Tuple[int, int]] = {}
+    for ci, kind in enumerate(cols):
+        x = pad + ci * col_w
+        for ri, n in enumerate(by_kind[kind]):
+            pos[n["id"]] = (x, pad + 26 + ri * row_h)
+    width = pad * 2 + max(1, len(cols)) * col_w
+    max_rows = max((len(v) for v in by_kind.values()), default=1)
+    height = pad * 2 + 26 + max_rows * row_h
+
+    parts: List[str] = [
+        f'<svg width="{width}" height="{height}" role="img" '
+        f'aria-label="grafo de ativos" font-family="system-ui,Arial,'
+        f'sans-serif" font-size="11">'
+        f'<rect width="{width}" height="{height}" fill="#0f1419"/>'
+    ]
+    for ci, kind in enumerate(cols):
+        x = pad + ci * col_w
+        parts.append(
+            f'<text x="{x}" y="{pad + 12}" fill="#8b98a5" '
+            f'font-weight="bold">{_esc(_GRAPH_KIND_LABEL.get(kind, kind))} '
+            f'({len(by_kind[kind])})</text>')
+    for e in edges:
+        p1, p2 = pos.get(e.get("src", "")), pos.get(e.get("dst", ""))
+        if not p1 or not p2:
+            continue
+        x1, y1 = p1[0] + 212, p1[1] + 9
+        x2, y2 = p2[0], p2[1] + 9
+        parts.append(f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" '
+                     f'stroke="#2a3540" stroke-width="1.5"/>')
+    for n in nodes:
+        if n["id"] not in pos:
+            continue
+        x, y = pos[n["id"]]
+        color = _GRAPH_KIND_COLOR.get(n.get("kind", ""), "#5cc8ff")
+        label = str(n.get("label", n["id"]))
+        short = (label[:30] + "\u2026") if len(label) > 30 else label
+        parts.append(
+            f'<rect x="{x}" y="{y}" width="212" height="20" rx="4" '
+            f'fill="#1b2733" stroke="{color}" stroke-width="1.5"/>'
+            f'<text x="{x + 6}" y="{y + 14}" fill="#e6e6e6">'
+            f'<title>{_esc(label)}</title>{_esc(short)}</text>')
+    parts.append('</svg>')
+    return "".join(parts)
+
+
+def render_graph(view: Optional[dict]) -> str:
+    """Pagina `/run/<id>/graph` - grafo de ativos derivado de `state.graph`."""
+    if not view:
+        return _page("Nao encontrado", "<p>Run nao encontrado.</p>")
+    rid = view.get("run_id", "")
+    nodes = view.get("nodes") or []
+    edges = view.get("edges") or []
+    parts = [f"<h1>Grafo de ativos - <code>{_esc(rid)}</code></h1>"]
+    if not nodes:
+        parts.append("<p class='muted'>Nenhum ativo/endpoint/credencial/"
+                     "vulnerabilidade mapeado ainda neste run.</p>")
+    else:
+        parts.append(_graph_svg(nodes, edges))
+        parts.append(
+            "<p class='muted'>Linhas ligam ativo &rarr; porta, credencial "
+            "(so o usuario - o segredo NUNCA aparece aqui) e vulnerabilidade "
+            "exposta. Grafo derivado de <code>state.json</code> a cada "
+            "carga - nada e persistido pelo viewer.</p>")
+    parts.append(f"<p><a href='/run/{_esc(rid)}'>&larr; voltar ao run</a></p>")
+    return _page(f"Grafo {rid}", "".join(parts))
 
 
 def render_index(runs_dir=None) -> str:
@@ -257,6 +429,32 @@ def render_run(summary: dict) -> str:
         f"criado={_esc(summary.get('created',''))} | "
         f"eventos={_esc(summary.get('events',0))} | "
         f"terminado={'sim' if summary.get('done') else 'nao'}</p>")
+
+    g = summary.get("graph") or {}
+    parts.append(
+        f"<p><a href='/run/{_esc(rid)}/graph'>grafo de ativos</a> - "
+        f"{_esc(g.get('assets', 0))} ativo(s), "
+        f"{_esc(g.get('endpoints', 0))} endpoint(s), "
+        f"{_esc(g.get('credentials', 0))} credencial(is), "
+        f"{_esc(g.get('vulns', 0))} vuln(s)</p>")
+
+    # HITL via viewer (Fase 23-B) -------------------------------------- #
+    pending = summary.get("hitl_pending")
+    if pending:
+        parts.append("<h2>Validacao humana pendente</h2>")
+        parts.append(
+            f"<p class='pill'>kind={_esc(pending.get('kind'))}</p>"
+            f"<p>{_esc(pending.get('what'))}</p>"
+            f"<form method='POST' action='/api/run/{_esc(rid)}/approve'>"
+            f"<input type='hidden' name='kind' value='{_esc(pending.get('kind'))}'>"
+            f"<input type='hidden' name='key' value='{_esc(pending.get('key'))}'>"
+            "<button name='decision' value='aprovar'>Aprovar</button> "
+            "<button name='decision' value='negar'>Negar</button>"
+            "</form>"
+            "<p class='muted'>So tem efeito se o run foi iniciado com "
+            "<code>--hitl-ui</code> E este viewer tambem subiu com "
+            "<code>--hitl-ui</code> - caso contrario a submissao devolve "
+            "403 (nunca aprova silenciosamente).</p>")
 
     # fases ---------------------------------------------------------------- #
     parts.append("<h2>Progresso por fase</h2>")
@@ -342,10 +540,16 @@ def _json_bytes(obj) -> bytes:
 
 
 class ViewerHandler(BaseHTTPRequestHandler):
-    """Handler read-only. `runs_dir`/`token` sao atributos de classe."""
+    """Handler read-only por padrao. `runs_dir`/`token`/`hitl_enabled` sao
+    atributos de classe. `hitl_enabled` (Fase 23-B, default False) e a UNICA
+    excecao ao read-only: quando True, habilita `POST /api/run/<id>/approve`
+    para responder um portao HITL ESPECIFICO que o PROPRIO agente abriu
+    (nunca um comando arbitrario) - ver `pentagent.reporting.hitl_bridge`.
+    """
 
     runs_dir = None
     token = ""
+    hitl_enabled = False
     server_version = "PentAgentViewer/1.0"
 
     # -- infra ---------------------------------------------------------- #
@@ -360,6 +564,12 @@ class ViewerHandler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(body)
+
+    def _redirect(self, location: str):
+        self.send_response(303)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _authorized(self, query: dict) -> bool:
         if not self.token:
@@ -394,6 +604,16 @@ class ViewerHandler(BaseHTTPRequestHandler):
             self._send(200, render_run(s).encode("utf-8"))
             return
 
+        m_graph = re.fullmatch(r"/run/([^/]+)/graph", path)
+        if m_graph:
+            v = graph_view(m_graph.group(1), self.runs_dir)
+            if v is None:
+                self._send(404, b"run nao encontrado",
+                           "text/plain; charset=utf-8")
+                return
+            self._send(200, render_graph(v).encode("utf-8"))
+            return
+
         m_api_t = re.fullmatch(r"/api/run/([^/]+)/timing", path)
         if m_api_t:
             d = run_timing(m_api_t.group(1), self.runs_dir)
@@ -420,15 +640,66 @@ class ViewerHandler(BaseHTTPRequestHandler):
         self._send(405, b"viewer e read-only (apenas GET)",
                    "text/plain; charset=utf-8")
 
-    do_POST = do_PUT = do_DELETE = do_PATCH = _readonly
+    def do_POST(self):  # noqa: N802
+        """Fase 23-B: UNICA rota de escrita, e so quando `hitl_enabled`.
+
+        Responde EXATAMENTE um portao HITL ja aberto pelo agente
+        (`kind`+`key` vindos de `hitl_pending.json`) - nunca aceita um
+        comando arbitrario. Qualquer outro caminho cai no mesmo 405 de
+        sempre (C2 preservado para tudo que nao for esta rota).
+        """
+        u = urlparse(self.path)
+        path = u.path.rstrip("/") or "/"
+        query = parse_qs(u.query)
+
+        m = re.fullmatch(r"/api/run/([^/]+)/approve", path)
+        if not m:
+            self._readonly()
+            return
+        if not self._authorized(query):
+            self._send(401, b"unauthorized", "text/plain; charset=utf-8")
+            return
+        if not self.hitl_enabled:
+            self._send(403, b"HITL via viewer desabilitado neste viewer "
+                       b"(suba com --hitl-ui)", "text/plain; charset=utf-8")
+            return
+        rid = resolve_run_id(m.group(1), self.runs_dir)
+        if rid is None:
+            self._send(404, b"run nao encontrado",
+                       "text/plain; charset=utf-8")
+            return
+
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        raw = self.rfile.read(length) if length > 0 else b""
+        form = parse_qs(raw.decode("utf-8", "replace"))
+        kind = (form.get("kind") or [""])[0].strip()
+        key = (form.get("key") or [""])[0].strip()
+        decision = (form.get("decision") or [""])[0].strip().lower()
+        if not kind or not key:
+            self._send(400, b"kind/key obrigatorios",
+                       "text/plain; charset=utf-8")
+            return
+
+        approved = decision in ("aprovar", "s", "sim", "y", "yes", "approve")
+        run_path = _runs_dir(self.runs_dir) / rid
+        _hitl.write_decision(run_path, kind, key, approved)
+        self._redirect(f"/run/{rid}")
+
+    do_PUT = do_DELETE = do_PATCH = _readonly
 
 
 def build_server(runs_dir=None, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
-                 token: str = "") -> Tuple[ThreadingHTTPServer, str]:
+                 token: str = "", hitl_enabled: bool = False
+                 ) -> Tuple[ThreadingHTTPServer, str]:
     """Cria o servidor HTTP local. Retorna (server, host).
 
     C4: bind fora do loopback EXIGE token explicito - nunca expomos a rede em
-    silencio.
+    silencio. `hitl_enabled` (Fase 23-B, default False) habilita a UNICA
+    escrita que este viewer aceita (`POST /api/run/<id>/approve`) - sem ela,
+    o viewer permanece 100% read-only como sempre foi.
     """
     if not is_loopback(host) and not token:
         raise ViewerError(
@@ -439,6 +710,7 @@ def build_server(runs_dir=None, host: str = DEFAULT_HOST, port: int = DEFAULT_PO
     handler = type("_BoundViewerHandler", (ViewerHandler,), {
         "runs_dir": _runs_dir(runs_dir),
         "token": token,
+        "hitl_enabled": bool(hitl_enabled),
     })
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
@@ -446,12 +718,13 @@ def build_server(runs_dir=None, host: str = DEFAULT_HOST, port: int = DEFAULT_PO
 
 
 def serve(runs_dir=None, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
-          token: str = "") -> int:
+          token: str = "", hitl_enabled: bool = False) -> int:
     """Sobe o viewer (bloqueante). Retorna 0 ao encerrar."""
     server, bound = build_server(runs_dir=runs_dir, host=host, port=port,
-                                 token=token)
-    print(f"PentAgent viewer (read-only) em http://{bound}:{port}  "
-          f"[runs-dir={_runs_dir(runs_dir)}]")
+                                 token=token, hitl_enabled=hitl_enabled)
+    print(f"PentAgent viewer em http://{bound}:{port}  "
+          f"[runs-dir={_runs_dir(runs_dir)}]"
+          f"{' [HITL-UI habilitado]' if hitl_enabled else ' [read-only]'}")
     if not is_loopback(host):
         print("AVISO: bind nao-loopback; protegido por token.")
     print("Ctrl+C para encerrar.")

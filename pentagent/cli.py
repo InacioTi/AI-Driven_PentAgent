@@ -236,6 +236,13 @@ def cmd_run(args) -> int:
         skills_max=int(getattr(args, "max_skills", 0) or 0),
     )
     orch = Orchestrator(cfg)
+    if getattr(args, "hitl_ui", False):
+        from pentagent.reporting.hitl_bridge import FileApprover
+        orch._approver = FileApprover(orch.run_dir, poll_s=1.0).decide
+        console.print(
+            f"  [dim]HITL via viewer habilitado - suba o viewer com "
+            f"--hitl-ui (mesma runs-dir) e abra /run/{orch.cfg.run_id} para "
+            f"aprovar/negar os portoes[/dim]")
     state = orch.run()
     out = generate_report(state, orch.run_dir, orch.audit)
     console.print(f"\n[bold green]relatorio gerado:[/bold green] {out}")
@@ -1025,7 +1032,8 @@ def cmd_viewer(args) -> int:
                       f"{args.runs_dir or (PROJECT_ROOT / 'runs')}[/dim]")
     try:
         return serve(runs_dir=runs_dir, host=args.host, port=args.port,
-                     token=args.token or "")
+                     token=args.token or "",
+                     hitl_enabled=bool(getattr(args, "hitl_ui", False)))
     except ViewerError as e:
         console.print(f"[red]viewer:[/red] {e}")
         return 2
@@ -1676,6 +1684,16 @@ def build_parser() -> argparse.ArgumentParser:
                         ">1 so tem efeito quando ha 2+ itens do checklist "
                         "liberados na MESMA fase; e automaticamente "
                         "desativado (com aviso) se --hitl-steps=item.")
+    r.add_argument("--hitl-ui", action="store_true",
+                   help="Fase 23-B: portoes HITL sao respondidos pelo "
+                        "viewer web (POST /api/run/<id>/approve) em vez "
+                        "do stdin - util quando o operador acompanha o "
+                        "run pelo navegador, ou quando o processo nao "
+                        "tem terminal interativo. Requer subir o viewer "
+                        "separadamente com 'pentagent viewer --hitl-ui' "
+                        "apontando para a MESMA runs-dir; sem isso, o run "
+                        "fica bloqueado esperando uma decisao que nunca "
+                        "chega (Ctrl+C encerra com graca)")
     r.add_argument("--timeout", type=float, default=90,
                    help="timeout por comando em segundos")
     r.add_argument("--focus-phase", default="", choices=["", "recon", "enumerate",
@@ -1862,6 +1880,13 @@ def build_parser() -> argparse.ArgumentParser:
     vw.add_argument("--run-id", default="",
                     help="mostra o resumo de um run e sai (sem subir servidor)")
     vw.add_argument("--json", action="store_true", help="saida JSON")
+    vw.add_argument("--hitl-ui", action="store_true",
+                    help="Fase 23-B: habilita POST /api/run/<id>/approve - "
+                         "o operador aprova/nega os portoes HITL pela "
+                         "pagina do run em vez do stdin. So tem efeito "
+                         "junto com 'pentagent run --hitl-ui' (mesma "
+                         "runs-dir); continua read-only por padrao "
+                         "(desligado)")
 
     ci = sub.add_parser("ci",
                         help="escopo de CI/CD derivado do diff "

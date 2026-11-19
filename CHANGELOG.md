@@ -8,6 +8,39 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Viewer web operável - grafo de ativos + aprovação HITL pela UI
+  (Fase 23-B, 2026-11-19)**: o viewer era estritamente read-only desde a
+  Fase 14. Duas extensões, ambas opt-in, preservando o read-only por
+  default.
+  - `pentagent/reporting/viewer.py`: nova `graph_view(run_id, runs_dir)`
+    monta nos/arestas a partir de `state.graph` seguindo a MESMA
+    convencao de id que `TargetGraph._link` ja grava (ativo=host,
+    porta=`host:porta`, credencial=`cred:usuario` - nunca o segredo,
+    vulnerabilidade=`vuln:id`); arestas com no desconhecido sao
+    descartadas. `_graph_svg`/`render_graph` renderizam em SVG inline
+    (colunas por tipo, sem JS/CDN). Nova rota `GET /run/<id>/graph`.
+    `run_summary()`/`/api/run/<id>` ganharam `graph: {assets, endpoints,
+    credentials, vulns, edges}` (contagens).
+  - Novo `pentagent/reporting/hitl_bridge.py` (`FileApprover`,
+    `read_pending`, `write_decision`): ponte por arquivo entre o hook
+    `Orchestrator._approver` (ja existia desde a Fase 10, so nunca tinha
+    um approver "de producao" alem do stdin) e o viewer web. O agente
+    grava `hitl_pending.json` e bloqueia (fail-closed em timeout, quando
+    configurado); o viewer mostra o pendente e, com `--hitl-ui`
+    (default: desligado), expoe `POST /api/run/<id>/approve`
+    (token-gated) que grava `hitl_decision.json`. A rota so responde ao
+    MESMO kind/key que o agente abriu - nunca um comando arbitrario -
+    e PUT/DELETE/PATCH/qualquer outro POST continuam 405.
+  - `pentagent/cli.py`: `--hitl-ui` em `run` (liga
+    `orch._approver = FileApprover(orch.run_dir).decide` apos construir
+    o Orchestrator) e em `viewer` (`serve(..., hitl_enabled=True)`).
+  - 28 novos testes: `tests/test_hitl_bridge.py` (8, bridge isolado),
+    `tests/test_viewer_hitl_graph.py` (19, grafo + rota approve + C2
+    preservado para as demais rotas), `tests/test_hitl_ui_e2e.py` (1,
+    Orchestrator + viewer HTTP + "operador" que so fala a API HTTP,
+    ponta-a-ponta). Suite completa (1281 testes, antes 1253) + ruff
+    verdes.
+
 - **Rigor de benchmark do harness de avaliação - `--repeats`/
   `--compare-harness`/`--xben-commit-dir` (Fase 23-D, 2026-11-19)**:
   resposta direta a "Baselines Before Architecture" (arxiv 2607.13085),

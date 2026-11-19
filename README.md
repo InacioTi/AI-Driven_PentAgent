@@ -3,7 +3,7 @@
 *Pentest autônomo guiado por IA, com controlador determinístico, escopo obrigatório, classificação de risco e aprovação humana — **a IA nunca é a autoridade.***
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-1253%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-1281%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -347,6 +347,17 @@ segurança própria. Todos **fail-closed**: sem `--execute` nada roda.
 python -m pentagent viewer --list
 python -m pentagent viewer --run-id demo-mock --json
 python -m pentagent viewer --serve --port 8787   # http://127.0.0.1:8787
+
+# Fase 23-B: grafo de ativos (SVG inline, derivado de state.graph - nunca
+# mostra o segredo de uma credencial, só o usuário) em /run/<id>/graph
+
+# Fase 23-B: aprovar/negar os portões HITL pela própria página do run, em
+# vez do stdin do terminal - precisa das DUAS flags (run + viewer):
+python -m pentagent run --target https://alvo.local --type web --hitl-ui ...
+python -m pentagent viewer --hitl-ui --port 8787   # read-only por padrão;
+# --hitl-ui habilita só UMA rota de escrita (POST /api/run/<id>/approve),
+# que responde exatamente o portão que o agente já abriu - nunca um
+# comando arbitrário
 
 # deriva o escopo apenas dos alvos afetados pelo diff (gate de CI)
 python -m pentagent ci --changed-files changed.txt --routes routes.yaml \
@@ -806,6 +817,40 @@ O plano de evolução por fases (com critérios de aceite e nota de VPS) está e
   suíte meses depois. `--repeats 1` (default, sem `--compare-harness`)
   preserva o comportamento histórico byte a byte - `pass@1 ==
   reliable_solve_rate == pass@k == success_rate`, como antes
+
+- [x] **Viewer web operável — grafo de ativos + aprovação HITL pela UI
+  (Fase 23-B)** (2026-11) — o viewer (`pentagent/reporting/viewer.py`) era
+  estritamente read-only desde a Fase 14; o roadmap pedia dois recursos
+  "operáveis" sem abrir um canal de controle genérico (lição do próprio
+  ARTEX, que expôs consoles com controle total):
+  - **Grafo de ativos** (`GET /run/<id>/graph`): nova `graph_view()`
+    monta nós/arestas a partir de `state.graph` (`TargetGraph`) usando
+    EXATAMENTE a convenção de id que `TargetGraph._link` já grava
+    (ativo=host, porta=`host:porta`, credencial=`cred:usuario`,
+    vulnerabilidade=`vuln:id`), renderizado como SVG inline (sem JS/CDN,
+    mesma filosofia 100% determinística do `eval/dashboard.py`).
+    Credencial nunca mostra o segredo — só o usuário, igual ao resto do
+    projeto; arestas cujo nó não existe são descartadas (nunca uma ponta
+    solta). `/api/run/<id>` ganhou as contagens (`graph.assets/endpoints/
+    credentials/vulns/edges`).
+  - **Aprovação HITL pela UI**: o `Orchestrator` já aceitava um
+    `approver(kind, key, what) -> bool` injetável (Fase 10, pensado pra
+    testes), mas nenhum approver "de produção" além do `input()` no
+    stdin existia. Novo `pentagent/reporting/hitl_bridge.py`
+    (`FileApprover`) fecha essa lacuna só-por-arquivo: o agente grava
+    `hitl_pending.json` e bloqueia; o viewer mostra o pendente e expõe
+    `POST /api/run/<id>/approve` — token-gated e **opt-in** via
+    `--hitl-ui` (default: desligado, o viewer continua 100% read-only) —
+    que grava `hitl_decision.json`; o agente lê, limpa os dois arquivos e
+    segue. A rota só responde ao MESMO kind/key que o agente já abriu —
+    nunca um comando arbitrário — e toda outra rota POST/PUT/DELETE/PATCH
+    continua devolvendo 405 como sempre. `pentagent run --hitl-ui` liga
+    o `FileApprover` ao `Orchestrator._approver` depois de construído
+    (o hook já existente, sem mudar a assinatura).
+  - 28 testes novos (`tests/test_hitl_bridge.py`,
+    `tests/test_viewer_hitl_graph.py`,
+    `tests/test_hitl_ui_e2e.py` — este último sobe Orchestrator + viewer
+    HTTP + um "operador" que só fala a API HTTP, ponta-a-ponta).
 
 Itens menores: SQL injection explícita no playbook de demo (via HITL de
 payload).
