@@ -101,6 +101,50 @@ Provider `mock` roda 100% offline (injeta `MockClient` com o playbook do lab),
 ideal para CI. Modelos reais usam o roteamento por papel (Fase 1) e exigem
 chave/endpoint.
 
+## Rigor de benchmark — pass@k, baseline vs. harness, versionamento (Fase 23-D)
+
+Uma única tentativa por alvo mede ruído, não capacidade; e um número de
+sucesso/cobertura **sem baseline** nunca prova que foi a arquitetura (e não o
+modelo) que produziu o ganho — é a recomendação central de "Baselines Before
+Architecture" (arxiv 2607.13085). Três flags resolvem isso:
+
+```bash
+# várias tentativas por alvo: pass@1 / reliable-solve-rate / pass@k
+python -m eval run --suite web --models openai:gpt-4o --repeats 5
+
+# baseline (RunConfig pelado, igual ao default de hoje) vs. harness
+# (pentest_type + skills ligadas) - reporta o RESIDUAL por modelo
+python -m eval run --suite web --models openai:gpt-4o --compare-harness
+
+# versiona o commit do checkout XBOW usado neste benchmark
+python -m eval run --xben-file benchmarks/xben.yaml --models openai:gpt-4o \
+    --xben-commit-dir /caminho/para/o/checkout/xbow
+```
+
+- **`--repeats N`** (default `1`) — cada alvo/modelo/variante roda N vezes com
+  `run_id` distintos. `aggregate()` reporta, por ALVO:
+  - `pass@1` (== `success_rate`) — média de sucesso por TENTATIVA;
+  - `reliable_solve_rate` — **todas** as N tentativas do alvo tiveram sucesso;
+  - `pass_at_k` (`k` = tentativas observadas) — **ao menos uma** teve sucesso
+    (cobertura por união).
+
+  Com `repeats=1` (default) as três coincidem — zero mudança de comportamento
+  para quem não usa a flag.
+- **`--compare-harness`** (+ `--harness-pentest-type`, default `web`) — roda
+  cada alvo 2×: `baseline` (sem `pentest_type`/skills, igual ao `RunConfig`
+  default atual) e `harness` (com elas ligadas). `compare_variants()` calcula
+  o **residual** (harness − baseline) por modelo em sucesso/cobertura/
+  custo-por-run; o Markdown gerado ganha a seção "Residual harness vs.
+  baseline". Vazio sem as duas variantes presentes.
+- Custo agora também é separado por desfecho: `cost_usd_success` /
+  `cost_usd_failure` / `cost_per_success` — "sucesso caro" e "fracasso caro"
+  são histórias diferentes que a média simples confundia.
+- **`--xben-commit-dir <repo>`** — grava o commit (`git rev-parse HEAD`) do
+  checkout XBOW usado em cada `RunMetrics.xben_commit` (via
+  `eval.xben.benchmark_commit`). Sem isso, uma "accuracy" medida hoje é
+  incomparável com a mesma suíte meses depois, porque o XBOW muda com o
+  tempo. Diretório inválido ou não-git → aviso em stderr, nunca falha o run.
+
 ## Taxa de falso-positivo — amostra rotulada (P2.3)
 
 Um número de FP **sem o tamanho da amostra** engana: o `--xben-demo` mock dá

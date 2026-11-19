@@ -3,7 +3,7 @@
 *Pentest autônomo guiado por IA, com controlador determinístico, escopo obrigatório, classificação de risco e aprovação humana — **a IA nunca é a autoridade.***
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-1235%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-1253%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -552,6 +552,40 @@ de FP**, **sucesso médio**, **tokens** e **custo** por `provider:modelo` — ú
 para detectar regressão de qualidade entre runs. O custo é determinístico
 (tokens × tabela de preços em `pentagent/pricing.py`); `$0` pode ser modelo
 local **ou** preço desconhecido (a origem fica na trilha, `usage_source`).
+
+**Rigor de benchmark (Fase 23-D)** — resposta direta à recomendação central da
+literatura "Baselines Before Architecture" (arxiv 2607.13085: nunca creditar
+um ganho à arquitetura sem comparar contra o mesmo modelo "pelado"):
+
+```bash
+# pass@1 / reliable-solve-rate / pass@k: roda cada alvo N vezes
+python -m eval run --suite web --models openai:gpt-4o --repeats 5
+
+# baseline (RunConfig sem engajamento/skills) vs. harness (com elas) - reporta
+# o RESIDUAL (harness - baseline) por modelo, nunca só o número absoluto
+python -m eval run --suite web --models openai:gpt-4o --compare-harness
+
+# versiona o commit do checkout XBOW usado (comparável meses depois)
+python -m eval run --xben-file benchmarks/xben.yaml --models openai:gpt-4o \
+    --xben-commit-dir /caminho/para/o/checkout/xbow
+```
+
+- `--repeats N` (default `1`, preserva o comportamento anterior) — `pass@1` =
+  média de sucesso por tentativa (igual a `success_rate` histórico);
+  *reliable solve rate* = **todas** as `N` tentativas do alvo tiveram sucesso;
+  `pass@k` = **ao menos uma** teve sucesso (cobertura por união);
+- `--compare-harness` (+ `--harness-pentest-type`, default `web`) — roda cada
+  alvo 2×: uma vez `baseline` (igual ao `RunConfig` default de hoje, sem
+  `pentest_type`/skills) e uma vez `harness` (com elas ligadas); o relatório
+  Markdown ganha uma seção "Residual harness vs. baseline" com a diferença de
+  sucesso/cobertura/custo-por-run entre as duas;
+- custo agora também é separado por desfecho (`cost_usd_success` /
+  `cost_usd_failure` / `cost_per_success`) — "sucesso caro" e "fracasso caro"
+  são histórias diferentes que a média simples confundia;
+- `--xben-commit-dir <repo>` grava o commit (`git rev-parse HEAD`) do checkout
+  XBOW usado em cada resultado — sem isso, uma "accuracy" medida hoje é
+  incomparável com a mesma suíte meses depois (o XBOW muda com o tempo).
+
 Detalhes em [eval/README.md](eval/README.md).
 
 ## Capacidade validada × capacidade real comprovada
@@ -749,6 +783,29 @@ O plano de evolução por fases (com critérios de aceite e nota de VPS) está e
   `http_request`/`browser` - sem a IA precisar "tentar" logar. Valores de
   cookie nunca são impressos no console nem gravados na auditoria (só
   contagem de origens)
+
+- [x] **Rigor de benchmark (`--repeats`/`--compare-harness`/
+  `--xben-commit-dir`)** (2026-11) — resposta direta ao gap que ficou
+  claro ao comparar com o ARTEX: o harness (`eval/harness.py`) rodava
+  UMA ÚNICA vez por alvo/modelo, sem conceito de pass@k, e NUNCA
+  comparava contra um baseline "pelado" (sem engajamento/skills) - ou
+  seja, nenhum ganho podia ser honestamente atribuído à arquitetura em
+  vez de variância do modelo, exatamente o que a literatura "Baselines
+  Before Architecture" (arxiv 2607.13085) identifica como o erro mais
+  comum em harness de agentes. `--repeats N` roda cada alvo N vezes e
+  `aggregate()` passa a reportar `pass@1` (média por tentativa),
+  *reliable solve rate* (todas as tentativas do alvo com sucesso) e
+  `pass@k` (ao menos uma, por união) por alvo; `--compare-harness` roda
+  cada alvo 2× - uma vez `baseline` (`RunConfig` igual ao default de
+  hoje) e uma vez `harness` (`pentest_type`+skills ligados) - e
+  `compare_variants()` reporta o RESIDUAL (harness - baseline) por
+  modelo, nunca o número absoluto isolado; o custo passou a ser
+  separado por desfecho (`cost_usd_success`/`cost_usd_failure`); e
+  `--xben-commit-dir` grava o commit git do checkout XBOW usado em cada
+  resultado, para a accuracy medida hoje ser comparável com a mesma
+  suíte meses depois. `--repeats 1` (default, sem `--compare-harness`)
+  preserva o comportamento histórico byte a byte - `pass@1 ==
+  reliable_solve_rate == pass@k == success_rate`, como antes
 
 Itens menores: SQL injection explícita no playbook de demo (via HITL de
 payload).

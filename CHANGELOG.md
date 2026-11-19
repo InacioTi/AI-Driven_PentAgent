@@ -8,6 +8,56 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Rigor de benchmark do harness de avaliação - `--repeats`/
+  `--compare-harness`/`--xben-commit-dir` (Fase 23-D, 2026-11-19)**:
+  resposta direta a "Baselines Before Architecture" (arxiv 2607.13085),
+  citado na pesquisa sobre o FBI FLASH-20261113-001 (ARTEX) como o erro
+  metodológico mais comum em harness de agentes - creditar um ganho à
+  arquitetura sem comparar contra o mesmo modelo sem ela, e medir
+  sucesso com uma única tentativa por alvo (variância alta, não
+  reportada).
+  - `eval/harness.py`: `RunMetrics` ganhou `attempt`/`variant`/
+    `xben_commit` (defaults `1`/`"default"`/`""` - run_id e metadados
+    idênticos ao histórico quando não usados); `run_target(...,
+    attempt=1, variant="default", pentest_type="", skills_mode="",
+    xben_commit="")` só passa `pentest_type`/`skills_mode` ao
+    `RunConfig` quando informados (vazio = `RunConfig` "pelado", igual
+    ao comportamento atual); `run_suite(..., repeats=1,
+    variants=None, xben_commit="")` roda cada (spec, alvo, variante)
+    `repeats` vezes com `run_id` distintos.
+  - `aggregate()` passou a agrupar por `(provider, model, variant)` e
+    calcula, por ALVO (não por run): `k` (tentativas observadas),
+    `reliable_solve_rate` (TODAS as tentativas do alvo com sucesso) e
+    `pass_at_k` (AO MENOS UMA, cobertura por união); com `repeats=1`
+    (default) as três coincidem com `success_rate` - nenhuma
+    regressão. Custo também passou a ser separado por desfecho
+    (`cost_usd_success`/`cost_usd_failure`/`cost_per_success`).
+  - Nova `compare_variants(aggs, baseline="baseline",
+    harness_variant="harness")`: residual (harness - baseline) por
+    modelo em sucesso/cobertura/custo-por-run - vazio quando as duas
+    variantes não estão presentes.
+  - `eval/xben.py`: nova `benchmark_commit(repo_dir)` (`git -C
+    <repo_dir> rev-parse HEAD`, nunca lança - devolve `commit=""` com
+    `note` explicando o motivo quando o diretório não existe, não é
+    checkout git, ou `git` está indisponível).
+  - `eval/run.py` (CLI `run`): `--repeats N`; `--compare-harness` (+
+    `--harness-pentest-type`, default `web`) monta
+    `variants=[{"label": "baseline"}, {"label": "harness", ...}]` e
+    acrescenta a seção "Residual harness vs. baseline" no Markdown
+    gerado; `--xben-commit-dir <repo>` propaga o commit via
+    `run_suite(xben_commit=...)` (aviso em stderr, nunca falha, quando
+    o diretório informado não é um checkout git válido). Tabela
+    "Resumo por modelo" ganhou colunas `Variante`/`k`/`pass@1`/
+    `reliable`/`pass@k`/`Custo/sucesso`.
+  - 18 novos testes (`tests/test_benchmark_rigor.py`): `aggregate()`
+    com repeats=1 (preserva comportamento anterior) e com múltiplas
+    tentativas mistas (reliable vs. pass@k distintos), custo por
+    desfecho, `compare_variants` (residual e caso vazio), `run_target`/
+    `run_suite` ponta-a-ponta com `attempt`/`variant`/`xben_commit`, CLI
+    `--repeats`/`--compare-harness`/`--xben-commit-dir` (válido e
+    inválido), e `benchmark_commit` (repo git válido, não-git,
+    inexistente, vazio).
+
 - **Workers concorrentes dentro de uma fase - `--workers`
   (2026-11-19)**: motivado por uma pergunta direta do operador apos o
   FLASH do FBI sobre o ARTEX (FLASH-20261113-001) - replicar o ganho

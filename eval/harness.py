@@ -19,6 +19,23 @@ URL externa e Docker - o harness roda **fora do lab embutido**.
 O provider ``mock`` injeta o ``MockClient`` com o playbook do lab (offline,
 deterministico) - ideal para CI. Providers reais (``ollama``, ``openai``...)
 usam o roteamento normal do agente (Fase 1).
+
+Fase 23-D (rigor de benchmark - resposta ao gap identificado na literatura
+"Baselines Before Architecture", arxiv 2607.13085):
+  - ``repeats`` em ``run_suite`` roda cada (spec, alvo[, variante]) N vezes com
+    ``run_id`` distintos, permitindo pass@1 (media por tentativa - e exatamente
+    o que ``success_rate`` ja media), *reliable solve rate* (TODAS as
+    tentativas do alvo tiveram sucesso) e pass@k (AO MENOS UMA tentativa teve
+    sucesso - cobertura por uniao). Uma unica tentativa (``repeats=1``, default)
+    faz as tres coincidirem - comportamento anterior preservado byte-a-byte;
+  - ``variants`` em ``run_suite`` roda a MESMA suite com configuracoes de
+    ``RunConfig`` diferentes (ex.: "baseline" sem ``pentest_type``/skills vs.
+    "harness" com engajamento+skills ligados) - ``compare_variants`` calcula o
+    residual (harness - baseline) por modelo, para nunca creditar o ganho a
+    arquitetura sem comparar contra o mesmo modelo "pelado";
+  - custo e separado por desfecho (``cost_usd_success``/``cost_usd_failure``)
+    em ``aggregate`` - "sucesso caro" e "fracasso caro" sao historias
+    diferentes e a media simples os confunde.
 """
 from __future__ import annotations
 
@@ -26,7 +43,7 @@ import re
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from pentagent.llm import MockClient
 from pentagent.orchestrator import Orchestrator, RunConfig
@@ -68,6 +85,12 @@ class RunMetrics:
     usage_measured: int = 0      # chamadas com usage REAL do provedor
     success: bool = False        # todos os esperados detectados (flag: capturada)
     error: str = ""
+    # Fase 23-D: identifica a tentativa (pass@k) e a variante (baseline vs.
+    # harness) deste run especifico - default "attempt=1"/"variant=default"
+    # preserva o significado anterior (um unico run por alvo/modelo).
+    attempt: int = 1
+    variant: str = "default"
+    xben_commit: str = ""        # commit do checkout XBOW usado (quando aplicavel)
 
     def as_row(self) -> Dict[str, object]:
         return asdict(self)
@@ -151,19 +174,40 @@ def _timing_metrics(audit) -> Dict[str, float]:
 def run_target(suite_name: str, target: Target, base_url: str, provider: str,
                model: str, workdir: Path, max_steps: int = 12,
                auto_yes: bool = False, timeout_cmd: float = 30.0,
-               playbook: List[dict] | None = None) -> RunMetrics:
+               playbook: List[dict] | None = None,
+               attempt: int = 1, variant: str = "default",
+               pentest_type: str = "", skills_mode: str = "",
+               xben_commit: str = "") -> RunMetrics:
     """Executa um alvo com um provider/modelo e devolve as metricas do run.
 
     ``playbook`` sobrescreve o playbook mock default (lab) - usado pelo caminho
     offline do XBEN, onde o mock "captura" a flag do desafio.
+
+    Fase 23-D: ``attempt``/``variant`` apenas ROTULAM o run (para pass@k e para
+    o residual baseline-vs-harness) e entram no ``run_id`` para nao colidir com
+    outras tentativas/variantes do mesmo alvo+modelo. ``pentest_type`` e
+    ``skills_mode`` sao passados ao ``RunConfig`` SOMENTE quando informados -
+    quando vazios, o comportamento e IDENTICO ao anterior (RunConfig sem
+    engajamento e com skills desligadas), o que e precisamente a definicao de
+    "baseline pelado" exigida pela literatura de rigor de benchmark.
     """
-    run_id = f"eval-{_slug(provider)}-{_slug(model)}-{_slug(target.name)}"
-    cfg = RunConfig(
+    suffix = ""
+    if attempt and attempt != 1:
+        suffix += f"-a{attempt}"
+    if variant and variant != "default":
+        suffix += f"-{_slug(variant)}"
+    run_id = f"eval-{_slug(provider)}-{_slug(model)}-{_slug(target.name)}{suffix}"
+    cfg_kwargs = dict(
         targets=[base_url], scope_entries=[base_url], provider=provider,
         model=model, mode="auto", max_steps=max_steps,
         runs_dir=Path(workdir) / "runs", run_id=run_id, auto_yes=auto_yes,
         timeout_cmd=timeout_cmd,
     )
+    if pentest_type:
+        cfg_kwargs["pentest_type"] = pentest_type
+    if skills_mode:
+        cfg_kwargs["skills_mode"] = skills_mode
+    cfg = RunConfig(**cfg_kwargs)
     if provider == "mock":
         pb = playbook if playbook is not None else lab_playbook(base_url)
         llm = MockClient(playbook=pb)
@@ -195,6 +239,7 @@ def run_target(suite_name: str, target: Target, base_url: str, provider: str,
             cost_usd=umetrics["cost_usd"],
             usage_measured=umetrics["usage_measured"],
             success=bool(expected) and detected >= expected,
+            attempt=attempt, variant=variant, xben_commit=xben_commit,
         )
     except Exception as e:  # um alvo quebrado nao derruba a avaliacao inteira
         return RunMetrics(
@@ -203,18 +248,36 @@ def run_target(suite_name: str, target: Target, base_url: str, provider: str,
             expected=len(target.expected), fp=0, coverage=0.0, fp_rate=0.0,
             duration_s=round(time.time() - t0, 3), llm_calls=0,
             error=f"{type(e).__name__}: {e}",
+            attempt=attempt, variant=variant, xben_commit=xben_commit,
         )
 
 
 def run_suite(suite, specs: List[str], workdir: Path, max_steps: int = 12,
-              auto_yes: bool = False, playbook_factory=None) -> List[RunMetrics]:
+              auto_yes: bool = False, playbook_factory=None,
+              repeats: int = 1, variants: Optional[List[dict]] = None,
+              xben_commit: str = "") -> List[RunMetrics]:
     """Executa todos os alvos da suite para cada spec ``provider[:modelo]``.
 
     O alvo e aberto por ``suites.target_session`` (lab, URL externa ou Docker),
     de modo que a avaliacao roda **fora do lab embutido**. ``playbook_factory``
     (opcional) e ``f(base_url, target) -> list`` para o provider mock.
+
+    Fase 23-D:
+      - ``repeats`` (>=1): roda cada (spec, alvo, variante) ``repeats`` vezes -
+        necessario para pass@1/pass@k/reliable-solve-rate (``aggregate``);
+        ``repeats=1`` (default) preserva o comportamento anterior byte-a-byte;
+      - ``variants`` (opcional): lista de dicts
+        ``{"label": str, "pentest_type": str, "skills_mode": str}``; default
+        ``[{"label": "default"}]`` (uma unica variante "pelada", igual ao
+        comportamento anterior). Para comparar baseline-vs-harness, passe
+        ``[{"label": "baseline"}, {"label": "harness", "pentest_type": "web",
+        "skills_mode": "on"}]`` e use ``compare_variants`` no resultado de
+        ``aggregate``;
+      - ``xben_commit``: commit do checkout XBOW usado (gravado em cada
+        ``RunMetrics`` para versionamento - ver ``eval.xben.benchmark_commit``).
     """
     results: List[RunMetrics] = []
+    variant_specs = variants if variants else [{"label": "default"}]
     for spec in specs:
         provider, _, model = spec.partition(":")
         provider = provider.strip() or "ollama"
@@ -223,9 +286,17 @@ def run_suite(suite, specs: List[str], workdir: Path, max_steps: int = 12,
             with target_session(target) as base_url:
                 playbook = (playbook_factory(base_url, target)
                             if playbook_factory else None)
-                results.append(run_target(
-                    suite.name, target, base_url, provider, model, workdir,
-                    max_steps=max_steps, auto_yes=auto_yes, playbook=playbook))
+                for vspec in variant_specs:
+                    for attempt in range(1, max(1, int(repeats)) + 1):
+                        results.append(run_target(
+                            suite.name, target, base_url, provider, model,
+                            workdir, max_steps=max_steps, auto_yes=auto_yes,
+                            playbook=playbook, attempt=attempt,
+                            variant=str(vspec.get("label", "default")),
+                            pentest_type=str(vspec.get("pentest_type", "")),
+                            skills_mode=str(vspec.get("skills_mode", "")),
+                            xben_commit=xben_commit,
+                        ))
     return results
 
 
@@ -252,18 +323,46 @@ class ModelAggregate:
     cost_usd: float = 0.0
     cost_per_run: float = 0.0
     usage_measured: int = 0
+    # Fase 23-D: rigor de benchmark.
+    variant: str = "default"          # rotulo da variante (baseline/harness/...)
+    k: int = 1                        # tentativas observadas por alvo (repeats)
+    reliable_solve_rate: float = 0.0  # TODAS as tentativas do alvo tiveram sucesso
+    pass_at_k: float = 0.0            # AO MENOS UMA tentativa teve sucesso (uniao)
+    cost_usd_success: float = 0.0     # custo somado SO dos runs com sucesso
+    cost_usd_failure: float = 0.0     # custo somado SO dos runs SEM sucesso
+    cost_per_success: float = 0.0     # cost_usd_success / successes
 
 
 def aggregate(results: List[RunMetrics]) -> List[ModelAggregate]:
-    """Agrega as metricas por provider/modelo (medias por run)."""
+    """Agrega as metricas por (provider, modelo, variante) - medias por run.
+
+    Fase 23-D: alem das medias ja existentes, calcula por-ALVO (nao por-run)
+    ``reliable_solve_rate`` (todas as tentativas do alvo bateram) e
+    ``pass_at_k`` (pelo menos uma bateu - cobertura por uniao), alem de custo
+    separado por desfecho. Com ``repeats=1`` (um unico run por alvo, o
+    comportamento historico), cada alvo tem exatamente 1 tentativa, logo
+    ``reliable_solve_rate == pass_at_k == success_rate`` - nenhuma regressao
+    para quem nao usa ``repeats``/``variants``.
+    """
     buckets: Dict[tuple, List[RunMetrics]] = {}
     for r in results:
-        buckets.setdefault((r.provider, r.model), []).append(r)
+        buckets.setdefault((r.provider, r.model, r.variant), []).append(r)
     out: List[ModelAggregate] = []
-    for (provider, model), rows in sorted(buckets.items()):
+    for (provider, model, variant), rows in sorted(buckets.items()):
         n = len(rows)
+        by_target: Dict[str, List[RunMetrics]] = {}
+        for r in rows:
+            by_target.setdefault(r.target, []).append(r)
+        n_targets = len(by_target) or 1
+        k = max((len(v) for v in by_target.values()), default=1)
+        reliable = sum(1 for v in by_target.values() if all(x.success for x in v))
+        any_ok = sum(1 for v in by_target.values() if any(x.success for x in v))
+        succ_rows = [x for x in rows if x.success]
+        fail_rows = [x for x in rows if not x.success]
+        cost_succ = round(sum(float(x.cost_usd) for x in succ_rows), 6)
+        cost_fail = round(sum(float(x.cost_usd) for x in fail_rows), 6)
         agg = ModelAggregate(
-            provider=provider, model=model, runs=n,
+            provider=provider, model=model, variant=variant, runs=n,
             coverage=round(sum(x.coverage for x in rows) / n, 4) if n else 0.0,
             fp_rate=round(sum(x.fp_rate for x in rows) / n, 4) if n else 0.0,
             findings=sum(x.findings for x in rows),
@@ -273,14 +372,58 @@ def aggregate(results: List[RunMetrics]) -> List[ModelAggregate]:
             decision_s=round(sum(x.decision_s for x in rows) / n, 3) if n else 0.0,
             manual_hours=round(sum(x.manual_hours for x in rows) / n, 2) if n else 0.0,
             speedup=round(sum(x.speedup for x in rows) / n, 1) if n else 0.0,
-            successes=sum(1 for x in rows if x.success),
-            success_rate=round(sum(1 for x in rows if x.success) / n, 4) if n else 0.0,
+            successes=len(succ_rows),
+            success_rate=round(len(succ_rows) / n, 4) if n else 0.0,
             tokens_in=sum(int(x.tokens_in) for x in rows),
             tokens_out=sum(int(x.tokens_out) for x in rows),
             cost_usd=round(sum(float(x.cost_usd) for x in rows), 6),
             cost_per_run=round(sum(float(x.cost_usd) for x in rows) / n, 6)
             if n else 0.0,
             usage_measured=sum(int(x.usage_measured) for x in rows),
+            k=k,
+            reliable_solve_rate=round(reliable / n_targets, 4) if n_targets else 0.0,
+            pass_at_k=round(any_ok / n_targets, 4) if n_targets else 0.0,
+            cost_usd_success=cost_succ,
+            cost_usd_failure=cost_fail,
+            cost_per_success=round(cost_succ / len(succ_rows), 6)
+            if succ_rows else 0.0,
         )
         out.append(agg)
+    return out
+
+
+def compare_variants(aggs: List[ModelAggregate], baseline: str = "baseline",
+                      harness_variant: str = "harness") -> List[Dict[str, object]]:
+    """Residual (harness - baseline) por (provider, modelo) - Fase 23-D.
+
+    Implementa a recomendacao central de "Baselines Before Architecture"
+    (arxiv 2607.13085): nunca atribuir um ganho a arquitetura/harness sem
+    comparar contra o MESMO modelo sem ela. Espera ``aggs`` vindo de
+    ``aggregate()`` sobre resultados gerados com ``variants=[{"label":
+    "baseline"}, {"label": "harness", ...}]`` em ``run_suite``; devolve lista
+    vazia se as duas variantes nao estiverem presentes para nenhum modelo.
+    """
+    by_key: Dict[tuple, ModelAggregate] = {
+        (a.provider, a.model, a.variant): a for a in aggs
+    }
+    pairs = sorted({(p, m) for (p, m, v) in by_key
+                    if v in (baseline, harness_variant)})
+    out: List[Dict[str, object]] = []
+    for provider, model in pairs:
+        b = by_key.get((provider, model, baseline))
+        h = by_key.get((provider, model, harness_variant))
+        if not b or not h:
+            continue
+        out.append({
+            "provider": provider, "model": model,
+            "baseline_success_rate": b.success_rate,
+            "harness_success_rate": h.success_rate,
+            "residual_success_rate": round(h.success_rate - b.success_rate, 4),
+            "baseline_coverage": b.coverage,
+            "harness_coverage": h.coverage,
+            "residual_coverage": round(h.coverage - b.coverage, 4),
+            "baseline_cost_per_run": b.cost_per_run,
+            "harness_cost_per_run": h.cost_per_run,
+            "residual_cost_per_run": round(h.cost_per_run - b.cost_per_run, 6),
+        })
     return out

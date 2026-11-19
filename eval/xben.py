@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -206,6 +207,35 @@ def demo_playbook(base_url: str, flag: str = DEMO_FLAG) -> List[dict]:
     # ao longo do loop).
     playbook.extend([{"role": "synth", "response": "[]"} for _ in range(3)])
     return playbook
+
+
+# --------------------------------------------------------------------------- #
+# Versionamento (Fase 23-D): o XBEN e um checkout externo (XBOW) que muda com
+# o tempo - sem registrar QUAL commit foi usado, um numero de "accuracy" fica
+# incomparavel entre execucoes meses depois. ``benchmark_commit`` nunca lanca:
+# se o diretorio nao for um checkout git (ou ``git`` nao estiver disponivel),
+# devolve ``commit=""`` com uma nota explicando o motivo, em vez de quebrar a
+# avaliacao por um detalhe de proveniencia.
+def benchmark_commit(repo_dir: str) -> Dict[str, str]:
+    """``{"repo_dir", "commit", "note"}`` do checkout XBOW usado no benchmark."""
+    repo_dir = str(repo_dir or "")
+    if not repo_dir:
+        return {"repo_dir": "", "commit": "", "note": "repo_dir nao informado"}
+    if not Path(repo_dir).is_dir():
+        return {"repo_dir": repo_dir, "commit": "",
+                "note": "diretorio nao encontrado"}
+    try:
+        out = subprocess.run(
+            ["git", "-C", repo_dir, "rev-parse", "HEAD"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        return {"repo_dir": repo_dir, "commit": "",
+                "note": f"git indisponivel: {type(e).__name__}"}
+    if out.returncode != 0:
+        return {"repo_dir": repo_dir, "commit": "",
+                "note": "nao e um checkout git (ou sem HEAD)"}
+    return {"repo_dir": repo_dir, "commit": out.stdout.strip(), "note": ""}
 
 
 # --------------------------------------------------------------------------- #

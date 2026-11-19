@@ -58,17 +58,49 @@ def _render_md(suite, results, aggs, specs) -> str:
     md.append("")
     md.append("## Resumo por modelo")
     md.append("")
-    md.append("| Provider / modelo | Runs | Sucesso | Cobertura | FP | "
-              "Tokens (in/out) | Custo | Custo/run | Chamadas | Tempo (s) |")
-    md.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    md.append("| Provider / modelo | Variante | Runs | k | pass@1 | "
+              "reliable | pass@k | Cobertura | FP | Tokens (in/out) | "
+              "Custo | Custo/run | Custo/sucesso | Chamadas | Tempo (s) |")
+    md.append("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+              "---:|---:|---:|")
     for a in aggs:
-        md.append(f"| {a.provider}:{a.model} | {a.runs} | "
-                  f"{a.successes}/{a.runs} ({a.success_rate:.0%}) | "
+        md.append(f"| {a.provider}:{a.model} | {a.variant} | {a.runs} | "
+                  f"{a.k} | {a.success_rate:.0%} | "
+                  f"{a.reliable_solve_rate:.0%} | {a.pass_at_k:.0%} | "
                   f"{a.coverage:.0%} | {a.fp_rate:.0%} | "
                   f"{a.tokens_in}/{a.tokens_out} | {_fmt_cost(a.cost_usd)} | "
-                  f"{_fmt_cost(a.cost_per_run)} | {a.llm_calls} | "
-                  f"{a.duration_s:.2f} |")
+                  f"{_fmt_cost(a.cost_per_run)} | {_fmt_cost(a.cost_per_success)} | "
+                  f"{a.llm_calls} | {a.duration_s:.2f} |")
     md.append("")
+    md.append("> pass@1 = media de sucesso por tentativa (== `success_rate`); "
+              "`reliable` = TODAS as `k` tentativas do alvo tiveram sucesso; "
+              "`pass@k` = AO MENOS UMA teve sucesso (uniao). Com `--repeats 1` "
+              "(default) as tres coincidem. Metodologia: \"Baselines Before "
+              "Architecture\" (arxiv 2607.13085).")
+    md.append("")
+    residual = harness.compare_variants(aggs)
+    if residual:
+        md.append("## Residual harness vs. baseline (Fase 23-D)")
+        md.append("")
+        md.append("| Provider / modelo | Sucesso baseline | Sucesso harness | "
+                  "Residual sucesso | Cobertura baseline | Cobertura harness | "
+                  "Residual cobertura | Custo/run baseline | Custo/run harness |")
+        md.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+        for r in residual:
+            md.append(
+                f"| {r['provider']}:{r['model']} | "
+                f"{r['baseline_success_rate']:.0%} | "
+                f"{r['harness_success_rate']:.0%} | "
+                f"{r['residual_success_rate']:+.0%} | "
+                f"{r['baseline_coverage']:.0%} | {r['harness_coverage']:.0%} | "
+                f"{r['residual_coverage']:+.0%} | "
+                f"{_fmt_cost(r['baseline_cost_per_run'])} | "
+                f"{_fmt_cost(r['harness_cost_per_run'])} |")
+        md.append("")
+        md.append("> Residual = harness - baseline. Nunca credite um ganho "
+                  "a arquitetura/skills sem este comparativo contra o MESMO "
+                  "modelo sem engajamento/skills ligados.")
+        md.append("")
     md.append("## Detalhe por run")
     md.append("")
     md.append("| Provider / modelo | Alvo | Run ID | Passos | Achados | "
@@ -190,9 +222,29 @@ def cmd_run(args) -> int:
 
     specs = args.models or ["mock"]
     out_dir = Path(args.out)
+
+    variants = None
+    if getattr(args, "compare_harness", False):
+        variants = [
+            {"label": "baseline"},
+            {"label": "harness", "pentest_type": args.harness_pentest_type,
+             "skills_mode": "on"},
+        ]
+
+    xben_commit = ""
+    if getattr(args, "xben_commit_dir", ""):
+        from eval import xben
+        info = xben.benchmark_commit(args.xben_commit_dir)
+        xben_commit = info["commit"]
+        if not xben_commit:
+            print(f"[aviso] versionamento XBEN: {info['note']} "
+                  f"({args.xben_commit_dir})", file=sys.stderr)
+
     results = harness.run_suite(
         suite, specs, out_dir, max_steps=args.max_steps, auto_yes=args.yes,
-        playbook_factory=_playbook_factory(args))
+        playbook_factory=_playbook_factory(args),
+        repeats=max(1, int(getattr(args, "repeats", 1) or 1)),
+        variants=variants, xben_commit=xben_commit)
     aggs = harness.aggregate(results)
     md_path, csv_path, json_path = _write_artifacts(
         suite, results, aggs, specs, out_dir)
@@ -256,6 +308,27 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--max-steps", type=int, default=12)
     rp.add_argument("--yes", action="store_true",
                     help="auto-aprova comandos CAUTION no run de avaliacao")
+    rp.add_argument("--repeats", type=int, default=1,
+                    help="Fase 23-D: tentativas por alvo/modelo/variante "
+                         "(pass@1/pass@k/reliable-solve-rate); default 1 "
+                         "preserva o comportamento anterior")
+    rp.add_argument("--compare-harness", action="store_true",
+                    help="Fase 23-D: roda cada alvo 2x por modelo - uma vez "
+                         "'baseline' (RunConfig pelado, igual ao default "
+                         "atual) e uma vez 'harness' (--harness-pentest-type "
+                         "+ skills ligadas) - e reporta o residual "
+                         "(harness - baseline), seguindo a recomendacao "
+                         "central de 'Baselines Before Architecture' "
+                         "(arxiv 2607.13085): nunca creditar ganho a "
+                         "arquitetura sem o baseline pareado")
+    rp.add_argument("--harness-pentest-type", default="web",
+                    help="pentest_type usado na variante 'harness' de "
+                         "--compare-harness (default: web)")
+    rp.add_argument("--xben-commit-dir", default="",
+                    help="Fase 23-D: diretorio do checkout git do XBOW usado "
+                         "- grava o commit (git rev-parse HEAD) em cada "
+                         "RunMetrics para versionar o benchmark ao longo do "
+                         "tempo")
     rp.set_defaults(func=cmd_run)
 
     fp = sub.add_parser("fp-sample",
