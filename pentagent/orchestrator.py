@@ -21,9 +21,11 @@ repeticoes e stop conditions a cada passo.
 """
 from __future__ import annotations
 
+import concurrent.futures as _cf
 import datetime
 import hashlib
 import os
+import threading
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -174,6 +176,19 @@ class RunConfig:
     # comportamento legado byte-a-byte - sem nenhuma pausa entre
     # requisicoes. Nao afeta Guard/Scope nem o shell generico.
     noise_profile: str = "off"
+    # Fase 23: numero de WORKERS concorrentes dentro de uma mesma fase
+    # (inspirado no modelo planner+workers do ARTEX, mas SEM herdar o
+    # problema que motivou o alerta do FBI sobre ele - aqui cada worker
+    # continua passando pelo MESMO Guard/HITL individualmente; o que fica
+    # concorrente e so a parte automatica (chamada ao executor LLM +
+    # despacho do comando), nunca a decisao de autorizacao. 1 (default)
+    # preserva o loop sequencial legado byte-a-byte - nenhum teste
+    # existente e afetado. >1 so tem efeito quando ha 2+ itens do
+    # checklist liberados na MESMA fase (ver Orchestrator._step_fanout);
+    # com hitl_steps='item', o fan-out e desativado automaticamente (um
+    # portao HITL por item nao combina com reivindicacao concorrente de
+    # itens - cai de volta pro loop sequencial, com aviso no console).
+    workers: int = 1
 
 
 class Orchestrator:
@@ -286,6 +301,17 @@ class Orchestrator:
                 f"[dim]--noise-profile={applied_profile}: espacamento "
                 "minimo por host + recuo automatico em 429/503 nas "
                 "ferramentas HTTP nativas.[/dim]")
+
+        # Fase 23: lock unico que serializa as mutacoes de estado
+        # compartilhado (self.state, self.audit, aprovacao HITL) quando
+        # --workers > 1. As partes LENTAS (chamada LLM do executor,
+        # despacho do comando) rodam FORA do lock de proposito - e ai que
+        # esta o ganho real de paralelismo; a decisao de autorizacao e o
+        # registro em auditoria continuam seriais (ver _execute_task).
+        self._state_lock = threading.Lock()
+        # ids de item do checklist ja reivindicados por um worker nesta
+        # fase (evita dois workers pegarem o MESMO item concorrentemente).
+        self._claimed_items: set = set()
 
         # Roteamento por papel (Fase 1): um cliente LLM por papel.
         # Precedencia: clients explicitos > llm unico injetado (testes/mock) >
@@ -626,6 +652,26 @@ class Orchestrator:
         }[self.cfg.mode]
         console.print(f"  {mode_hint} | Ctrl+C encerra com graca e gera relatorio")
 
+        # Fase 23: fan-out concorrente so se aplica com --workers > 1 E
+        # hitl_steps != 'item' - um portao HITL por ITEM nao combina com
+        # reivindicacao concorrente de itens (ver _claim_phase_items);
+        # nesse caso cai de volta pro loop sequencial, com aviso explicito
+        # (nunca silencioso).
+        self._fanout_active = self.cfg.workers > 1
+        if self.cfg.workers > 1 and self.cfg.hitl_steps == "item":
+            self._fanout_active = False
+            console.print(
+                "  [yellow]AVISO:[/yellow] --workers > 1 ignorado com "
+                "--hitl-steps item (portao por item exige aprovacao "
+                "individual - incompativel com execucao concorrente); "
+                "rodando sequencial.")
+        elif self._fanout_active:
+            console.print(
+                f"  [dim]--workers {self.cfg.workers}: ate "
+                f"{self.cfg.workers} itens do checklist executam em "
+                "paralelo dentro da MESMA fase (Guard/HITL continua por "
+                "item).[/dim]")
+
         # Fase 6: rehidrata sessoes persistidas (state.json) no store de execucao
         # para que http_request/dir_fuzz reusem cookies sem novo login.
         n_sessions = SESSION.hydrate(self.state.graph.sessions)
@@ -664,7 +710,10 @@ class Orchestrator:
                     self.audit.lifecycle("kill switch")
                     console.print("[red]KILL SWITCH acionado - encerrando[/red]")
                     break
-                self._step()
+                if self._fanout_active:
+                    self._step_fanout()
+                else:
+                    self._step()
                 self._poll_scope_changes()
         except KeyboardInterrupt:
             console.print("\n[yellow]interrompido pelo operador (Ctrl+C)[/yellow]")
@@ -733,6 +782,15 @@ class Orchestrator:
             return
         self._set_item_status(cur["id"], "concluido", approved=True)
         self.state.current_item = ""
+
+    def _advance_item_by_id(self, item_id: str) -> None:
+        """Fase 23: variante de ``_advance_item`` para o fan-out
+        concorrente, onde cada worker ja sabe EXATAMENTE qual item
+        reivindicou (``_current_item`` seria ambiguo com varios itens
+        'em_progresso' ao mesmo tempo na mesma fase)."""
+        if not item_id:
+            return
+        self._set_item_status(item_id, "concluido", approved=True)
 
     def _stdin_gate(self, kind: str, key: str, what: str) -> bool:
         """Portao interativo HITL pelo stdin (nao-interativo -> auto-aprova)."""
@@ -931,190 +989,392 @@ class Orchestrator:
             self.state.save(self._state_path())
             return
 
-        # ---------------- VERIFICACAO (Fase 2) ---------------- #
-        if phase == "verify" and self.state.findings:
-            self._verify_findings(step_no)
-            return
-
-        # ---------------- SKILLS (selecao deterministica do passo) ---- #
-        # A selecao ocorre ANTES do executor e depois do portao HITL: o material
-        # consultivo entra delimitado no prompt, e o pedido explicito do
-        # Supervisor (skills/skill_category) e validado pelo Registry
-        # (habilitada + compativel + teto por passo). Skill nao amplia escopo
-        # nem autoriza ferramenta - quem decide isso segue sendo o Guard.
-        _skill_cat = str(getattr(decision, "skill_category", "") or "").strip()
-        sel = self._skills_select(
-            phase, request_text=objective, role="executor",
+        self._execute_task(
+            step_no, phase, objective, task_key,
             skills=list(getattr(decision, "skills", []) or []),
-            categories=[_skill_cat] if _skill_cat else None)
-
-        # ---------------- EXECUTOR ---------------- #
-        exec_prompt = (
-            f"ESTADO DO RUN:\n{self.state.project(phase=phase)}\n\n"
-            f"TAREFA ATUAL:\n  fase: {phase}\n  objetivo: {objective}\n\n"
-            f"{catalog_text()}\n\nProponha o comando para esta tarefa."
+            skill_category=str(getattr(decision, "skill_category", "") or "").strip(),
         )
-        if self._creds_hint:
-            exec_prompt += self._creds_hint
-        exec_prompt = join_prompt(exec_prompt, self._skills_context(sel, "executor"))
-        exec_prov, exec_model = self.role_meta["executor"]
-        try:
-            exec_raw = self.clients["executor"].chat(
-                self._skills_system(EXECUTOR_SYSTEM), exec_prompt)
-            self._record_llm("executor", exec_prov, exec_model, exec_prompt,
-                             self.clients["executor"])
-        except Exception as e:
-            console.print(f"[red]falha no executor: {e}[/red]")
-            self.state.add_history(step_no, phase, objective, "(sem comando)",
-                                   "falha", str(e))
-            self.state.steps_done = step_no
-            self.state.save(self._state_path())
-            return
-        call = parse_call(exec_raw)
 
-        # ---------------- P-HARDEN1: desabilitar shell generico ------ #
-        # `cmd <linha>` e o unico caminho que roda com shell=True (Guard
-        # continua avaliando a string, mas regex contra sintaxe de shell e
-        # evadivel - ver P-HARDEN2 abaixo). Em engajamentos de producao o
-        # operador pode fechar essa porta via PENTAGENT_DISABLE_SHELL_CMD=1,
-        # restringindo a execucao as ferramentas tipadas/nativas com schema.
-        if call.tool == "cmd" and os.getenv("PENTAGENT_DISABLE_SHELL_CMD"):
-            console.print(
-                "  [red]BLOQUEADO[/red] ferramenta 'cmd' desabilitada "
-                "(PENTAGENT_DISABLE_SHELL_CMD ativo nesta configuracao)"
+
+    # ------------------------------------------------------------------ #
+    # ------------------------------------------------------------------ #
+    def _claim_phase_items(self, phase: str, limit: int) -> list:
+        """Fase 23: reivindica ate ``limit`` itens pendentes/em_progresso da
+        MESMA fase que nenhum worker ja reivindicou, sob ``self._state_lock``
+        (garante que dois workers nunca peguem o MESMO item). Pula qualquer
+        item com ``gate=True`` que ainda nao tenha passado pelo portao HITL
+        individual (``self._gated_items``) - so o item "atual" da fase e
+        vetado por ``_maybe_gate`` antes deste metodo ser chamado; os demais
+        itens gated ficam de fora do fan-out e so sao liberados um a um pelo
+        caminho sequencial (nunca pulam o portao)."""
+        with self._state_lock:
+            claimable = [
+                c for c in self.state.checklist
+                if c.get("phase") == phase
+                and c.get("status") in ("pendente", "em_progresso")
+                and c.get("id") not in self._claimed_items
+                and not (c.get("gate") and c.get("id") not in self._gated_items)
+            ]
+            claimed = claimable[:max(1, limit)]
+            for c in claimed:
+                self._claimed_items.add(c["id"])
+                if c.get("status") == "pendente":
+                    c["status"] = "em_progresso"
+            return claimed
+
+    # ------------------------------------------------------------------ #
+    def _step_fanout(self) -> None:
+        """Fase 23: variante concorrente de ``_step``.
+
+        Inspirado no modelo planner+workers do ARTEX (um planejador decide o
+        objetivo, N workers executam em paralelo), mas com uma diferenca
+        deliberada e central: aqui cada worker continua passando pelo MESMO
+        Guard individualmente, e a concorrencia so acontece DEPOIS do portao
+        HITL da fase ja ter sido aprovado (``_maybe_gate``) - nunca antes, e
+        nunca pra itens com portao proprio ainda nao liberado (ver
+        ``_claim_phase_items``). E exatamente o tipo de autonomia-sem-controle
+        que o FLASH do FBI sobre o ARTEX apontou como problema que este
+        projeto NAO quer reproduzir.
+
+        Uma UNICA chamada ao Supervisor decide a fase/objetivo da leva (igual
+        ao `_step` sequencial). Se houver 2+ itens do checklist reivindicaveis
+        nessa fase, eles sao executados em paralelo (``cfg.workers`` workers);
+        caso contrario (fase sem checklist, so 1 item disponivel, ou decisao
+        done/update_findings) o comportamento e equivalente ao `_step`
+        sequencial, sem nenhuma chamada extra ao LLM.
+        """
+        step_no = self.state.steps_done + 1
+        projection = self.state.project()
+
+        if self._noop_streak >= 3:
+            self._controller_fallback(step_no)
+            return
+
+        sup_prompt = projection + "\n\n" + catalog_text()
+        _skills_sum = self._skills_summary()
+        if _skills_sum:
+            sup_prompt += "\n\n" + _skills_sum
+        if self._noop_streak:
+            sup_prompt += (
+                "\n\nNOTA DO CONTROLLER: " + str(self._noop_streak)
+                + " decisao(oes) update_findings sem novos achados. NAO repita "
+                "update_findings. Escolha UMA tarefa concreta (action=task) "
+                "executavel com uma ferramenta do catalogo, ou done se nao ha "
+                "mais o que fazer."
             )
-            self.audit.log("tool_disabled", step=step_no, tool=call.tool,
-                           command=call.command,
-                           motivo="PENTAGENT_DISABLE_SHELL_CMD")
-            self.state.add_history(step_no, phase, objective, call.command,
-                                   "bloqueado",
-                                   "cmd desabilitado por configuracao (producao)")
+        sup_prov, sup_model = self.role_meta["supervisor"]
+        try:
+            sup_raw = self.clients["supervisor"].chat(
+                self._skills_system(SUPERVISOR_SYSTEM), sup_prompt)
+            self._record_llm("supervisor", sup_prov, sup_model, sup_prompt,
+                             self.clients["supervisor"])
+        except Exception as e:
+            console.print(f"[red]falha no supervisor: {e}[/red]")
+            self.state.stop_reason = f"erro no provedor LLM: {e}"
+            self.state.done = True
+            return
+        decision = parse_decision(sup_raw)
+        write_transcript(self.run_dir, f"{step_no}-supervisor",
+                         f"SUPERVISOR decidiu: {decision.action}", sup_raw)
+        self.audit.log("supervisor_decision", step=step_no, action=decision.action,
+                       phase=decision.phase, objective=decision.objective,
+                       skills_pedidas=list(getattr(decision, "skills", []) or []),
+                       skill_categoria=str(getattr(decision, "skill_category", "") or ""))
+
+        if decision.action == "done":
+            console.print("[bold cyan]supervisor: run concluido[/bold cyan]")
+            self.state.done = True
+            self.state.stop_reason = "supervisor declarou conclusao"
+            return
+        if decision.action == "update_findings":
+            before = (len(self.state.findings), len(self.state.history))
+            self._synthesize(force=True)
+            after = (len(self.state.findings), len(self.state.history))
+            if after == before:
+                self._noop_streak += 1
+                console.print(
+                    f"  [yellow]aviso:[/yellow] update_findings sem novos dados "
+                    f"(streak {self._noop_streak})")
+            else:
+                self._noop_streak = 0
+            self.state.steps_done = step_no
+            self.state.save(self._state_path())
+            return
+        self._noop_streak = 0
+
+        phase, objective = decision.phase, decision.objective
+        if phase not in PHASES:
+            phase = "recon"
+        if not objective:
+            objective = f"continuar fase {phase}"
+        if self.cfg.focus_phase and phase != self.cfg.focus_phase:
+            console.print(f"  [dim]tarefa fora do foco ({phase}) ignorada[/dim]")
+            self.state.steps_done = step_no
+            return
+
+        task_key = (phase, objective)
+        last = self.state.history[-1] if self.state.history else None
+        if last and last.get("status") in ("falha", "timeout", "bloqueado", "recusado") \
+                and last.get("objective", "").startswith(objective[:40]):
+            objective += " (NOTA: abordagem anterior falhou; proponha outra estrategia ou done)"
+
+        if not self._maybe_gate(step_no, phase, objective):
             self.state.steps_done = step_no
             self.state.save(self._state_path())
             return
 
-        # ---------------- FERRAMENTA TIPADA (Fase 3) ---------------- #
-        # Se o executor propos uma chamada estruturada {tool, params}, os
-        # argumentos sao validados contra o schema ANTES de montar o comando.
-        if call.tool in TYPED_TOOLS and call.params:
-            try:
-                call.command = build_command(call.tool, call.params)
-                # Fase 14 / P1.3: monta tambem o ARGV para execucao SEM shell.
-                # A string canonica acima continua sendo a fonte de verdade
-                # para Guard/auditoria/politica de ruido; o argv e apenas o
-                # transporte de execucao (shell=False).
-                try:
-                    spec = get_spec(call.tool)
-                    call.argv = spec.argv(call.params) or [] if spec else []
-                except ToolValidationError as e:
-                    console.print(f"  [yellow]argv invalido:[/yellow] {e}")
-                    self.audit.log("tool_invalid", step=step_no, tool=call.tool,
-                                   error=str(e))
-                    self.state.add_history(step_no, phase, objective,
-                                           "(tool invalida)", "falha",
-                                           f"schema: {e}")
-                    self.state.steps_done = step_no
-                    self.state.save(self._state_path())
-                    return
-            except ToolValidationError as e:
-                console.print(f"  [yellow]tool invalida:[/yellow] {e}")
-                self.audit.log("tool_invalid", step=step_no, tool=call.tool,
-                               error=str(e))
-                self.state.add_history(step_no, phase, objective,
-                                       "(tool invalida)", "falha", f"schema: {e}")
-                self.state.steps_done = step_no
+        skills = list(getattr(decision, "skills", []) or [])
+        skill_category = str(getattr(decision, "skill_category", "") or "").strip()
+
+        claimed = self._claim_phase_items(phase, self.cfg.workers)
+        if len(claimed) < 2:
+            # sem fan-out real possivel nesta leva (sem engajamento/checklist,
+            # so 1 item disponivel, ou os demais ainda gated) - mesmo caminho
+            # do `_step` sequencial, sem round-trip extra ao supervisor. Se um
+            # unico item ja foi reivindicado acima, `_execute_task` (via
+            # `_current_item`/`_advance_item`) converge pro mesmo item.
+            self._execute_task(step_no, phase, objective, task_key,
+                               skills=skills, skill_category=skill_category)
+            return
+
+        console.print(
+            f"  [dim]fan-out: {len(claimed)} itens concorrentes na fase "
+            f"'{phase}' (--workers {self.cfg.workers})[/dim]")
+
+        with self._state_lock:
+            step_numbers = []
+            for _ in claimed:
+                self.state.steps_done += 1
+                step_numbers.append(self.state.steps_done)
+
+        def _worker(item: dict, item_step_no: int) -> None:
+            item_objective = f"{objective} (item {item.get('id')}: {item.get('title')})"
+            item_task_key = (phase, item_objective)
+            self._execute_task(item_step_no, phase, item_objective, item_task_key,
+                               item_id=item.get("id", ""),
+                               skills=skills, skill_category=skill_category)
+
+        with _cf.ThreadPoolExecutor(max_workers=len(claimed)) as pool:
+            futs = [pool.submit(_worker, item, sn)
+                    for item, sn in zip(claimed, step_numbers)]
+            for fut in futs:
+                fut.result()
+
+    def _execute_task(self, step_no: int, phase: str, objective: str,
+                      task_key, item_id: str = "",
+                      skills: list = None, skill_category: str = "") -> None:
+        """Corpo de UMA tarefa (skills -> executor -> guard -> execucao).
+
+        Fase 23: extraido de ``_step`` para ser reutilizavel tanto pelo loop
+        sequencial legado (``item_id=""``, 1 chamada por vez - comportamento
+        BYTE A BYTE idem ao antigo ``_step``) quanto pelo fan-out concorrente
+        (``_step_fanout``, ``item_id`` = id do item do checklist reivindicado
+        por este worker).
+
+        Paralelismo seguro: as mutacoes de ``self.state``/aprovacao HITL
+        ficam dentro de ``self._state_lock`` (serializadas); as DUAS partes
+        lentas - a chamada ao LLM executor e o despacho do comando - ficam
+        DE PROPOSITO fora do lock, porque e ai que esta o ganho real de
+        velocidade quando varios workers rodam ao mesmo tempo. O Guard e a
+        decisao de aprovacao continuam sob lock: nunca faz sentido dois
+        workers disputarem o MESMO prompt de aprovacao no stdin ao mesmo
+        tempo, e a politica de risco precisa ver o estado mais recente
+        (``self._task_approved``/``self.approve_all_caution``).
+        """
+        with self._state_lock:
+            # ---------------- VERIFICACAO (Fase 2) ---------------- #
+            if phase == "verify" and self.state.findings:
+                self._verify_findings(step_no)
+                return
+
+            # ---------------- SKILLS (selecao deterministica do passo) ---- #
+            # A selecao ocorre ANTES do executor e depois do portao HITL: o
+            # material consultivo entra delimitado no prompt, e o pedido
+            # explicito do Supervisor (skills/skill_category) e validado pelo
+            # Registry (habilitada + compativel + teto por passo). Skill nao
+            # amplia escopo nem autoriza ferramenta - quem decide isso segue
+            # sendo o Guard.
+            _skill_cat = (skill_category or "").strip()
+            sel = self._skills_select(
+                phase, request_text=objective, role="executor",
+                skills=list(skills or []),
+                categories=[_skill_cat] if _skill_cat else None)
+
+            # ---------------- EXECUTOR (monta o prompt, AINDA sob lock) --- #
+            exec_prompt = (
+                f"ESTADO DO RUN:\n{self.state.project(phase=phase)}\n\n"
+                f"TAREFA ATUAL:\n  fase: {phase}\n  objetivo: {objective}\n\n"
+                f"{catalog_text()}\n\nProponha o comando para esta tarefa."
+            )
+            if self._creds_hint:
+                exec_prompt += self._creds_hint
+            exec_prompt = join_prompt(exec_prompt, self._skills_context(sel, "executor"))
+            exec_prov, exec_model = self.role_meta["executor"]
+            exec_client = self.clients["executor"]
+            exec_system = self._skills_system(EXECUTOR_SYSTEM)
+
+        # ---------------- EXECUTOR (chamada LLM, FORA do lock) --------- #
+        try:
+            exec_raw = exec_client.chat(exec_system, exec_prompt)
+        except Exception as e:
+            with self._state_lock:
+                console.print(f"[red]falha no executor: {e}[/red]")
+                self.state.add_history(step_no, phase, objective, "(sem comando)",
+                                       "falha", str(e))
+                self.state.steps_done = max(self.state.steps_done, step_no)
+                self.state.save(self._state_path())
+            return
+
+        with self._state_lock:
+            self._record_llm("executor", exec_prov, exec_model, exec_prompt,
+                             exec_client)
+            call = parse_call(exec_raw)
+
+            # ------------- P-HARDEN1: desabilitar shell generico ------- #
+            # `cmd <linha>` e o unico caminho que roda com shell=True (Guard
+            # continua avaliando a string, mas regex contra sintaxe de shell
+            # e evadivel - ver P-HARDEN2 abaixo). Em engajamentos de producao
+            # o operador pode fechar essa porta via
+            # PENTAGENT_DISABLE_SHELL_CMD=1, restringindo a execucao as
+            # ferramentas tipadas/nativas com schema.
+            if call.tool == "cmd" and os.getenv("PENTAGENT_DISABLE_SHELL_CMD"):
+                console.print(
+                    "  [red]BLOQUEADO[/red] ferramenta 'cmd' desabilitada "
+                    "(PENTAGENT_DISABLE_SHELL_CMD ativo nesta configuracao)"
+                )
+                self.audit.log("tool_disabled", step=step_no, tool=call.tool,
+                               command=call.command,
+                               motivo="PENTAGENT_DISABLE_SHELL_CMD")
+                self.state.add_history(step_no, phase, objective, call.command,
+                                       "bloqueado",
+                                       "cmd desabilitado por configuracao (producao)")
+                self.state.steps_done = max(self.state.steps_done, step_no)
                 self.state.save(self._state_path())
                 return
 
-        write_transcript(self.run_dir, f"{step_no}-executor",
-                         f"EXECUTOR: {call.tool}", exec_raw)
-        self.audit.command_generated(step_no, call.tool, call.command, objective)
+            # ------------- FERRAMENTA TIPADA (Fase 3) ------------------ #
+            # Se o executor propos uma chamada estruturada {tool, params}, os
+            # argumentos sao validados contra o schema ANTES de montar o
+            # comando.
+            if call.tool in TYPED_TOOLS and call.params:
+                try:
+                    call.command = build_command(call.tool, call.params)
+                    # Fase 14 / P1.3: monta tambem o ARGV para execucao SEM
+                    # shell. A string canonica acima continua sendo a fonte
+                    # de verdade para Guard/auditoria/politica de ruido; o
+                    # argv e apenas o transporte de execucao (shell=False).
+                    try:
+                        spec = get_spec(call.tool)
+                        call.argv = spec.argv(call.params) or [] if spec else []
+                    except ToolValidationError as e:
+                        console.print(f"  [yellow]argv invalido:[/yellow] {e}")
+                        self.audit.log("tool_invalid", step=step_no, tool=call.tool,
+                                       error=str(e))
+                        self.state.add_history(step_no, phase, objective,
+                                               "(tool invalida)", "falha",
+                                               f"schema: {e}")
+                        self.state.steps_done = max(self.state.steps_done, step_no)
+                        self.state.save(self._state_path())
+                        return
+                except ToolValidationError as e:
+                    console.print(f"  [yellow]tool invalida:[/yellow] {e}")
+                    self.audit.log("tool_invalid", step=step_no, tool=call.tool,
+                                   error=str(e))
+                    self.state.add_history(step_no, phase, objective,
+                                           "(tool invalida)", "falha", f"schema: {e}")
+                    self.state.steps_done = max(self.state.steps_done, step_no)
+                    self.state.save(self._state_path())
+                    return
 
-        if call.tool == "none" or not call.command:
-            console.print(f"  [dim]executor nao propoe comando: {call.rationale}[/dim]")
-            self.state.add_history(step_no, phase, objective, "(sem comando)",
-                                   "sem_proposta", call.rationale)
-            self.state.steps_done = step_no
-            self.state.save(self._state_path())
-            return
+            write_transcript(self.run_dir, f"{step_no}-executor",
+                             f"EXECUTOR: {call.tool}", exec_raw)
+            self.audit.command_generated(step_no, call.tool, call.command, objective)
 
-        # ---------------- GUARD ---------------- #
-        g = self.guard.evaluate(call.command)
-        approved = False
-        if g.verdict == BLOCKED:
+            if call.tool == "none" or not call.command:
+                console.print(f"  [dim]executor nao propoe comando: {call.rationale}[/dim]")
+                self.state.add_history(step_no, phase, objective, "(sem comando)",
+                                       "sem_proposta", call.rationale)
+                self.state.steps_done = max(self.state.steps_done, step_no)
+                self.state.save(self._state_path())
+                return
+
+            # ---------------- GUARD ---------------- #
+            g = self.guard.evaluate(call.command)
             approved = False
-        elif self.cfg.mode == "dry":
-            # em dry nada executa: apenas registra o plano proposto
-            g.verdict = "DRY"
-            g.reason = g.reason + " | modo dry: execucao suprimida"
-        elif (g.verdict == CAUTION and not self.approve_all_caution
-              and self._effective_caution_policy(call.tool) == "ask"
-              and self._task_approved == task_key
-              and self._task_approval_reuses < self.cfg.task_approval_max_reuse):
-            # 2026-10-21: operador ja aprovou esta TAREFA (fase+objetivo) com
-            # 't' - reaproveita sem perguntar de novo, mas deixa isso
-            # explicito na auditoria (nunca e um bypass silencioso).
-            approved = True
-            self._task_approval_reuses += 1
-            self.audit.log("task_approval_reused", step=step_no, phase=phase,
-                           objective=objective, command=call.command,
-                           reuses=self._task_approval_reuses,
-                           teto=self.cfg.task_approval_max_reuse)
-        else:
-            if (g.verdict == CAUTION and self._task_approved == task_key
-                    and self._task_approval_reuses >= self.cfg.task_approval_max_reuse):
-                console.print(
-                    f"  [yellow]teto de reuso da aprovacao por tarefa atingido "
-                    f"({self.cfg.task_approval_max_reuse}) - perguntando de novo[/yellow]"
-                )
-                self.audit.log("task_approval_teto_atingido", step=step_no,
-                               phase=phase, objective=objective,
+            if g.verdict == BLOCKED:
+                approved = False
+            elif self.cfg.mode == "dry":
+                # em dry nada executa: apenas registra o plano proposto
+                g.verdict = "DRY"
+                g.reason = g.reason + " | modo dry: execucao suprimida"
+            elif (g.verdict == CAUTION and not self.approve_all_caution
+                  and self._effective_caution_policy(call.tool) == "ask"
+                  and self._task_approved == task_key
+                  and self._task_approval_reuses < self.cfg.task_approval_max_reuse):
+                # 2026-10-21: operador ja aprovou esta TAREFA (fase+objetivo)
+                # com 't' - reaproveita sem perguntar de novo, mas deixa isso
+                # explicito na auditoria (nunca e um bypass silencioso).
+                approved = True
+                self._task_approval_reuses += 1
+                self.audit.log("task_approval_reused", step=step_no, phase=phase,
+                               objective=objective, command=call.command,
+                               reuses=self._task_approval_reuses,
                                teto=self.cfg.task_approval_max_reuse)
-                self._task_approved = None
-                self._task_approval_reuses = 0
-            scope_sink: list = []
-            approved = Guard.request_approval(
-                call.command, g,
-                {"safe": "auto",
-                 "caution": self._effective_caution_policy(call.tool),
-                 "blocked": "never"},
-                noise=noise_of(call.command),
-                scope_sink=scope_sink,
-            )
-            granted_scope = scope_sink[0] if scope_sink else ""
-            if granted_scope == "run":
-                self.approve_all_caution = True
-                self.audit.log("task_approval_granted", step=step_no,
-                               phase=phase, objective=objective, scope="run",
-                               command=call.command)
-            elif granted_scope == "task":
-                self._task_approved = task_key
-                self._task_approval_reuses = 0
-                self.audit.log("task_approval_granted", step=step_no,
-                               phase=phase, objective=objective, scope="task",
-                               command=call.command)
+            else:
+                if (g.verdict == CAUTION and self._task_approved == task_key
+                        and self._task_approval_reuses >= self.cfg.task_approval_max_reuse):
+                    console.print(
+                        f"  [yellow]teto de reuso da aprovacao por tarefa atingido "
+                        f"({self.cfg.task_approval_max_reuse}) - perguntando de novo[/yellow]"
+                    )
+                    self.audit.log("task_approval_teto_atingido", step=step_no,
+                                   phase=phase, objective=objective,
+                                   teto=self.cfg.task_approval_max_reuse)
+                    self._task_approved = None
+                    self._task_approval_reuses = 0
+                scope_sink: list = []
+                approved = Guard.request_approval(
+                    call.command, g,
+                    {"safe": "auto",
+                     "caution": self._effective_caution_policy(call.tool),
+                     "blocked": "never"},
+                    noise=noise_of(call.command),
+                    scope_sink=scope_sink,
+                )
+                granted_scope = scope_sink[0] if scope_sink else ""
+                if granted_scope == "run":
+                    self.approve_all_caution = True
+                    self.audit.log("task_approval_granted", step=step_no,
+                                   phase=phase, objective=objective, scope="run",
+                                   command=call.command)
+                elif granted_scope == "task":
+                    self._task_approved = task_key
+                    self._task_approval_reuses = 0
+                    self.audit.log("task_approval_granted", step=step_no,
+                                   phase=phase, objective=objective, scope="task",
+                                   command=call.command)
 
-        self.audit.guard(step_no, call.command, g.verdict, g.reason, approved)
+            self.audit.guard(step_no, call.command, g.verdict, g.reason, approved)
 
-        if self.cfg.mode == "dry" and g.verdict not in (BLOCKED,):
-            console.print(f"  [cyan]dry[/cyan] | {call.command}")
-            self.state.add_history(step_no, phase, objective, call.command,
-                                   "dry_run", g.reason)
-            self.state.steps_done = step_no
-            self.state.save(self._state_path())
-            return
+            if self.cfg.mode == "dry" and g.verdict not in (BLOCKED,):
+                console.print(f"  [cyan]dry[/cyan] | {call.command}")
+                self.state.add_history(step_no, phase, objective, call.command,
+                                       "dry_run", g.reason)
+                self.state.steps_done = max(self.state.steps_done, step_no)
+                self.state.save(self._state_path())
+                return
 
-        if not approved:
-            label = {"blocked": "[red]BLOQUEADO[/red]", "caution": "[yellow]recusado[/yellow]"}.get(
-                g.verdict, "[yellow]recusado[/yellow]")
-            console.print(f"  {label} pelo guard: {g.reason}")
-            self.state.add_history(step_no, phase, objective, call.command,
-                                   "bloqueado", f"guard: {g.reason}")
-            self.state.steps_done = step_no
-            self.state.save(self._state_path())
-            return
+            if not approved:
+                label = {"blocked": "[red]BLOQUEADO[/red]", "caution": "[yellow]recusado[/yellow]"}.get(
+                    g.verdict, "[yellow]recusado[/yellow]")
+                console.print(f"  {label} pelo guard: {g.reason}")
+                self.state.add_history(step_no, phase, objective, call.command,
+                                       "bloqueado", f"guard: {g.reason}")
+                self.state.steps_done = max(self.state.steps_done, step_no)
+                self.state.save(self._state_path())
+                return
 
-        # ---------------- EXECUCAO ---------------- #
+        # ---------------- EXECUCAO (despacho, FORA do lock) ------------ #
         if g.verdict == CAUTION:
             console.print(f"  [yellow]executando (aprovado)[/yellow] {call.command}")
         else:
@@ -1123,42 +1383,48 @@ class Orchestrator:
         result = dispatch(call.command, run_dir=self.run_dir,
                           timeout=self.cfg.timeout_cmd,
                           argv=(call.argv or None))
-        # Fase 14 / P4: registra a fase junto ao comando executado para a
-        # metrica de tempo agregar por fase/tarefa de forma deterministica.
-        self.audit.executed(step_no, call.command, result.exit_code,
-                            round(result.duration_s, 2), len(result.output),
-                            phase=phase)
-        write_transcript(self.run_dir, f"{step_no}-saida",
-                         f"SAIDA: {call.command}", result.output[:8000])
 
-        status = "ok"
-        if getattr(result, "killed", False):
-            # Fase 14 / P1.2: o kill switch matou um comando em voo.
-            status = "morto (kill switch)"
-            # Fase 15 / P1.2: reporta o tempo efetivo entre a deteccao da flag
-            # de kill e o termino da arvore do processo (kill_latency_s).
-            self.audit.lifecycle("kill switch em comando em voo",
-                                 step=step_no, command=call.command,
-                                 kill_latency_s=getattr(result,
-                                                        "kill_latency_s", 0.0))
-        elif result.timed_out:
-            status = "timeout"
-        elif result.exit_code not in (0, None):
-            status = "falha"
-        console.print(
-            f"  [green]ok[/green] ({result.duration_s:.1f}s, {len(result.output)}B)"
-            if status == "ok" else f"  [yellow]{status}[/yellow] ({result.duration_s:.1f}s)"
-        )
+        with self._state_lock:
+            # Fase 14 / P4: registra a fase junto ao comando executado para a
+            # metrica de tempo agregar por fase/tarefa de forma deterministica.
+            self.audit.executed(step_no, call.command, result.exit_code,
+                                round(result.duration_s, 2), len(result.output),
+                                phase=phase)
+            write_transcript(self.run_dir, f"{step_no}-saida",
+                             f"SAIDA: {call.command}", result.output[:8000])
 
-        self.state.add_history(step_no, phase, objective, call.command, status,
-                               result.output)
-        self._ingest_graph(step_no, call.tool, call.command, result.output)
-        if phase in self.state.phase_status:
-            self.state.phase_status[phase] = "em_progresso"
-        if status == "ok":
-            self._advance_item(phase)
-        self.state.steps_done = step_no
-        self.state.save(self._state_path())
+            status = "ok"
+            if getattr(result, "killed", False):
+                # Fase 14 / P1.2: o kill switch matou um comando em voo.
+                status = "morto (kill switch)"
+                # Fase 15 / P1.2: reporta o tempo efetivo entre a deteccao da
+                # flag de kill e o termino da arvore do processo
+                # (kill_latency_s).
+                self.audit.lifecycle("kill switch em comando em voo",
+                                     step=step_no, command=call.command,
+                                     kill_latency_s=getattr(result,
+                                                            "kill_latency_s", 0.0))
+            elif result.timed_out:
+                status = "timeout"
+            elif result.exit_code not in (0, None):
+                status = "falha"
+            console.print(
+                f"  [green]ok[/green] ({result.duration_s:.1f}s, {len(result.output)}B)"
+                if status == "ok" else f"  [yellow]{status}[/yellow] ({result.duration_s:.1f}s)"
+            )
+
+            self.state.add_history(step_no, phase, objective, call.command, status,
+                                   result.output)
+            self._ingest_graph(step_no, call.tool, call.command, result.output)
+            if phase in self.state.phase_status:
+                self.state.phase_status[phase] = "em_progresso"
+            if status == "ok":
+                if item_id:
+                    self._advance_item_by_id(item_id)
+                else:
+                    self._advance_item(phase)
+            self.state.steps_done = max(self.state.steps_done, step_no)
+            self.state.save(self._state_path())
 
     # ------------------------------------------------------------------ #
     def _ingest_graph(self, step_no: int, tool: str, command: str,

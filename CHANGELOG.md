@@ -8,6 +8,49 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Workers concorrentes dentro de uma fase - `--workers`
+  (2026-11-19)**: motivado por uma pergunta direta do operador apos o
+  FLASH do FBI sobre o ARTEX (FLASH-20261113-001) - replicar o ganho
+  de velocidade do modelo planner+workers do ARTEX SEM herdar o que
+  motivou o alerta (autonomia em velocidade de maquina sem controle
+  por acao).
+  - `pentagent/orchestrator.py`: ``_step()`` teve seu MIOLO (apos o
+    portao HITL) extraido, SEM MUDANCA DE COMPORTAMENTO, para
+    ``_execute_task(step_no, phase, objective, task_key, item_id="",
+    skills=None, skill_category="")`` - usavel tanto pelo loop
+    sequencial legado (``item_id=""``) quanto pelo fan-out.
+  - Novo ``_step_fanout()``: UMA chamada ao Supervisor decide a
+    fase/objetivo da leva (igual ao `_step` sequencial); se 2+ itens
+    do checklist estiverem reivindicaveis na mesma fase
+    (``_claim_phase_items`` - nunca reivindica um item com
+    ``gate=True`` ainda nao liberado, nem o mesmo item duas vezes),
+    eles sao executados em paralelo via ``concurrent.futures.
+    ThreadPoolExecutor``; caso contrario cai no mesmo caminho do
+    `_step` sequencial, sem round-trip extra ao LLM.
+  - ``self._state_lock`` (``threading.Lock``) serializa as mutacoes
+    de estado compartilhado (``self.state``, aprovacao HITL por
+    tarefa) dentro de ``_execute_task``; as DUAS partes lentas - a
+    chamada ao executor LLM e o despacho do comando (``dispatch()``)
+    - ficam DE PROPOSITO fora do lock, onde esta o ganho real de
+    paralelismo. A decisao do Guard e a aprovacao HITL continuam sob
+    lock (nunca dois workers disputando o mesmo prompt de aprovacao
+    no stdin ao mesmo tempo).
+  - CLI `--workers N` (default `1`, loop sequencial legado
+    byte-a-byte - zero mudanca de comportamento e zero teste
+    existente afetado) -> `RunConfig.workers` -> `Orchestrator.
+    _fanout_active`. `--workers > 1` com `--hitl-steps item` e
+    desativado automaticamente, com aviso explicito no console (um
+    portao HITL por item nao combina com reivindicacao concorrente).
+  - `_advance_item_by_id(item_id)` (novo, ao lado do `_advance_item`
+    existente): no fan-out, cada worker sabe EXATAMENTE qual item
+    reivindicou - `_current_item` seria ambiguo com varios itens
+    `em_progresso` na mesma fase ao mesmo tempo.
+  - Novo `tests/test_parallel_workers.py` (9 testes, incluindo prova
+    de sobreposicao real entre workers via timestamps e prova de que
+    o Guard bloqueia um comando destrutivo de UM worker sem afetar o
+    outro executando em paralelo); suite completa (1235 testes) e
+    ruff verificados.
+
 - **Governor de ruido por host - `--noise-profile` (2026-11-16)**:
   comparacao com outro agente de pentest (ARTEX) expos uma lacuna real -
   as ferramentas HTTP nativas nao tinham nenhum espacamento entre

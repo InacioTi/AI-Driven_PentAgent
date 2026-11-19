@@ -223,6 +223,7 @@ def cmd_run(args) -> int:
         creds=getattr(args, "creds", "") or "",
         session_cookies=getattr(args, "session_cookies", "") or "",
         noise_profile=getattr(args, "noise_profile", "off") or "off",
+        workers=int(getattr(args, "workers", 1) or 1),
         # Fase 14 / P2.1: o arquivo de escopo passa a ser vigiado durante o run
         # (edicao em tempo real vira evento auditavel e reaplica o escopo).
         scope_file=(args.scope_file or ""),
@@ -1664,6 +1665,17 @@ def build_parser() -> argparse.ArgumentParser:
                         "aplicam espacamento minimo por host e recuo "
                         "automatico quando o alvo responde 429/503. Nao "
                         "afeta Guard/Scope nem o comando shell generico.")
+    r.add_argument("--workers", type=int, default=1,
+                   help="Fase 23: numero de workers concorrentes dentro "
+                        "de uma mesma fase (inspirado no modelo "
+                        "planner+workers do ARTEX - ver FLASH do FBI "
+                        "sobre ele - mas sem herdar autonomia sem "
+                        "controle: cada worker continua passando pelo "
+                        "MESMO Guard/HITL individualmente). 1 (default) "
+                        "preserva o loop sequencial legado byte-a-byte. "
+                        ">1 so tem efeito quando ha 2+ itens do checklist "
+                        "liberados na MESMA fase; e automaticamente "
+                        "desativado (com aviso) se --hitl-steps=item.")
     r.add_argument("--timeout", type=float, default=90,
                    help="timeout por comando em segundos")
     r.add_argument("--focus-phase", default="", choices=["", "recon", "enumerate",

@@ -3,7 +3,7 @@
 *Pentest autônomo guiado por IA, com controlador determinístico, escopo obrigatório, classificação de risco e aprovação humana — **a IA nunca é a autoridade.***
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-1226%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-1235%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -293,6 +293,7 @@ Flags principais de `run`:
 | `--creds` | credenciais CONHECIDAS do operador para login (`usuario:senha`) - DICA pro executor propor `auth_login`/`browser_login` com os valores certos; NUNCA é auto-aprovado, o comando proposto continua passando pelo Guard/HITL normalmente |
 | `--session-cookies` | arquivo JSON com cookies de uma sessão JÁ AUTENTICADA, capturada manualmente pelo operador (útil quando o login tem MFA/captcha/SSO e não dá pra reproduzir via `auth_login`) - carregados no `SessionStore` no início do run e reusados por `http_probe`/`dirfuzz`/`http_request`/`browser`; valores de cookie nunca são logados |
 | `--noise-profile` | `off` (default) / `quiet` / `balanced` / `aggressive` - governor de ruído por host para as ferramentas HTTP nativas: espaçamento mínimo + recuo automático em `429`/`503`. Não afeta Guard/Scope nem o shell genérico |
+| `--workers` | número de workers concorrentes dentro de uma mesma fase (default `1` = sequencial legado). `>1` executa em paralelo os itens do checklist liberados na mesma fase - cada worker continua passando pelo Guard/HITL individualmente; desativado automaticamente (com aviso) se `--hitl-steps item` |
 | `--focus-phase` | restringe a fase (recon/enumerate/test/exploit/verify) |
 | `--timeout` | timeout por comando em segundos (default 90) |
 | `--task-approval-cap` | quantas vezes uma aprovação "por tarefa" (`t`) pode ser reaproveitada antes de perguntar de novo (default 15) |
@@ -721,6 +722,9 @@ O plano de evolução por fases (com critérios de aceite e nota de VPS) está e
   `CAUTION` + `gate=True`). Formato inválido é ignorado com aviso, nunca
   derruba o run; a dica (e o comando que a IA devolve) são cobertos pela
   redação determinística já existente (`--user`/`--pass`)
+
+- [x] **Workers concorrentes dentro de uma fase (`--workers`)** (2026-11)
+  — inspirado no modelo planner+workers do ARTEX, mas desenhado deliberadamente para NÃO repetir o que motivou o FLASH do FBI sobre ele (autonomia em velocidade de máquina sem controle por ação): aqui o fan-out só acontece DEPOIS do portão HITL da fase já aprovado, e cada worker continua passando pelo MESMO Guard individualmente - a concorrência fica restrita à parte automática (chamada ao executor LLM + despacho do comando), nunca à decisão de autorização. Um item com `gate=True` que ainda não foi liberado nunca é reivindicado pelo fan-out. `--workers 1` (default) preserva o loop sequencial legado byte a byte; `--hitl-steps item` desativa o fan-out automaticamente (aviso explícito, nunca silencioso), porque um portão por item não combina com reivindicação concorrente
 
 - [x] **Governor de ruído por host (`--noise-profile`)** (2026-11) — as
   ferramentas HTTP nativas (`http_probe`, `dirfuzz`, `http_request`,
