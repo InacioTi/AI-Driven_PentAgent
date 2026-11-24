@@ -8,6 +8,55 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Empacotamento + endurecimento pós-ARTEX - SBOM/assinatura/instalador,
+  autenticação padrão no MCP server (Fase 23-E/F, 2026-11-24)**: resposta
+  direta às DUAS falhas de desenho que o alerta do FBI
+  FLASH-20261113-001 apontou no ARTEX - consoles expostos sem
+  autenticação e forks circulando sem verificação de integridade depois
+  que o repositório original saiu do ar.
+  - `pentagent/mcp_server.py`: nova `build_server(server, host, port,
+    token=None, no_auth=False) -> (httpd, effective_token,
+    auto_generated)` - autenticação passa a ser o DEFAULT: sem
+    `--token`/`PENTAGENT_MCP_TOKEN`, gera um token
+    (`secrets.token_hex(24)`) e imprime no stderr do operador (nunca em
+    log compartilhado/`audit.jsonl`); bind em host não-loopback sem
+    token explícito levanta `McpServerError` (fail-closed) em vez de
+    subir sem autenticação, reusando `is_loopback()` já existente do
+    viewer; novo `--no-auth` é opt-in consciente, só aceito em bind
+    loopback, mutuamente exclusivo com `--token`. `build_http_handler`
+    (mecanismo de baixo nível, usado direto pelos testes existentes) não
+    foi alterado.
+  - Novo pacote `pentagent/packaging/`:
+    - `sbom.py`: SBOM CycloneDX 1.5 determinístico, gerado SÓ a partir
+      das entradas fixadas (`==`) de `requirements.txt`/
+      `requirements-dev.txt` (segue `-r outro.txt` recursivamente, nunca
+      introspecciona o venv/rede) - `parse_pinned_requirements`,
+      `build_sbom`, `sbom_for_project`, `write_sbom`.
+    - `release.py`: reusa EXATAMENTE o esquema hash+HMAC de
+      `pentagent/reporting/signature.py` (SHA-256 por arquivo, digest
+      agregado sobre `path:hash` ordenados, HMAC-SHA256 opcional via
+      `PENTAGENT_SIGN_KEY`) para assinar/verificar um diretório de
+      release - `sign_release`, `write_manifest`, `verify_release`
+      (fail-closed, nunca levanta exceção, distingue hash divergente de
+      HMAC inválido).
+  - `pentagent/cli.py`: novo subcomando `pentagent release
+    {sbom,sign,verify}` (`--dir`, `--file` repetível, `--key`,
+    `--approver`, `--release-version`); `mcp` ganhou `--no-auth`.
+  - `scripts/install.sh`: novo passo `[0/4]` - se existir
+    `release.signature.json` na raiz do projeto, roda `pentagent release
+    verify` e aborta a instalação em caso de falha; sem o manifesto
+    (instalação via `git clone`), avisa que a verificação foi pulada em
+    vez de falhar silenciosamente.
+  - Novo checklist de exposição segura no README citando o caso ARTEX
+    explicitamente (bind loopback, `--hitl-ui`/`--no-auth` como opt-in,
+    rotação de token, nunca expor à internet pública, `release verify`
+    antes de instalar).
+  - 39 testes novos: `tests/test_mcp_auth_default.py` (8),
+    `tests/test_packaging_sbom.py` (10), `tests/test_packaging_release.py`
+    (16), `tests/test_cli_release.py` (5) + extensões em
+    `tests/test_mcp_server.py`. Suíte completa (1315 testes, antes 1281)
+    + ruff verdes.
+
 - **Viewer web operável - grafo de ativos + aprovação HITL pela UI
   (Fase 23-B, 2026-11-19)**: o viewer era estritamente read-only desde a
   Fase 14. Duas extensões, ambas opt-in, preservando o read-only por

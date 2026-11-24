@@ -315,3 +315,24 @@ def test_cli_registra_subcomando_mcp():
     assert args.cmd == "mcp"
     assert args.transport == "http"
     assert args.port == 9001
+    assert args.no_auth is False  # Fase 23-E/F: default e com autenticacao
+
+
+def test_cli_registra_flag_no_auth():
+    from pentagent.cli import build_parser
+    args = build_parser().parse_args(["mcp", "--transport", "http",
+                                      "--no-auth"])
+    assert args.no_auth is True
+
+
+def test_cli_mcp_bind_nao_loopback_sem_token_falha_com_mensagem(capsys):
+    """Fase 23-E/F: `pentagent mcp` tambem recusa bind exposto sem token -
+    a politica fail-closed vive em `serve_http`, e o CLI so repassa o erro
+    (sem engolir/ignorar)."""
+    from pentagent.cli import build_parser, cmd_mcp
+    args = build_parser().parse_args(["mcp", "--transport", "http",
+                                      "--host", "0.0.0.0", "--port", "0"])
+    rc = cmd_mcp(args)
+    assert rc == 2
+    out = capsys.readouterr().out
+    assert "erro de configuracao" in out.lower()

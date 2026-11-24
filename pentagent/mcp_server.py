@@ -21,12 +21,25 @@ Tools expostas (ver ``TOOL_DEFS``):
 Transports:
   - stdio: ``python -m pentagent.mcp_server --transport stdio``
   - http : ``python -m pentagent.mcp_server --transport http --port 8765``
-           (bind 127.0.0.1 por padrao; token opcional via
-           ``PENTAGENT_MCP_TOKEN`` no header ``Authorization: Bearer``)
+           (bind 127.0.0.1 por padrao)
 
 Seguranca: o servidor NAO amplia escopo. Ele apenas reusa ``RunConfig``/
 ``Orchestrator`` (Guard + Scope + AuditLog) - ou seja, as mesmas regras do CLI.
 ``auto_yes`` continua sendo opt-in explicito por chamada.
+
+Autenticacao do transporte HTTP (Fase 23-E/F - resposta direta ao FBI FLASH
+sobre o ARTEX, que achou >1600 consoles expostos sem autenticacao): ao
+contrario do viewer (so leitura), este servidor expoe ``start_run``/
+``kill_run`` - EXECUCAO real. Por isso a autenticacao e o PADRAO, nunca
+opt-in:
+  - sem ``--token``/``PENTAGENT_MCP_TOKEN``, ``serve_http``/``build_server``
+    GERAM um token aleatorio (``secrets.token_hex``) e o imprimem no stderr -
+    o servidor nunca sobe sem auth silenciosamente;
+  - bind fora de loopback SEM um token EXPLICITO (``--token``/env - nunca o
+    gerado automaticamente) e recusado (``McpServerError``, fail-closed),
+    igual ao viewer (C4);
+  - ``--no-auth`` desliga a autenticacao explicitamente (nunca por omissao) -
+    e mesmo assim so e aceito em bind loopback.
 """
 from __future__ import annotations
 
@@ -36,13 +49,15 @@ import datetime
 import io
 import json
 import os
+import secrets
 import sys
 import threading
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from pentagent import __version__
 from pentagent.memory import RunState
+from pentagent.reporting.viewer import is_loopback
 
 SERVER_NAME = "pentagent"
 SERVER_VERSION = __version__
@@ -610,15 +625,71 @@ def build_http_handler(server: McpServer, token: Optional[str]):
     return Handler
 
 
-def serve_http(server: McpServer, host: str = "127.0.0.1", port: int = 8765,
-               token: Optional[str] = None) -> int:
+class McpServerError(ValueError):
+    """Erro de configuracao do servidor MCP HTTP (fail-closed)."""
+
+
+def build_server(server: McpServer, host: str = "127.0.0.1", port: int = 8765,
+                 token: Optional[str] = None, no_auth: bool = False
+                 ) -> Tuple["Any", str, bool]:
+    """Monta o ``ThreadingHTTPServer`` HTTP com a POLITICA de autenticacao
+    (Fase 23-E/F). Devolve ``(httpd, effective_token, auto_generated)``.
+
+    ``build_http_handler`` (acima) continua o nivel MECANICO sem politica -
+    usado diretamente pelos testes que querem um servidor sem token. Aqui e
+    onde a autenticacao vira o PADRAO:
+
+      - ``token`` explicito (``--token``/``PENTAGENT_MCP_TOKEN``) e sempre
+        respeitado;
+      - sem ``token`` e sem ``no_auth``: um token aleatorio e GERADO
+        (``auto_generated=True`` no retorno - quem chama decide como
+        anunciar, ``serve_http`` imprime no stderr);
+      - bind fora de loopback EXIGE um token EXPLICITO - nunca o gerado
+        automaticamente, nunca ``no_auth`` (fail-closed, mesma politica C4
+        do viewer) - licao direta do FBI FLASH sobre o ARTEX;
+      - ``no_auth=True`` so e aceito em loopback, e nunca e o default.
+    """
     from http.server import ThreadingHTTPServer
 
-    handler = build_http_handler(server, token)
+    if no_auth and token:
+        raise McpServerError(
+            "--no-auth e --token sao mutuamente exclusivos")
+    if not is_loopback(host) and not token:
+        raise McpServerError(
+            f"bind em {host!r} nao e loopback: exige --token/"
+            "PENTAGENT_MCP_TOKEN explicito (fail-closed) - este servidor "
+            "executa acoes reais (start_run/kill_run); ver o alerta do FBI "
+            "sobre o ARTEX (consoles expostos sem autenticacao)")
+
+    auto_generated = False
+    effective_token = token or ""
+    if not effective_token and not no_auth:
+        effective_token = secrets.token_hex(24)
+        auto_generated = True
+
+    handler = build_http_handler(server, effective_token or None)
     httpd = ThreadingHTTPServer((host, port), handler)
     httpd.daemon_threads = True
-    print(f"[mcp] HTTP em http://{host}:{port}/mcp "
-          f"(token={'sim' if token else 'nao'})", file=sys.stderr, flush=True)
+    return httpd, effective_token, auto_generated
+
+
+def serve_http(server: McpServer, host: str = "127.0.0.1", port: int = 8765,
+               token: Optional[str] = None, no_auth: bool = False) -> int:
+    httpd, effective_token, auto_generated = build_server(
+        server, host, port, token, no_auth)
+    print(f"[mcp] HTTP em http://{host}:{port}/mcp", file=sys.stderr, flush=True)
+    if no_auth:
+        print("[mcp] AVISO: autenticacao DESLIGADA explicitamente "
+              "(--no-auth) - use so em loopback confiavel",
+              file=sys.stderr, flush=True)
+    elif auto_generated:
+        print("[mcp] nenhum --token/PENTAGENT_MCP_TOKEN informado - "
+              "autenticacao e o padrao (nunca opt-in), token gerado "
+              f"automaticamente: {effective_token}", file=sys.stderr, flush=True)
+        print(f"[mcp] use no header: Authorization: Bearer {effective_token}",
+              file=sys.stderr, flush=True)
+    else:
+        print("[mcp] autenticacao: token configurado", file=sys.stderr, flush=True)
     try:
         httpd.serve_forever(poll_interval=0.2)
     except KeyboardInterrupt:
@@ -642,7 +713,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="diretorio de runs (default: <projeto>/runs)")
     p.add_argument("--token", default=None,
                    help="token de autenticacao HTTP (default: env "
-                        "PENTAGENT_MCP_TOKEN)")
+                        "PENTAGENT_MCP_TOKEN; sem nenhum dos dois, um token "
+                        "e GERADO automaticamente - autenticacao e o padrao, "
+                        "nunca opt-in)")
+    p.add_argument("--no-auth", action="store_true",
+                   help="desliga a autenticacao HTTP explicitamente (nunca "
+                        "o default) - so aceito em bind loopback")
     return p
 
 
@@ -651,7 +727,12 @@ def main(argv=None) -> int:
     server = McpServer(runs_dir=args.runs_dir)
     if args.transport == "http":
         token = args.token or os.environ.get("PENTAGENT_MCP_TOKEN")
-        return serve_http(server, args.host, args.port, token)
+        try:
+            return serve_http(server, args.host, args.port, token,
+                              no_auth=bool(args.no_auth))
+        except McpServerError as e:
+            print(f"[mcp] erro de configuracao: {e}", file=sys.stderr)
+            return 2
     return serve_stdio(server)
 
 

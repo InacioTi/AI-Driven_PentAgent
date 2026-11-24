@@ -8,6 +8,24 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+# Fase 23-E/F (pos-ARTEX): se este diretorio veio de um RELEASE empacotado
+# (nao de "git clone" direto), ele carrega release.signature.json - verifica
+# antes de instalar qualquer coisa, para detectar adulteracao do pacote (o
+# ARTEX circula hoje em forks sem NENHUMA forma de verificacao de integridade).
+# Sem o manifesto (caso comum de "git clone"), so avisa e segue - instalar a
+# partir de um clone git ja tem a integridade do proprio git/remoto.
+if [ -f "release.signature.json" ]; then
+  echo "[0/4] verificando assinatura do release..."
+  PY="${PYTHON:-python3}"
+  if ! "$PY" -m pentagent release verify --dir "$ROOT"; then
+    echo "ERRO: assinatura do release invalida - NAO prosseguindo com a instalacao."
+    echo "      baixe o pacote novamente de uma fonte confiavel antes de tentar de novo."
+    exit 1
+  fi
+else
+  echo "[0/4] sem release.signature.json (instalacao a partir do repositorio git) - pulando verificacao."
+fi
+
 echo "[1/4] verificando Python..."
 PY="${PYTHON:-python3}"
 command -v "$PY" >/dev/null 2>&1 || { echo "ERRO: $PY nao encontrado. Instale Python 3.10+."; exit 1; }

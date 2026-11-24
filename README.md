@@ -3,7 +3,7 @@
 *Pentest autônomo guiado por IA, com controlador determinístico, escopo obrigatório, classificação de risco e aprovação humana — **a IA nunca é a autoridade.***
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-1281%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-1315%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -60,6 +60,7 @@ Primeira vez? Vá direto para **[docs/COMO-USAR.md](docs/COMO-USAR.md)**
 - [Estrutura do projeto](#estrutura-do-projeto)
 - [Instalação](#instalação)
 - [Uso rápido](#uso-rápido)
+- [Checklist de exposição segura (viewer / MCP server)](#checklist-de-exposição-segura-viewer--mcp-server)
 - [Guardrails em detalhe](#guardrails-em-detalhe)
 - [Robustez do loop (stall guard)](#robustez-do-loop-stall-guard)
 - [Ferramentas disponíveis para o Executor](#ferramentas-disponíveis-para-o-executor)
@@ -370,10 +371,66 @@ python -m pentagent retest --prior runs/antigo/report.md --scope alvo.local --ex
 
 # lista os servidores MCP configurados, sem abrir conexão
 python -m pentagent mcp-servers list --config config/mcp_servers.yaml --json
+
+# Fase 23-E/F: nosso proprio MCP server (stdio e o default; http exige auth
+# por padrao - sem --token/--no-auth, gera um token e imprime no stderr)
+python -m pentagent mcp --transport http --port 8765
+python -m pentagent mcp --transport http --port 8765 --token $PENTAGENT_MCP_TOKEN
+python -m pentagent mcp --transport http --port 8765 --no-auth   # so loopback
+
+# Fase 23-E/F: empacotamento - SBOM (CycloneDX-lite) + assinatura hash+HMAC
+# do release, no mesmo esquema de runs/<id>/report.{json,md}.sig
+python -m pentagent release sbom --dir dist
+python -m pentagent release sign --dir dist --file pentagent.whl --file sbom.json
+python -m pentagent release verify --dir dist   # scripts/install.sh roda isso sozinho
 ```
 
 Detalhes de cada item e critérios de aceite em `docs/PLANO-P2.md` e
 `docs/PLANO-P5.md`.
+
+## Checklist de exposição segura (viewer / MCP server)
+
+O caso **ARTEX** (alerta do FBI
+[FLASH-20261113-001](https://www.ic3.gov/CSA/2026/261113.pdf)) é a
+referência concreta por trás destas regras: mais de 1.600 consoles do
+agente ficaram expostos na internet **sem autenticação nenhuma**, e depois
+que o repositório original saiu do ar, *forks* continuaram circulando sem
+nenhuma verificação de integridade — qualquer um podia rodar um binário
+alterado sem saber. O LaboraCorvo trata essas duas falhas como motivação
+de projeto, não como nota de rodapé:
+
+- [ ] **Nunca** faça bind do viewer (`pentagent viewer --serve`) ou do MCP
+      server (`pentagent mcp --serve`) em um host que não seja loopback
+      (`127.0.0.1`/`localhost`/`::1`) sem um token explícito. Ambos são
+      *fail-closed* por padrão: tentar um bind não-loopback sem
+      `--token`/`PENTAGENT_MCP_TOKEN` encerra o processo com erro em vez de
+      subir sem autenticação.
+- [ ] Trate `--hitl-ui` (viewer) e `--no-auth` (MCP server) como opt-ins
+      deliberados e auditados, nunca como padrão de ambiente. `--hitl-ui`
+      habilita a única rota de escrita do viewer (aprovar/negar um portão
+      que o próprio agente já abriu); `--no-auth` só é aceito em bind
+      loopback e exige decisão consciente do operador, nunca silenciosa.
+- [ ] Prefira sempre um token explícito (`--token`/`PENTAGENT_MCP_TOKEN`)
+      a depender do token gerado automaticamente: o token automático é
+      impresso uma única vez no stderr do processo — se você perdê-lo,
+      reinicie o servidor. **Rotacione** tokens periodicamente e sempre
+      que suspeitar de vazamento.
+- [ ] **Nunca** exponha o viewer ou o MCP server diretamente à internet
+      pública (sem VPN, túnel SSH ou reverse proxy autenticado na frente).
+      Os dois executam ações reais sobre um run em andamento
+      (`start_run`/`kill_run`, aprovação de portões HITL) — exatamente o
+      tipo de superfície que, no caso ARTEX, deu controle total a quem
+      apenas encontrasse o console aberto.
+- [ ] Antes de instalar um pacote/release baixado (e não um `git clone`
+      direto do repositório), **verifique a assinatura**:
+      `python -m pentagent release verify --dir <pasta-do-pacote>`.
+      `scripts/install.sh` já faz essa verificação automaticamente quando
+      encontra `release.signature.json`; sem o manifesto, ele avisa que a
+      verificação foi pulada em vez de falhar silenciosamente.
+- [ ] Gere o SBOM (`python -m pentagent release sbom`) a cada release e
+      publique-o junto do pacote, para que quem instala saiba exatamente
+      quais dependências (e versões fixadas) estão entrando no ambiente —
+      o oposto de um *fork* sem proveniência.
 
 ## Guardrails em detalhe
 
@@ -851,6 +908,31 @@ O plano de evolução por fases (com critérios de aceite e nota de VPS) está e
     `tests/test_viewer_hitl_graph.py`,
     `tests/test_hitl_ui_e2e.py` — este último sobe Orchestrator + viewer
     HTTP + um "operador" que só fala a API HTTP, ponta-a-ponta).
+
+- [x] **Empacotamento + endurecimento pós-ARTEX (Fase 23-E/F)** (2026-11)
+  — o próprio `pentagent/mcp_server.py` tinha a MESMA falha de desenho que
+  o FBI apontou no ARTEX: o transporte HTTP não tinha NENHUMA checagem de
+  loopback e podia subir sem autenticação nenhuma. Agora autenticação é o
+  DEFAULT: sem `--token`/`PENTAGENT_MCP_TOKEN`, `build_server()` gera um
+  token (`secrets.token_hex(24)`) e imprime no stderr do operador (nunca
+  em log compartilhado/`audit.jsonl`); bind em host não-loopback sem token
+  explícito levanta `McpServerError` (fail-closed) em vez de subir aberto;
+  `--no-auth` existe só como opt-in consciente e só é aceito em loopback.
+  Em paralelo, novo `pentagent/packaging/` resolve a segunda falha do
+  ARTEX (forks circulando sem verificação de integridade depois que o
+  repo original saiu do ar): `sbom.py` gera um SBOM CycloneDX-lite
+  determinístico só a partir das entradas fixadas (`==`) de
+  `requirements*.txt` (sem introspeccionar o venv/rede); `release.py`
+  reusa o MESMO esquema hash+HMAC de `pentagent/reporting/signature.py`
+  para assinar/verificar um diretório de release. Novo subcomando
+  `pentagent release {sbom,sign,verify}`; `scripts/install.sh` roda
+  `release verify` automaticamente quando encontra
+  `release.signature.json` e aborta a instalação se a assinatura não
+  bater. 39 testes novos (`tests/test_mcp_auth_default.py`,
+  `tests/test_packaging_sbom.py`, `tests/test_packaging_release.py`,
+  `tests/test_cli_release.py` + extensões em `tests/test_mcp_server.py`).
+  Checklist de exposição segura citando o caso ARTEX em
+  ["Checklist de exposição segura"](#checklist-de-exposição-segura-viewer--mcp-server)
 
 Itens menores: SQL injection explícita no playbook de demo (via HITL de
 payload).

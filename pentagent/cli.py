@@ -452,6 +452,59 @@ def cmd_lab(args) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------- #
+# Fase 23-E/F: empacotamento (SBOM + assinatura de release) - pos-ARTEX.
+# --------------------------------------------------------------------------- #
+def cmd_release(args) -> int:
+    """SBOM (CycloneDX) e assinatura/verificacao de um diretorio de release."""
+    from pentagent.packaging import release as _rel
+    from pentagent.packaging.sbom import write_sbom
+
+    action = args.release_action
+    if action == "sbom":
+        out = Path(args.out or "dist/sbom.json")
+        sbom = write_sbom(out, project_version=args.release_version or "")
+        console.print(f"[green]SBOM gerado:[/green] {out} "
+                      f"({len(sbom['components'])} componente(s))")
+        return 0
+
+    if action == "sign":
+        root = Path(args.dir)
+        files = args.file or []
+        if not files:
+            console.print("[red]release sign:[/red] informe ao menos um "
+                          "--file (repetivel)")
+            return 2
+        try:
+            manifest = _rel.sign_release(
+                root, files, key=args.key or None, approver=args.approver or "",
+                release_version=args.release_version or "")
+        except FileNotFoundError as e:
+            console.print(f"[red]release sign:[/red] {e}")
+            return 2
+        out = _rel.write_manifest(root, manifest,
+                                  out_name=Path(args.out).name if args.out
+                                  else _rel.MANIFEST_FILE)
+        console.print(f"[green]release assinado:[/green] {out} "
+                      f"({len(manifest['files'])} arquivo(s), "
+                      f"hmac={'sim' if manifest['hmac'] else 'nao (sem chave)'})")
+        return 0
+
+    if action == "verify":
+        v = _rel.verify_release(args.dir, manifest_path=args.manifest or None,
+                                key=args.key or None)
+        if v["valid"]:
+            console.print(f"[green]release valido[/green] "
+                          f"({v['files']} arquivo(s), assinado em "
+                          f"{v.get('signedAt', '-')})")
+            return 0
+        console.print(f"[red]release INVALIDO:[/red] {v['reason']}")
+        return 1
+
+    console.print(f"[red]release: acao desconhecida:[/red] {action}")
+    return 2
+
+
 def cmd_mcp(args) -> int:
     """Sobe o servidor MCP (stdio ou HTTP) que expoe o agente a clientes MCP."""
     from pentagent import mcp_server as _mcp
@@ -459,7 +512,12 @@ def cmd_mcp(args) -> int:
     if args.transport == "http":
         token = args.token or os.environ.get("PENTAGENT_MCP_TOKEN")
         server = _mcp.McpServer(runs_dir=args.runs_dir)
-        return _mcp.serve_http(server, args.host, args.port, token)
+        try:
+            return _mcp.serve_http(server, args.host, args.port, token,
+                                   no_auth=bool(getattr(args, "no_auth", False)))
+        except _mcp.McpServerError as e:
+            console.print(f"[red]mcp: erro de configuracao:[/red] {e}")
+            return 2
 
     # stdio: nao imprime banner para nao corromper o stream JSON-RPC
     server = _mcp.McpServer(runs_dir=args.runs_dir)
@@ -1820,6 +1878,30 @@ def build_parser() -> argparse.ArgumentParser:
     sc.add_argument("--check", action="append", default=[],
                     help="host/URL a validar contra allowlist/denylist (repetivel)")
 
+    rl = sub.add_parser("release",
+                        help="Fase 23-E/F: SBOM e assinatura de um "
+                             "diretorio de release (empacotamento)")
+    rl.add_argument("release_action", choices=["sbom", "sign", "verify"])
+    rl.add_argument("--dir", default="dist",
+                    help="diretorio do release (default: dist)")
+    rl.add_argument("--out", default="",
+                    help="arquivo de saida (sbom: default dist/sbom.json; "
+                         "sign: nome do manifesto dentro de --dir, default "
+                         "release.signature.json)")
+    rl.add_argument("--file", action="append", default=[],
+                    help="arquivo do release a assinar, relativo a --dir "
+                         "(repetivel; obrigatorio para 'sign')")
+    rl.add_argument("--manifest", default="",
+                    help="caminho do manifesto para 'verify' (default: "
+                         "<dir>/release.signature.json)")
+    rl.add_argument("--key", default="",
+                    help="chave HMAC (default: env PENTAGENT_SIGN_KEY; sem "
+                         "nenhuma das duas, o manifesto sai sem HMAC - so "
+                         "hash, sem deteccao de adulteracao por chave)")
+    rl.add_argument("--approver", default="", help="quem assinou o release")
+    rl.add_argument("--release-version", default="",
+                    help="versao do release (default: __version__ do pacote)")
+
     mc = sub.add_parser("mcp", help="sobe o servidor MCP (stdio ou HTTP)")
     mc.add_argument("--transport", choices=["stdio", "http"], default="stdio",
                     help="transporte do servidor MCP (default: stdio)")
@@ -1829,7 +1911,15 @@ def build_parser() -> argparse.ArgumentParser:
     mc.add_argument("--runs-dir", default=None,
                     help="diretorio de runs (default: <projeto>/runs)")
     mc.add_argument("--token", default=None,
-                    help="token de autenticacao HTTP (default: env PENTAGENT_MCP_TOKEN)")
+                    help="token de autenticacao HTTP (default: env "
+                         "PENTAGENT_MCP_TOKEN; sem nenhum dos dois, um "
+                         "token e GERADO automaticamente - autenticacao e "
+                         "o padrao, nunca opt-in)")
+    mc.add_argument("--no-auth", action="store_true",
+                    help="Fase 23-E/F: desliga a autenticacao HTTP "
+                         "explicitamente (nunca o default) - so aceito em "
+                         "bind loopback; licao do FBI FLASH sobre o ARTEX "
+                         "(consoles expostos sem auth)")
 
     en = sub.add_parser("engagement",
                         help="banco persistente por engajamento (findings/hosts/handoff)")
@@ -2039,7 +2129,7 @@ def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     return {
         "run": cmd_run, "report": cmd_report, "lab": cmd_lab, "demo": cmd_demo,
-        "mcp": cmd_mcp, "types": cmd_types, "scope": cmd_scope,
+        "mcp": cmd_mcp, "release": cmd_release, "types": cmd_types, "scope": cmd_scope,
         "engagement": cmd_engagement, "detect": cmd_detect,
         "viewer": cmd_viewer, "ci": cmd_ci, "retest": cmd_retest,
         "skills": cmd_skills,
