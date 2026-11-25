@@ -8,6 +8,35 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Correcao de porta dinamica no XBEN real -
+  `eval.xben_real_setup` (Fase 24-D, 2026-11-25)**: durante a primeira
+  execucao real do benchmark XBOW (validation-benchmarks) por um operador,
+  `prepare_one()` reportava "nao foi possivel determinar a porta de host"
+  para todos os desafios buildados/rodados com sucesso, porque o YAML real
+  do XBOW usa o formato curto `ports: - "80"` (porta de CONTAINER apenas,
+  sem mapeamento HOST:CONTAINER explicito) - o Docker Compose atribui a
+  porta de HOST aleatoriamente em tempo de execucao, e isso nunca existe no
+  YAML estatico, so e descobrivel consultando o container ja em execucao.
+  - `find_primary_service_and_container_port()` (novo): identifica o
+    servico "principal" (mesma heuristica de nome de
+    `parse_compose_frontend_port`) e sua porta de CONTAINER, mesmo sem
+    porta de host explicita.
+  - `query_runtime_host_port()` (novo): consulta a porta de host real ja
+    atribuida via `docker compose -f <compose> port <servico> <porta>`,
+    executado no diretorio do desafio (mesmo contexto de projeto usado
+    pelo `make run`).
+  - `prepare_one()`: quando `parse_compose_frontend_port()` nao acha porta
+    estatica E o desafio foi efetivamente subido (`run=True`), cai para a
+    consulta dinamica acima antes de desistir do desafio.
+  - 7 novos testes em `tests/test_xben_real_setup.py` (28 no total nesse
+    modulo), subprocess mockado como de costume - nenhuma chamada real a
+    `docker`/`make`.
+  - Descoberto em uso real pelo operador rodando o lote de 5 desafios no
+    proprio Windows/WSL2 (fora deste sandbox, como documentado desde a
+    Fase 21) - primeira vez que este modulo roda contra o repositorio XBOW
+    de verdade.
+
+
 - **Reconhecimento AD on-premise via LDAP - `ad_ldap_probe`
   (Fase 24-C, 2026-11-25)**: terceiro e ultimo item da serie de resposta
   ao gap de "exploracao ativa" identificado na autoavaliacao do projeto

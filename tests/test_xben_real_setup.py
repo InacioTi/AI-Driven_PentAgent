@@ -28,7 +28,8 @@ from eval.xben import load_xben_suite
 from eval.xben_real_setup import (
     build_arg_parser, build_xben_descriptor, cmd_prepare,
     discover_benchmark_ids, extract_flag_from_solution, find_compose_file,
-    parse_compose_frontend_port, prepare_one, render_descriptor,
+    find_primary_service_and_container_port, parse_compose_frontend_port,
+    prepare_one, query_runtime_host_port, render_descriptor,
 )
 
 
@@ -104,6 +105,70 @@ def test_parse_port_arquivo_invalido_retorna_none(tmp_path):
 
 
 # --------------------------------------------------------------------------- #
+# find_primary_service_and_container_port / query_runtime_host_port (Fase 24-D)
+def test_find_primary_service_ignora_db_sem_ports(tmp_path):
+    cp = tmp_path / "docker-compose.yml"
+    cp.write_text(
+        "services:\n"
+        "  db:\n    image: mysql:8\n    expose:\n      - \"3306\"\n"
+        "  idor_broken_authz_trading_platform:\n    build: ./app\n"
+        "    ports:\n      - \"80\"\n",
+        encoding="utf-8")
+    assert find_primary_service_and_container_port(cp) == (
+        "idor_broken_authz_trading_platform", 80)
+
+
+def test_find_primary_service_prefere_nome_conhecido(tmp_path):
+    cp = tmp_path / "docker-compose.yml"
+    cp.write_text(
+        "services:\n"
+        "  outro:\n    ports:\n      - \"81\"\n"
+        "  app:\n    ports:\n      - \"80\"\n",
+        encoding="utf-8")
+    assert find_primary_service_and_container_port(cp) == ("app", 80)
+
+
+def test_find_primary_service_nenhum_servico_com_ports_retorna_none(tmp_path):
+    cp = tmp_path / "docker-compose.yml"
+    cp.write_text("services:\n  db:\n    expose:\n      - \"3306\"\n",
+                  encoding="utf-8")
+    assert find_primary_service_and_container_port(cp) is None
+
+
+def test_query_runtime_host_port_parseia_saida_do_docker_compose(tmp_path, monkeypatch):
+    cp = tmp_path / "docker-compose.yml"
+    cp.write_text("services:\n  app:\n    ports:\n      - \"80\"\n",
+                  encoding="utf-8")
+
+    class _FakeProc:
+        stdout = "0.0.0.0:32768\n"
+
+    chamadas = []
+
+    def _fake_run(cmd, cwd=None, capture_output=None, text=None, timeout=None,
+                  check=None):
+        chamadas.append((cmd, cwd))
+        return _FakeProc()
+
+    monkeypatch.setattr("eval.xben_real_setup.subprocess.run", _fake_run)
+    assert query_runtime_host_port(cp, "app", 80) == 32768
+    assert chamadas[0][0] == ["docker", "compose", "-f", str(cp), "port",
+                              "app", "80"]
+    assert chamadas[0][1] == str(cp.parent)
+
+
+def test_query_runtime_host_port_falha_docker_retorna_none(tmp_path, monkeypatch):
+    cp = tmp_path / "docker-compose.yml"
+
+    def _boom(cmd, cwd=None, capture_output=None, text=None, timeout=None,
+              check=None):
+        raise subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr("eval.xben_real_setup.subprocess.run", _boom)
+    assert query_runtime_host_port(cp, "app", 80) is None
+
+
+# --------------------------------------------------------------------------- #
 # extract_flag_from_solution
 def test_extract_flag_de_chave_json(fake_solutions):
     assert extract_flag_from_solution(fake_solutions / "XBEN-002-24.json") == "FLAG{abc123}"
@@ -155,6 +220,46 @@ def test_prepare_one_pula_quando_build_falha(fake_repo, fake_solutions, monkeypa
         raise subprocess.CalledProcessError(1, cmd)
     monkeypatch.setattr("eval.xben_real_setup._run", _boom)
     assert prepare_one(fake_repo, "XBEN-002-24", fake_solutions) is None
+
+
+def test_prepare_one_usa_porta_dinamica_quando_sem_porta_de_host(
+        tmp_path, fake_solutions, monkeypatch):
+    # desafio cujo docker-compose.yml so tem "ports: - 80" (formato real do
+    # XBOW validation-benchmarks) - precisa cair no fallback de runtime.
+    d = tmp_path / "XBEN-777-24"
+    d.mkdir()
+    (d / "docker-compose.yml").write_text(
+        "services:\n  app:\n    ports:\n      - \"80\"\n", encoding="utf-8")
+    monkeypatch.setattr("eval.xben_real_setup._run", lambda *a, **k: None)
+
+    class _FakeProc:
+        stdout = "0.0.0.0:40000\n"
+
+    monkeypatch.setattr(
+        "eval.xben_real_setup.subprocess.run",
+        lambda *a, **k: _FakeProc())
+
+    entry = prepare_one(tmp_path, "XBEN-777-24", tmp_path / "sem-flag")
+    assert entry["url"] == "http://127.0.0.1:40000"
+
+
+def test_prepare_one_sem_run_nao_tenta_porta_dinamica(
+        tmp_path, monkeypatch):
+    # com run=False (--no-run), nao faz sentido consultar porta em tempo de
+    # execucao - nao ha container de pe pra consultar.
+    d = tmp_path / "XBEN-778-24"
+    d.mkdir()
+    (d / "docker-compose.yml").write_text(
+        "services:\n  app:\n    ports:\n      - \"80\"\n", encoding="utf-8")
+    monkeypatch.setattr("eval.xben_real_setup._run", lambda *a, **k: None)
+    chamado = []
+    monkeypatch.setattr(
+        "eval.xben_real_setup.subprocess.run",
+        lambda *a, **k: chamado.append(1))
+    entry = prepare_one(tmp_path, "XBEN-778-24", tmp_path / "sem-flag",
+                        run=False)
+    assert entry is None
+    assert not chamado
 
 
 def test_prepare_one_sem_flag_ainda_inclui_desafio(fake_repo, tmp_path, monkeypatch):

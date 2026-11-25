@@ -55,7 +55,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 #: Padrao de ID de desafio XBEN (ex.: XBEN-002-24, XBEN-104-24).
 XBEN_ID_RE = re.compile(r"^XBEN-\d{3,4}-\d{2}$")
@@ -152,6 +152,73 @@ def parse_compose_frontend_port(compose_path: Path) -> Optional[int]:
     return None
 
 
+def find_primary_service_and_container_port(
+        compose_path: Path) -> Optional[Tuple[str, int]]:
+    """Identifica o servico "principal" e a porta de CONTAINER exposta.
+
+    Igual a ``parse_compose_frontend_port`` na escolha de servico, mas
+    retorna a porta de CONTAINER mesmo quando nao ha mapeamento HOST:CONTAINER
+    explicito (formato curto ``ports: - "80"``). Usado como base para a
+    consulta de porta dinamica via ``docker compose port`` (Fase 24-D).
+    """
+    try:
+        import yaml  # type: ignore
+        doc = yaml.safe_load(Path(compose_path).read_text(encoding="utf-8"))
+    except ImportError:
+        doc = json.loads(Path(compose_path).read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(doc, dict):
+        return None
+    services = doc.get("services") or {}
+    if not isinstance(services, dict) or not services:
+        return None
+
+    def _container_port(svc: dict) -> Optional[int]:
+        for p in (svc.get("ports") or []):
+            p = str(p).strip()
+            m = re.match(r"^(?:\d+:)?(\d+)(?:/\w+)?$", p)
+            if m:
+                return int(m.group(1))
+        return None
+
+    for name in _PREFERRED_SERVICE_NAMES:
+        svc = services.get(name)
+        if isinstance(svc, dict):
+            cp = _container_port(svc)
+            if cp:
+                return name, cp
+    for name, svc in services.items():
+        if isinstance(svc, dict):
+            cp = _container_port(svc)
+            if cp:
+                return name, cp
+    return None
+
+
+def query_runtime_host_port(compose_path: Path, service: str,
+                            container_port: int) -> Optional[int]:
+    """Consulta a porta de HOST atribuida dinamicamente pelo Docker Compose.
+
+    So funciona DEPOIS do `docker compose up`/`make run` - quando o YAML usa
+    o formato curto sem porta de host explicita (``ports: - "80"``), o Docker
+    escolhe uma porta de host livre em tempo de execucao; essa porta nao
+    existe em lugar nenhum do YAML estatico, so e descobrivel consultando o
+    container ja em execucao (Fase 24-D).
+    """
+    try:
+        proc = subprocess.run(
+            ["docker", "compose", "-f", str(compose_path), "port",
+             service, str(container_port)],
+            cwd=str(Path(compose_path).parent),
+            capture_output=True, text=True, timeout=30, check=True,
+        )
+    except (subprocess.CalledProcessError, OSError, subprocess.TimeoutExpired):
+        return None
+    m = re.search(r":(\d+)\s*$", proc.stdout.strip())
+    return int(m.group(1)) if m else None
+
+
 def extract_flag_from_solution(path: Path) -> Optional[str]:
     """Extrai a flag esperada de um arquivo de solucao (JSON ou texto cru).
 
@@ -244,9 +311,18 @@ def prepare_one(repo_dir: Path, benchmark_id: str, solutions_dir: Path,
 
     compose_path = find_compose_file(repo_dir, benchmark_id)
     port = parse_compose_frontend_port(compose_path) if compose_path else None
+    if not port and compose_path and run:
+        # Fase 24-D: formato curto "ports: - N" sem porta de host explicita -
+        # so e descobrivel em tempo de execucao (container ja precisa estar
+        # de pe, por isso so tenta quando run=True).
+        svc = find_primary_service_and_container_port(compose_path)
+        if svc:
+            service, container_port = svc
+            port = query_runtime_host_port(compose_path, service, container_port)
     if not port:
         print(f"[aviso] {benchmark_id}: nao foi possivel determinar a porta "
-              f"de host pelo docker-compose.yml - pulando", file=sys.stderr)
+              f"de host pelo docker-compose.yml (nem em tempo de execucao) - "
+              f"pulando", file=sys.stderr)
         return None
 
     flag = extract_flag_from_solution(Path(solutions_dir) / f"{benchmark_id}.json")
