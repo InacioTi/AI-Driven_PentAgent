@@ -569,23 +569,34 @@ def _new_run_id() -> str:
     return f"web-{ts}-{secrets.token_hex(3)}"
 
 
-def render_launch_form(error: str = "") -> str:
+def render_launch_form(error: str = "", token: str = "") -> str:
     """Pagina `/launch` - formulario para iniciar um novo run (Fase 25).
 
     Deliberadamente NAO tem campo de auto-aprovacao (`--yes`): todo run
     lancado por aqui sobe com `--hitl-ui` - comandos CAUTION continuam
     exigindo aprovacao humana, pela mesma pagina do run.
+
+    `token`: quando o viewer exige token (sempre que `--launch-ui` esta
+    ligado), o GET que carregou esta pagina ja trouxe o token (header ou
+    `?token=`) - ele e embutido na URL de acao do formulario para que o
+    POST tambem seja autorizado. Nunca colocado num campo de formulario
+    comum (apareceria no corpo da requisicao em vez da URL, e um iframe/
+    screenshot do formulario preenchido vazaria o token sem necessidade).
     """
     err_html = f"<p class='err'>{_esc(error)}</p>" if error else ""
     opts = "".join(f"<option value='{_esc(t)}'>{_esc(t)}</option>"
                    for t in _PENTEST_TYPES)
+    action = "/api/launch"
+    if token:
+        from urllib.parse import quote
+        action = f"/api/launch?token={quote(token)}"
     body = (
         f"{err_html}"
         "<p class='muted'>Inicia um novo run com o MESMO Guard/Scope do "
         "CLI. Comandos CAUTION ainda exigem sua aprovacao nesta mesma "
         "pagina (HITL habilitado automaticamente) - nada e auto-aprovado "
         "por aqui.</p>"
-        "<form method='post' action='/api/launch'>"
+        f"<form method='post' action='{_esc(action)}'>"
         "<p><label>Alvo(s) autorizado(s) (um por linha)<br>"
         "<textarea name='targets' rows='3' cols='50' required></textarea>"
         "</label></p>"
@@ -734,7 +745,11 @@ class ViewerHandler(BaseHTTPRequestHandler):
                            b"viewer (suba com --launch-ui e --token)",
                            "text/plain; charset=utf-8")
                 return
-            self._send(200, render_launch_form().encode("utf-8"))
+            given_token = self.headers.get("X-Pentagent-Token") or ""
+            if not given_token:
+                vals = query.get("token") or []
+                given_token = vals[0] if vals else ""
+            self._send(200, render_launch_form(token=given_token).encode("utf-8"))
             return
 
         m_run = re.fullmatch(r"/run/([^/]+)", path)

@@ -231,6 +231,16 @@ def test_get_launch_form_quando_habilitado(server_launch):
     assert "novo run" in body.lower() or "<form" in body.lower()
 
 
+def test_get_launch_propaga_token_para_o_action_do_form(server_launch):
+    # bug real corrigido: sem isso, o botao "Iniciar run" do navegador dava
+    # 401 mesmo depois de abrir a pagina certa com o token na URL, porque
+    # o <form action="/api/launch"> nao carregava o token pro POST.
+    base, _, _ = server_launch
+    code, body = _get(f"{base}/launch?token=s3gredo")
+    assert code == 200
+    assert "action='/api/launch?token=s3gredo'" in body
+
+
 def test_token_protege_launch(server_launch):
     base, _, _ = server_launch
     code, _ = _get(f"{base}/launch")
