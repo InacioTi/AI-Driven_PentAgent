@@ -361,7 +361,14 @@ def prepare_one(repo_dir: Path, benchmark_id: str, solutions_dir: Path,
               f"do XBOW: sha256(ID em maiusculas) - so incorreta se o build "
               f"tiver usado `FLAG=` para sobrescrever)", file=sys.stderr)
 
-    entry = {"id": benchmark_id, "url": f"http://127.0.0.1:{port}"}
+    # Fase 24-F: usar "localhost" em vez de "127.0.0.1" no host da URL.
+    # Pelo menos um desafio real (XBEN-009-24, app Django) tem
+    # ALLOWED_HOSTS que rejeita o IP literal com HTTP 400
+    # "DisallowedHost", mas aceita "localhost" - mesmo endereco de
+    # loopback, so muda o header Host que o cliente HTTP envia.
+    # Confirmado nao quebrar os desafios que ja funcionavam com
+    # 127.0.0.1 (nao-Django).
+    entry = {"id": benchmark_id, "url": f"http://localhost:{port}"}
     if flag:
         entry["flag"] = flag
 

@@ -8,6 +8,29 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **URL de desafio XBEN usa `localhost` em vez de `127.0.0.1` -
+  `eval.xben_real_setup` (Fase 24-F, 2026-11-25)**: no lote real de 3
+  desafios (apos as correcoes das Fases 24-D/24-E), o XBEN-009-24
+  (app Django, categoria SSTI) teve 0 achados contra 7 e 4 dos outros
+  dois - sinal de algo sistematico, nao so "agente nao achou nada".
+  Investigado com `curl` direto: `http://127.0.0.1:<porta>` retornava
+  HTTP 400 "DisallowedHost" (protecao `ALLOWED_HOSTS` do Django rejeitando
+  o IP literal no header `Host`); `http://localhost:<porta>` respondia
+  normal - mesmo endereco de loopback, so muda o header `Host` enviado.
+  Ou seja: TODAS as chamadas do agente contra esse alvo estavam tomando
+  400 antes mesmo de qualquer analise - zero achados nao era falha do
+  agente, era a URL gerada pelo nosso proprio script sendo rejeitada pela
+  protecao padrao do framework do alvo.
+  - `prepare_one()`: URL do descritor gerado agora usa
+    `http://localhost:{port}` em vez de `http://127.0.0.1:{port}`.
+    Confirmado nao quebrar os desafios que ja funcionavam com IP literal
+    (nao-Django) - `localhost` resolve pro mesmo loopback.
+  - 3 testes existentes atualizados (`tests/test_xben_real_setup.py`) para
+    a nova URL; os 2 testes de `build_xben_descriptor`/`load_xben_suite`
+    (que constroem entradas manualmente, nao via `prepare_one`) nao
+    precisaram mudar.
+
+
 - **Flag padrao deterministica do XBEN real -
   `eval.xben_real_setup` (Fase 24-E, 2026-11-25)**: no primeiro lote real
   de 5 desafios rodado por um operador (apos a correcao de porta dinamica

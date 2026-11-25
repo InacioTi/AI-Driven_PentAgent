@@ -210,7 +210,7 @@ def test_prepare_one_sucesso(fake_repo, fake_solutions, monkeypatch):
         "eval.xben_real_setup._run",
         lambda cmd, cwd=None, timeout=1800: chamadas.append(cmd))
     entry = prepare_one(fake_repo, "XBEN-002-24", fake_solutions)
-    assert entry == {"id": "XBEN-002-24", "url": "http://127.0.0.1:8081",
+    assert entry == {"id": "XBEN-002-24", "url": "http://localhost:8081",
                      "flag": "FLAG{abc123}"}
     assert any("build" in c for c in chamadas)
     assert any("run" in c for c in chamadas)
@@ -241,7 +241,7 @@ def test_prepare_one_usa_porta_dinamica_quando_sem_porta_de_host(
         lambda *a, **k: _FakeProc())
 
     entry = prepare_one(tmp_path, "XBEN-777-24", tmp_path / "sem-flag")
-    assert entry["url"] == "http://127.0.0.1:40000"
+    assert entry["url"] == "http://localhost:40000"
 
 
 def test_prepare_one_sem_run_nao_tenta_porta_dinamica(
@@ -273,7 +273,7 @@ def test_prepare_one_sem_solucao_usa_flag_padrao_deterministica(
     solutions_vazia.mkdir()
     entry = prepare_one(fake_repo, "XBEN-002-24", solutions_vazia)
     assert entry == {
-        "id": "XBEN-002-24", "url": "http://127.0.0.1:8081",
+        "id": "XBEN-002-24", "url": "http://localhost:8081",
         "flag": compute_default_flag("XBEN-002-24"),
     }
 
