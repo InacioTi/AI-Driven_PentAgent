@@ -12,3 +12,7 @@ boto3==1.43.116
 # bibliotecas nativas (Pango/Cairo) - instala e roda igual em Windows/Linux.
 markdown==3.7
 fpdf2==2.8.2
+# AD on-premise via LDAP (Fase 24-C - reconhecimento ANONIMO: bind sem
+# credenciais, leitura de RootDSE + teste de leitura anonima de objetos).
+# Pura-Python (so depende de pyasn1, tambem pura-Python) - sem extensao C.
+ldap3==2.9.1

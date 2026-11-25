@@ -42,6 +42,7 @@ from pentagent.tools.identity import (
 )
 from pentagent.tools.recon import bbot_run_cli
 from pentagent.tools.fuzz import inject_fuzz_cli
+from pentagent.tools.ad_ldap import ad_ldap_probe_cli
 from pentagent.tools.browser import browser_cli, browser_login_cli
 from pentagent.tools.burp_mcp import burp_mcp_cli
 from pentagent.tools.iam_lint import cloud_iam_policy_lint_cli
@@ -51,7 +52,8 @@ NATIVE_TOOLS = {"http_probe", "dirfuzz", "http_request", "header_probe",
                 "auth_login", "browser", "browser_login", "bin_hash",
                 "burp_mcp", "cloud_s3_probe", "cloud_azure_blob_probe",
                 "cloud_gcs_probe", "cloud_aad_tenant_probe", "cloud_aad_user_probe",
-                "cloud_iam_policy_lint", "bbot_run", "inject_fuzz"}
+                "cloud_iam_policy_lint", "bbot_run", "inject_fuzz",
+                "ad_ldap_probe"}
 # ferramentas tipadas resolvidas por ToolSpec (Fase 3)
 TYPED_TOOLS = set(TOOL_SPECS)
 MAX_OUTPUT_CHARS = 100_000
@@ -164,6 +166,8 @@ def run_native(tool: str, args: str, timeout: float = 30) -> ExecResult:
             out = bbot_run_cli(args, timeout=timeout)
         elif tool == "inject_fuzz":
             out = inject_fuzz_cli(args, timeout=timeout)
+        elif tool == "ad_ldap_probe":
+            out = ad_ldap_probe_cli(args, timeout=timeout)
         else:
             out = f"[erro] ferramenta nativa desconhecida: {tool}"
         return ExecResult(0, out, time.time() - t0)

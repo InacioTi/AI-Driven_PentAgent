@@ -807,12 +807,12 @@ def _identity() -> Engagement:
     Azure AD/Entra ID + enumeracao anonima de usuario especifico (Fase 21).
 
     IMPORTANTE (honestidade de escopo): cobre reconhecimento ANONIMO de
-    tenant (existencia, tenant_id, se e federado) e de usuario (existencia
-    via GetCredentialType, sem testar senha). NAO cobertos ainda:
-      - AD on-prem via LDAP (exige alcance de rede ao controlador de
-        dominio - normalmente so na rede do cliente);
-      - Analise de politicas IAM (AWS/Azure/GCP) - exige credenciais.
-    Esses ficam para incrementos futuros, deliberadamente fora desta fatia.
+    tenant (existencia, tenant_id, se e federado), de usuario (existencia
+    via GetCredentialType, sem testar senha) e, desde a Fase 24-C, bind
+    ANONIMO contra AD on-premise via LDAP (RootDSE + teste de leitura
+    anonima de objetos). NAO coberto ainda: analise de politicas IAM
+    (AWS/Azure/GCP) - exige credenciais (ver cloud_iam_policy_lint no tipo
+    "cloud" para a primeira cobertura, so com documento local fornecido).
     """
     it = [
         ChecklistItem("IDENT-RECON-00", "recon",
@@ -835,11 +835,23 @@ def _identity() -> Engagement:
                       "EXISTE no tenant (GetCredentialType) - SEM testar "
                       "nenhuma senha.",
                       "AAD", ("cloud_aad_user_probe",)),
+        ChecklistItem("IDENT-RECON-03", "recon",
+                      "AD on-premise via LDAP (bind anonimo)",
+                      "Bind ANONIMO contra o controlador de dominio: "
+                      "RootDSE (dominio DNS, nivel funcional) e teste de "
+                      "leitura anonima de objetos de usuario - deve estar "
+                      "BLOQUEADA; se permitida, e um ALERTA de "
+                      "configuracao insegura (enumeracao sem credencial). "
+                      "Nenhuma senha e testada.",
+                      "AD", ("ad_ldap_probe",)),
         ChecklistItem("IDENT-VERIF-01", "verify",
-                      "Revalidar achados de reconhecimento de tenant/usuario",
-                      "Confirmar os metadados do tenant e a existencia dos "
-                      "usuarios encontrados e documentar como evidencia.",
-                      "VERIF", ("cloud_aad_tenant_probe", "cloud_aad_user_probe")),
+                      "Revalidar achados de reconhecimento de tenant/usuario/AD",
+                      "Confirmar os metadados do tenant, a existencia dos "
+                      "usuarios encontrados e o resultado do teste de "
+                      "leitura anonima do AD on-premise, documentando "
+                      "como evidencia.",
+                      "VERIF", ("cloud_aad_tenant_probe", "cloud_aad_user_probe",
+                                "ad_ldap_probe")),
     ]
     return Engagement(
         id="identity",
@@ -848,11 +860,13 @@ def _identity() -> Engagement:
                  "T1589/T1590 (cobertura parcial)",
         description="Identidade e diretorio. Cobertura atual: reconhecimento "
                     "ANONIMO de tenant Azure AD/Entra ID a partir de um "
-                    "dominio (existencia, tenant_id, federacao) e enumeracao "
+                    "dominio (existencia, tenant_id, federacao), enumeracao "
                     "anonima de usuario especifico (existencia via "
-                    "GetCredentialType, sem senha). AD on-prem (LDAP) e "
-                    "analise de politicas IAM ainda NAO estao cobertos - "
-                    "roadmap de proximos incrementos.",
+                    "GetCredentialType, sem senha) e, desde a Fase 24-C, "
+                    "bind ANONIMO contra AD on-premise via LDAP (RootDSE + "
+                    "teste de leitura anonima de objetos). Analise de "
+                    "politicas IAM (AWS/Azure/GCP) ainda nao esta coberta "
+                    "aqui (ver tipo \"cloud\").",
         items=it,
     )
 

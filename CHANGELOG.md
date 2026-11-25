@@ -8,6 +8,35 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Reconhecimento AD on-premise via LDAP - `ad_ldap_probe`
+  (Fase 24-C, 2026-11-25)**: terceiro e ultimo item da serie de resposta
+  ao gap de "exploracao ativa" identificado na autoavaliacao do projeto
+  (Fases 24-A/24-B); fecha a lacuna ja documentada explicitamente em
+  `pentagent/tools/identity.py` ("AD on-prem via LDAP - exige alcance de
+  rede ao controlador de dominio... fora do escopo desta fatia").
+  - `pentagent/tools/ad_ldap.py` (novo): bind ANONIMO (sem credenciais)
+    contra um controlador de dominio via LDAP (biblioteca `ldap3`, pura-
+    Python, nova dependencia pinada `ldap3==2.9.1` em `requirements.txt`).
+    Duas etapas, ambas so-leitura e sem autenticacao: (1) RootDSE -
+    dominio DNS, nivel funcional de dominio/floresta, hostname do DC,
+    versoes LDAP suportadas; (2) teste de leitura anonima de objetos de
+    usuario (`sAMAccountName` de ate 5 contas, size-limited) - deve estar
+    BLOQUEADA (SAFE, esperado); se PERMITIDA, reportada como ALERTA
+    explicito de configuracao insegura, mas ainda classificada SAFE
+    (nenhuma senha/hash/atributo sensivel e lido ou testado em nenhum
+    momento).
+  - `pentagent/tools/base.py`: `ad_ldap_probe` registrado em
+    `NATIVE_TOOLS`.
+  - `pentagent/tools/spec.py`: `ToolSpec` `ad_ldap_probe` (risk=safe,
+    mesmo padrao de `cloud_aad_tenant_probe`/`cloud_aad_user_probe`).
+  - `pentagent/engagements/profiles.py`: novo item `IDENT-RECON-03`
+    (tipo `identity`); descricao do tipo atualizada para remover a
+    ressalva de "AD on-prem nao coberto".
+  - 17 testes novos (`tests/test_tools_ad_ldap.py`), todos OFFLINE via o
+    proprio suporte de teste do ldap3 (`MOCK_SYNC` + preset
+    `OFFLINE_AD_2012_R2`) - sem rede real, sem servidor LDAP de verdade.
+  - Suite completa (1368 testes, antes 1351) + ruff verdes.
+
 - **Fuzzer deterministico de parametros para injecao - `inject_fuzz`
   (Fase 24-B, 2026-11-25)**: segundo item da resposta ao gap de
   "exploracao ativa" identificado na autoavaliacao do projeto.

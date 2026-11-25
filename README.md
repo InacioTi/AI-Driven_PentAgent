@@ -3,7 +3,7 @@
 *Pentest autônomo guiado por IA, com controlador determinístico, escopo obrigatório, classificação de risco e aprovação humana — **a IA nunca é a autoridade.***
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-1351%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-1368%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -493,6 +493,7 @@ mesclagem, garantindo unicidade mesmo com deduplicação entre lotes de síntese
 | `bbot_run` | nativa (shell: binário `bbot`) | CAUTION | recon multi-fonte (OSINT) via **bbot** — DNS passivo, certificados, subdomain enum, módulos de terceiros (Shodan/IntelX/Censys etc.) |
 | `nuclei_run` | shell (binário `nuclei`) | CAUTION | varredura de vulnerabilidades conhecidas via **templates da comunidade** (CVE/exposição/misconfig) — mercado/free (ProjectDiscovery) |
 | `inject_fuzz` | nativa (httpx) | CAUTION | fuzzer determinístico de parâmetros (SQLi/XSS/SSTI): corpus embutido + payload externo opcional (ex.: SecLists `Fuzzing/`), detecção por assinatura/reflexo |
+| `ad_ldap_probe` | nativa (ldap3) | SAFE | reconhecimento **anônimo** (bind sem credenciais) de AD on-premise via LDAP: RootDSE + teste de leitura anônima de objetos (ALERTA se permitida) |
 
 > `dirsearch`/`feroxbuster` exigem o binário no `PATH`; as wordlists externas são
 > resolvidas por `PENTAGENT_WORDLISTS_DIR` (nome) ou caminho direto. Detalhes em
@@ -515,8 +516,17 @@ mesclagem, garantindo unicidade mesmo com deduplicação entre lotes de síntese
 > ID (existe? tenant_id? é federado com AD on-prem via ADFS?);
 > `cloud_aad_user_probe` é enumeração anônima de USUÁRIO/UPN específico via
 > `GetCredentialType` (a conta existe no tenant? é federada?) — **sem
-> testar nenhuma senha**, igual em espírito ao probe de tenant. AD on-prem
-> via LDAP ainda **não** está cobertos — próximo incremento.
+> testar nenhuma senha**, igual em espírito ao probe de tenant.
+>
+> `ad_ldap_probe` (Fase 24-C) cobre o caso ON-PREMISE: bind ANÔNIMO (sem
+> credenciais) contra um controlador de domínio via LDAP — RootDSE
+> (domínio DNS, nível funcional, hostname do DC) e um teste de leitura
+> anônima de objetos de usuário (`sAMAccountName` de até 5 contas, nunca
+> senha/hash). Num AD corretamente configurado isso é **BLOQUEADO**
+> (resultado esperado); quando **PERMITIDO**, é uma falha real e conhecida
+> (acesso anônimo ao LDAP habilitado) reportada como ALERTA explícito.
+> Depende da biblioteca `ldap3` (pura-Python, já em `requirements.txt`) e
+> de alcance de rede à porta 389/636 do controlador de domínio.
 >
 > `cloud_iam_policy_lint` (tipo `cloud`) analisa ESTATICAMENTE um documento
 > de política IAM AWS **local** (fornecido pelo operador — exportado do
@@ -1002,6 +1012,33 @@ O plano de evolução por fases (com critérios de aceite e nota de VPS) está e
   `WSTG-INPV-01`/`WSTG-INPV-05` (web). 22 testes novos
   (`tests/test_tools_fuzz.py`). Último item já identificado da série:
   reconhecimento AD on-prem via LDAP (Fase 24-C).
+
+- [x] **Reconhecimento AD on-premise via LDAP (`ad_ldap_probe`,
+  Fase 24-C)** (2026-11) — terceiro e último item da resposta ao gap
+  identificado na autoavaliação do projeto (ver Fases 24-A/24-B): a
+  cobertura de identidade/AD (Fase 18/21) tratava só o Azure AD/Entra ID
+  na nuvem — o caso ON-PREMISE, onde fica a superfície de ataque mais
+  rica de muitos ambientes corporativos, ainda não existia, como o
+  próprio `pentagent/tools/identity.py` já documentava explicitamente
+  como lacuna conhecida. Nova ferramenta nativa `ad_ldap_probe`
+  (biblioteca `ldap3`, pura-Python, nova dependência pinada em
+  `requirements.txt`): bind ANÔNIMO (sem credenciais) contra um
+  controlador de domínio — RootDSE (domínio DNS, nível funcional de
+  domínio/floresta, hostname do DC, versões LDAP suportadas) e um teste
+  de leitura anônima de objetos de usuário (`sAMAccountName` de até 5
+  contas, size-limited, **nunca** senha/hash/atributo sensível). Num AD
+  corretamente configurado a segunda etapa é **BLOQUEADA** (resultado
+  SAFE, esperado); quando **PERMITIDA**, é uma falha real e conhecida
+  (acesso anônimo ao LDAP habilitado, viabiliza enumeração de usuário
+  sem credencial) reportada como ALERTA explícito — mesmo assim
+  classificada **SAFE** (nenhuma credencial é testada em nenhum momento,
+  mesma categoria dos probes de nuvem). Novo item de checklist
+  `IDENT-RECON-03` (tipo `identity`). 17 testes novos
+  (`tests/test_tools_ad_ldap.py`), todos OFFLINE via o próprio suporte
+  de teste do ldap3 (`MOCK_SYNC` + preset `OFFLINE_AD_2012_R2`), sem
+  rede real e sem servidor LDAP de verdade. Com isso fecha a série de
+  três incrementos (Fases 24-A/24-B/24-C) voltada a exploração ativa
+  contra vulnerabilidade conhecida.
 
 Itens menores: SQL injection explícita no playbook de demo (via HITL de
 payload).

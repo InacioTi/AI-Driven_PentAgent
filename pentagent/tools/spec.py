@@ -34,6 +34,7 @@ from pentagent.tools.cloud import (
 from pentagent.tools.identity import (
     parse_cloud_aad_tenant_probe, parse_cloud_aad_user_probe,
 )
+from pentagent.tools.ad_ldap import parse_ad_ldap_probe
 from pentagent.tools.iam_lint import parse_cloud_iam_policy_lint
 from pentagent.tools.recon import parse_bbot_run
 from pentagent.tools.fuzz import parse_inject_fuzz
@@ -398,6 +399,16 @@ def _b_cloud_aad_tenant_probe(p: Dict[str, Any]) -> str:
 def _b_cloud_aad_user_probe(p: Dict[str, Any]) -> str:
     """Monta 'cloud_aad_user_probe <email>'."""
     return f"cloud_aad_user_probe {p['email']}"
+
+
+def _b_ad_ldap_probe(p: Dict[str, Any]) -> str:
+    """Monta 'ad_ldap_probe <host[:porta]> [--ssl] [--base-dn DN]'."""
+    cmd = f"ad_ldap_probe {p['host']}"
+    if p.get("ssl"):
+        cmd += " --ssl"
+    if p.get("base_dn"):
+        cmd += f' --base-dn "{p["base_dn"]}"'
+    return cmd
 
 
 def _b_cloud_iam_policy_lint(p: Dict[str, Any]) -> str:
@@ -1221,6 +1232,38 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
         postconditions=("dict {email, if_exists_result, exists, federated, "
                         "throttle_status, federation_redirect_url}"),
     ),
+    # -- Fase 24-C: AD on-premise via LDAP (bind ANONIMO) ---------------- #
+    "ad_ldap_probe": ToolSpec(
+        name="ad_ldap_probe",
+        summary=("Reconhecimento ANONIMO (bind sem credenciais) de um "
+                 "controlador de dominio AD on-premise via LDAP: RootDSE "
+                 "(dominio DNS, nivel funcional) + teste de leitura "
+                 "anonima de objetos de usuario (deve estar BLOQUEADA - "
+                 "se permitida, e um ALERTA de configuracao insegura). "
+                 "SAFE - nunca testa senha."),
+        risk="safe",
+        noise="quiet",
+        params=[
+            ParamSpec("host", "str",
+                      pattern=r"^[A-Za-z0-9_.\-]+(:\d{1,5})?$",
+                      help="controlador de dominio (host ou host:porta)"),
+            ParamSpec("ssl", "bool", required=False, default=False,
+                      help="usa LDAPS (porta 636 por default)"),
+            ParamSpec("base_dn", "str", required=False,
+                      pattern=r"^[^;|&`$\n\r<>]+$",
+                      help="naming context a usar (default: defaultNamingContext do RootDSE)"),
+        ],
+        build=_b_ad_ldap_probe,
+        parse=parse_ad_ldap_probe,
+        example='{"tool":"ad_ldap_probe","params":{"host":"dc01.ALVO.local"}}',
+        preconditions="host no escopo; alcance de rede a porta 389/636; "
+                      "biblioteca ldap3 instalada",
+        postconditions=("dict {host, bind_anonimo, dominio_dns, "
+                        "naming_context_padrao, dns_hostname, "
+                        "domain_functionality, forest_functionality, "
+                        "leitura_anonima_permitida, "
+                        "usuarios_visiveis_anonimamente}"),
+    ),
     "cloud_iam_policy_lint": ToolSpec(
         name="cloud_iam_policy_lint",
         summary=("Analise ESTATICA/heuristica de um documento de politica "
@@ -1622,6 +1665,9 @@ TOOL_ALIASES = {
     "cloud_aad_user_probe": "cloud_aad_user_probe",
     "aad_user_probe": "cloud_aad_user_probe",
     "user_probe": "cloud_aad_user_probe",
+    "ad_ldap_probe": "ad_ldap_probe",
+    "ldap_probe": "ad_ldap_probe",
+    "ad_ldap": "ad_ldap_probe",
     "cloud_iam_policy_lint": "cloud_iam_policy_lint",
     "iam_policy_lint": "cloud_iam_policy_lint",
     "iam_lint": "cloud_iam_policy_lint",
