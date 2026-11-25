@@ -21,6 +21,21 @@ Guardrails (todos verificados em tests/test_p2_viewer.py):
     conhecidos; nunca e concatenado direto no caminho. Desconhecido -> 404.
   * C4 - exposicao de rede: bind em 127.0.0.1 por padrao. Bind externo exige
     `--token` explicito (fail-closed, nunca silencioso).
+  * C5 - lancar um run pela web (Fase 25, opt-in via `--launch-ui`, default
+    DESLIGADO) e a UNICA excecao que de fato inicia uma acao ofensiva nova
+    a partir do viewer - por isso e o ponto mais parecido com o padrao que
+    tornou o ARTEX perigoso (FBI FLASH-20261113-001: consoles sem
+    autenticacao conseguindo disparar operacoes remotamente). Diferencas
+    deliberadas em relacao ao ARTEX: (1) `--launch-ui` EXIGE `--token`
+    SEMPRE, mesmo em bind loopback (nao e opcional como nas outras rotas);
+    (2) habilita `--hitl-ui` automaticamente - nenhum comando CAUTION do
+    run lancado e auto-aprovado, o operador aprova pela MESMA pagina;
+    (3) nunca aceita `--yes`/auto-aprovacao via formulario; (4) alvo/tipo/
+    escopo passam por `--target=...` (forma com `=`) para nunca serem
+    interpretados como uma flag adicional do CLI, mesmo que o operador
+    digite algo comecando com `-`; (5) o Guard/Scope do processo `pentagent
+    run` lancado e o MESMO de sempre - o viewer so monta o argv e chama
+    `subprocess.Popen`, nunca pula a validacao.
 
 Custo: o projeto nao tem tabela de precos configurada, entao NAO inventamos um
 valor em BRL - `cost.brl` fica `None` com o motivo explicito (`basis`), e apenas
@@ -31,6 +46,10 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+import secrets
+import subprocess
+import sys
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -405,7 +424,7 @@ def render_index(runs_dir=None) -> str:
             f'<td>{_esc(mode)}</td><td>{_esc(created)}</td>'
             f'<td>{_esc(n)}</td></tr>')
     body = ("<p class='muted'>Viewer local read-only. Nenhum dado e enviado "
-            "para fora desta maquina.</p>"
+            "para fora desta maquina. <a href='/launch'>+ novo run</a></p>"
             "<table><tr><th>Run</th><th>Modo</th><th>Criado</th>"
             "<th>Achados</th></tr>" + "".join(rows) + "</table>")
     if not rows:
@@ -539,6 +558,120 @@ def _json_bytes(obj) -> bytes:
     return json.dumps(obj, ensure_ascii=False).encode("utf-8")
 
 
+_PENTEST_TYPES = ("web", "api", "mobile", "ai", "infra", "binary")
+_RUN_ID_SAFE_RE = re.compile(r"[^A-Za-z0-9._-]")
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+def _new_run_id() -> str:
+    """Gera um run-id novo para um launch via web: `web-<timestamp>-<hex>`."""
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    return f"web-{ts}-{secrets.token_hex(3)}"
+
+
+def render_launch_form(error: str = "") -> str:
+    """Pagina `/launch` - formulario para iniciar um novo run (Fase 25).
+
+    Deliberadamente NAO tem campo de auto-aprovacao (`--yes`): todo run
+    lancado por aqui sobe com `--hitl-ui` - comandos CAUTION continuam
+    exigindo aprovacao humana, pela mesma pagina do run.
+    """
+    err_html = f"<p class='err'>{_esc(error)}</p>" if error else ""
+    opts = "".join(f"<option value='{_esc(t)}'>{_esc(t)}</option>"
+                   for t in _PENTEST_TYPES)
+    body = (
+        f"{err_html}"
+        "<p class='muted'>Inicia um novo run com o MESMO Guard/Scope do "
+        "CLI. Comandos CAUTION ainda exigem sua aprovacao nesta mesma "
+        "pagina (HITL habilitado automaticamente) - nada e auto-aprovado "
+        "por aqui.</p>"
+        "<form method='post' action='/api/launch'>"
+        "<p><label>Alvo(s) autorizado(s) (um por linha)<br>"
+        "<textarea name='targets' rows='3' cols='50' required></textarea>"
+        "</label></p>"
+        "<p><label>Tipo de pentest<br>"
+        f"<select name='type'>{opts}</select></label></p>"
+        "<p><label>Escopo adicional (opcional, separado por virgula)<br>"
+        "<input type='text' name='scope' size='50'></label></p>"
+        "<p><label>Engajamento (opcional)<br>"
+        "<input type='text' name='engagement' size='50'></label></p>"
+        "<p><label>Max. passos<br>"
+        "<input type='number' name='max_steps' value='25' min='1' "
+        "max='100'></label></p>"
+        "<p><button type='submit'>Iniciar run</button></p>"
+        "</form>")
+    return _page("Novo run", body)
+
+
+def _build_launch_argv(form: Dict[str, List[str]], run_id: str) -> Tuple[Optional[List[str]], Optional[str]]:
+    """Monta o argv de `pentagent run` a partir do formulario. Retorna
+    ``(argv, None)`` em sucesso ou ``(None, erro)``.
+
+    Todo valor vindo do operador (alvo/tipo/escopo/engajamento) e passado
+    como ``--flag=valor`` (forma com ``=``) - nunca como dois argv
+    separados - para que um valor comecando com ``-`` NUNCA seja
+    interpretado pelo argparse como uma flag adicional (ex.: um alvo
+    digitado como ``--yes`` vira literalmente o alvo ``--yes``, nao a
+    flag ``--yes`` do CLI).
+    """
+    raw_targets = (form.get("targets") or [""])[0]
+    targets = [t.strip() for t in raw_targets.splitlines() if t.strip()]
+    if not targets:
+        return None, "informe ao menos um alvo"
+
+    ptype = (form.get("type") or [""])[0].strip()
+    scope = (form.get("scope") or [""])[0].strip()
+    engagement = (form.get("engagement") or [""])[0].strip()
+    max_steps_raw = (form.get("max_steps") or ["25"])[0].strip()
+    try:
+        max_steps = int(max_steps_raw or "25")
+    except ValueError:
+        return None, "max_steps precisa ser um numero inteiro"
+    if not 1 <= max_steps <= 100:
+        return None, "max_steps precisa estar entre 1 e 100"
+
+    argv = [sys.executable, "-m", "pentagent", "run"]
+    for t in targets:
+        argv.append(f"--target={t}")
+    if ptype:
+        argv.append(f"--type={ptype}")
+    if scope:
+        argv.append(f"--scope={scope}")
+    if engagement:
+        argv.append(f"--engagement={engagement}")
+    argv.append(f"--max-steps={max_steps}")
+    argv.append(f"--run-id={run_id}")
+    # Nunca --yes: todo CAUTION continua exigindo aprovacao humana via
+    # --hitl-ui, pela mesma pagina do run.
+    argv.append("--mode=interactive")
+    argv.append("--hitl-ui")
+    return argv, None
+
+
+def launch_run(form: Dict[str, List[str]], runs_dir=None
+              ) -> Tuple[Optional[str], Optional[str]]:
+    """Dispara `pentagent run` em background. Retorna ``(run_id, None)`` em
+    sucesso ou ``(None, erro)``. Nunca usa shell=True (sem risco de
+    injecao de shell); ver `_build_launch_argv` para a mitigacao de
+    injecao de argumento."""
+    run_id = _RUN_ID_SAFE_RE.sub("-", (form.get("run_id") or [""])[0].strip()) or _new_run_id()
+    argv, err = _build_launch_argv(form, run_id)
+    if err:
+        return None, err
+
+    base = _runs_dir(runs_dir)
+    base.mkdir(parents=True, exist_ok=True)
+    log_path = base / f"{run_id}.launch.log"
+    try:
+        with open(log_path, "wb") as log_f:
+            subprocess.Popen(  # noqa: S603 - argv e lista, nunca shell=True
+                argv, cwd=str(_PROJECT_ROOT), stdin=subprocess.DEVNULL,
+                stdout=log_f, stderr=subprocess.STDOUT, close_fds=True)
+    except OSError as e:
+        return None, f"falha ao iniciar o processo: {e}"
+    return run_id, None
+
+
 class ViewerHandler(BaseHTTPRequestHandler):
     """Handler read-only por padrao. `runs_dir`/`token`/`hitl_enabled` sao
     atributos de classe. `hitl_enabled` (Fase 23-B, default False) e a UNICA
@@ -550,6 +683,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
     runs_dir = None
     token = ""
     hitl_enabled = False
+    launch_enabled = False
     server_version = "PentAgentViewer/1.0"
 
     # -- infra ---------------------------------------------------------- #
@@ -592,6 +726,15 @@ class ViewerHandler(BaseHTTPRequestHandler):
 
         if path == "/":
             self._send(200, render_index(self.runs_dir).encode("utf-8"))
+            return
+
+        if path == "/launch":
+            if not self.launch_enabled:
+                self._send(403, b"launch via viewer desabilitado neste "
+                           b"viewer (suba com --launch-ui e --token)",
+                           "text/plain; charset=utf-8")
+                return
+            self._send(200, render_launch_form().encode("utf-8"))
             return
 
         m_run = re.fullmatch(r"/run/([^/]+)", path)
@@ -652,6 +795,28 @@ class ViewerHandler(BaseHTTPRequestHandler):
         path = u.path.rstrip("/") or "/"
         query = parse_qs(u.query)
 
+        if path == "/api/launch":
+            if not self._authorized(query):
+                self._send(401, b"unauthorized", "text/plain; charset=utf-8")
+                return
+            if not self.launch_enabled:
+                self._send(403, b"launch via viewer desabilitado neste "
+                           b"viewer (suba com --launch-ui e --token)",
+                           "text/plain; charset=utf-8")
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            raw = self.rfile.read(length) if length > 0 else b""
+            form = parse_qs(raw.decode("utf-8", "replace"))
+            run_id, err = launch_run(form, self.runs_dir)
+            if err:
+                self._send(400, render_launch_form(error=err).encode("utf-8"))
+                return
+            self._redirect(f"/run/{run_id}")
+            return
+
         m = re.fullmatch(r"/api/run/([^/]+)/approve", path)
         if not m:
             self._readonly()
@@ -692,25 +857,37 @@ class ViewerHandler(BaseHTTPRequestHandler):
 
 
 def build_server(runs_dir=None, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
-                 token: str = "", hitl_enabled: bool = False
+                 token: str = "", hitl_enabled: bool = False,
+                 launch_enabled: bool = False
                  ) -> Tuple[ThreadingHTTPServer, str]:
     """Cria o servidor HTTP local. Retorna (server, host).
 
     C4: bind fora do loopback EXIGE token explicito - nunca expomos a rede em
     silencio. `hitl_enabled` (Fase 23-B, default False) habilita a UNICA
     escrita que este viewer aceita (`POST /api/run/<id>/approve`) - sem ela,
-    o viewer permanece 100% read-only como sempre foi.
+    o viewer permanece 100% read-only como sempre foi. `launch_enabled`
+    (Fase 25, default False) e mais sensivel ainda - inicia uma ACAO NOVA
+    (`pentagent run`) - por isso exige token SEMPRE, mesmo em bind loopback
+    (unica rota com essa exigencia extra), e liga `hitl_enabled`
+    automaticamente mesmo que o operador nao tenha passado `--hitl-ui`.
     """
     if not is_loopback(host) and not token:
         raise ViewerError(
             f"bind em {host!r} nao e loopback: exige --token explicito "
             "(fail-closed)")
+    if launch_enabled and not token:
+        raise ViewerError(
+            "--launch-ui exige --token explicito mesmo em bind loopback "
+            "(fail-closed - launch inicia uma acao nova, diferente de "
+            "approve/read-only)")
     token = token or ""
+    hitl_enabled = bool(hitl_enabled) or bool(launch_enabled)
 
     handler = type("_BoundViewerHandler", (ViewerHandler,), {
         "runs_dir": _runs_dir(runs_dir),
         "token": token,
-        "hitl_enabled": bool(hitl_enabled),
+        "hitl_enabled": hitl_enabled,
+        "launch_enabled": bool(launch_enabled),
     })
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
@@ -718,13 +895,19 @@ def build_server(runs_dir=None, host: str = DEFAULT_HOST, port: int = DEFAULT_PO
 
 
 def serve(runs_dir=None, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
-          token: str = "", hitl_enabled: bool = False) -> int:
+          token: str = "", hitl_enabled: bool = False,
+          launch_enabled: bool = False) -> int:
     """Sobe o viewer (bloqueante). Retorna 0 ao encerrar."""
     server, bound = build_server(runs_dir=runs_dir, host=host, port=port,
-                                 token=token, hitl_enabled=hitl_enabled)
+                                 token=token, hitl_enabled=hitl_enabled,
+                                 launch_enabled=launch_enabled)
+    modo = " [read-only]"
+    if launch_enabled:
+        modo = " [LAUNCH-UI habilitado - inicia runs novos via web]"
+    elif hitl_enabled:
+        modo = " [HITL-UI habilitado]"
     print(f"PentAgent viewer em http://{bound}:{port}  "
-          f"[runs-dir={_runs_dir(runs_dir)}]"
-          f"{' [HITL-UI habilitado]' if hitl_enabled else ' [read-only]'}")
+          f"[runs-dir={_runs_dir(runs_dir)}]{modo}")
     if not is_loopback(host):
         print("AVISO: bind nao-loopback; protegido por token.")
     print("Ctrl+C para encerrar.")

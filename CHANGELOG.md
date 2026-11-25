@@ -8,6 +8,43 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Lancar um run pela web - `pentagent viewer --launch-ui`
+  (Fase 25, 2026-11-25)**: pedido explicito do operador apos validar o
+  XBEN real - "melhore a parte web... e que seja possivel rodar o
+  LaboraCorvo pela web". O viewer (`pentagent/reporting/viewer.py`) ganha
+  `GET /launch` (formulario) + `POST /api/launch`, a UNICA rota que inicia
+  uma acao ofensiva NOVA (`pentagent run`) em vez de so ler ou aprovar algo
+  que o agente ja pediu - por isso recebe o mesmo nivel de cautela
+  dedicado ao caso ARTEX (FBI FLASH-20261113-001) em todo o resto do
+  projeto, e nao o padrao mais permissivo das rotas de leitura:
+  - `--launch-ui` exige `--token` SEMPRE, mesmo em bind loopback (unica
+    excecao a regra geral de "token so obrigatorio fora de loopback") -
+    fail-closed tanto em `build_server()` quanto no CLI (`cmd_viewer`).
+  - Liga `--hitl-ui` automaticamente, mesmo que o operador nao tenha
+    passado essa flag: nenhum comando CAUTION do run lancado e
+    auto-aprovado, o operador aprova pela MESMA pagina do run.
+  - O formulario web NUNCA tem campo de auto-aprovacao (`--yes`) -
+    omitido deliberadamente, nao so desabilitado.
+  - Mitigacao de injecao de argumento: todo valor vindo do operador
+    (alvo/tipo/escopo/engajamento) e passado como `--flag=valor` (forma
+    com `=`), nunca como dois argv separados - um alvo digitado como
+    `--yes` vira literalmente o alvo `--yes`, nunca a flag `--yes` do
+    CLI. `subprocess.Popen` sempre com argv em lista (nunca `shell=True`).
+  - O processo `pentagent run` lancado passa pelo MESMO Guard/Scope de
+    sempre - o viewer so monta o argv e dispara o subprocesso, nunca pula
+    validacao nenhuma.
+  - `pentagent/cli.py`: nova flag `--launch-ui` no subcomando `viewer`;
+    `cmd_viewer` recusa subir (saida 2) se `--launch-ui` vier sem
+    `--token`, com mensagem clara em vez de stack trace.
+  - README: nova entrada no checklist de exposicao segura dedicada a
+    `--launch-ui`, citando a mesma referencia ARTEX/FBI FLASH.
+  - 17 novos testes em `tests/test_viewer_launch.py` (subprocess mockado -
+    nenhum `pentagent run` real disparado pelos testes), cobrindo
+    fail-closed de configuracao, mitigacao de injecao de argumento,
+    ausencia de `--yes` no argv gerado, e as rotas HTTP (403 quando
+    desligado, 401 sem token, 400 sem alvo, redirect em sucesso).
+
+
 - **URL de desafio XBEN usa `localhost` em vez de `127.0.0.1` -
   `eval.xben_real_setup` (Fase 24-F, 2026-11-25)**: no lote real de 3
   desafios (apos as correcoes das Fases 24-D/24-E), o XBEN-009-24

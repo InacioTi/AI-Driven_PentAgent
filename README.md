@@ -360,6 +360,13 @@ python -m pentagent viewer --hitl-ui --port 8787   # read-only por padrão;
 # que responde exatamente o portão que o agente já abriu - nunca um
 # comando arbitrário
 
+# Fase 25: iniciar um run NOVO pelo navegador (GET /launch + POST
+# /api/launch) - exige --token SEMPRE, mesmo em loopback (diferente de
+# todas as outras rotas); liga --hitl-ui automaticamente e NUNCA aceita
+# auto-aprovação (--yes) vinda do formulário - todo CAUTION continua
+# exigindo aprovação humana pela mesma página:
+python -m pentagent viewer --launch-ui --token $PENTAGENT_VIEWER_TOKEN --port 8787
+
 # deriva o escopo apenas dos alvos afetados pelo diff (gate de CI)
 python -m pentagent ci --changed-files changed.txt --routes routes.yaml \
   --scope app.local --max-risk safe --run-dir runs/ci
@@ -410,6 +417,17 @@ de projeto, não como nota de rodapé:
       habilita a única rota de escrita do viewer (aprovar/negar um portão
       que o próprio agente já abriu); `--no-auth` só é aceito em bind
       loopback e exige decisão consciente do operador, nunca silenciosa.
+- [ ] **`--launch-ui` (Fase 25) merece cuidado redobrado**: é a única rota
+      do viewer que inicia uma ação ofensiva NOVA (`pentagent run`), em vez
+      de só ler ou aprovar algo que o agente já pediu — é o ponto mais
+      parecido com o padrão que tornou o ARTEX perigoso. Por isso exige
+      `--token` **sempre**, mesmo em bind loopback (única rota com essa
+      exigência extra, fail-closed em tempo de configuração), liga
+      `--hitl-ui` automaticamente e nunca aceita auto-aprovação do
+      formulário — todo comando CAUTION do run lançado continua exigindo
+      aprovação humana pela mesma página. Ainda assim, trate o token desse
+      viewer como credencial de produção: qualquer um com ele pode disparar
+      um pentest de verdade contra o alvo que digitar no formulário.
 - [ ] Prefira sempre um token explícito (`--token`/`PENTAGENT_MCP_TOKEN`)
       a depender do token gerado automaticamente: o token automático é
       impresso uma única vez no stderr do processo — se você perdê-lo,

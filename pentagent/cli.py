@@ -1085,13 +1085,21 @@ def cmd_viewer(args) -> int:
                           f"decisao={timing.get('decision_s', 0)}s[/dim]")
         return 0
 
+    launch_enabled = bool(getattr(args, "launch_ui", False))
+    if launch_enabled and not (args.token or ""):
+        console.print("[red]viewer:[/red] --launch-ui exige --token "
+                      "explicito, mesmo em bind loopback (fail-closed)")
+        return 2
     if not args.json:
-        console.print(f"[dim]viewer read-only; runs-dir="
+        modo = "launch-ui" if launch_enabled else (
+            "hitl-ui" if getattr(args, "hitl_ui", False) else "read-only")
+        console.print(f"[dim]viewer {modo}; runs-dir="
                       f"{args.runs_dir or (PROJECT_ROOT / 'runs')}[/dim]")
     try:
         return serve(runs_dir=runs_dir, host=args.host, port=args.port,
                      token=args.token or "",
-                     hitl_enabled=bool(getattr(args, "hitl_ui", False)))
+                     hitl_enabled=bool(getattr(args, "hitl_ui", False)),
+                     launch_enabled=launch_enabled)
     except ViewerError as e:
         console.print(f"[red]viewer:[/red] {e}")
         return 2
@@ -1977,6 +1985,19 @@ def build_parser() -> argparse.ArgumentParser:
                          "junto com 'pentagent run --hitl-ui' (mesma "
                          "runs-dir); continua read-only por padrao "
                          "(desligado)")
+    vw.add_argument("--launch-ui", action="store_true",
+                    help="Fase 25: habilita GET /launch + POST /api/launch "
+                         "- inicia um 'pentagent run' NOVO a partir de um "
+                         "formulario web (mesmo Guard/Scope do CLI, nunca "
+                         "bypassado). Exige --token SEMPRE, mesmo em bind "
+                         "loopback (fail-closed - e a unica rota que inicia "
+                         "uma acao ofensiva nova, nao so le ou aprova algo "
+                         "que o agente ja pediu). Liga --hitl-ui "
+                         "automaticamente; nenhum comando CAUTION do run "
+                         "lancado e auto-aprovado. Default: desligado. "
+                         "Leia o checklist de exposicao segura no README "
+                         "antes de usar (motivado pelo caso ARTEX - FBI "
+                         "FLASH-20261113-001)")
 
     ci = sub.add_parser("ci",
                         help="escopo de CI/CD derivado do diff "
