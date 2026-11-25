@@ -67,6 +67,7 @@ _CAUTION_PATTERNS = [
     r"\bunicornscan\b",
     r"\bnikto\b",
     r"\bnuclei\b",  # Fase 24-A: scanner de templates CVE - payloads ativos
+    r"\binject_fuzz\b",  # Fase 24-B: fuzzer de injecao (SQLi/XSS/SSTI) - payloads ativos
     r"\bbbot_run\b",  # recon multi-fonte: modulos ativos variam, exige revisao
     r"\bauth_login\b",
     r"\bbrowser_login\b",                                  # submissao de credenciais

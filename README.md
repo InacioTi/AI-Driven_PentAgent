@@ -3,7 +3,7 @@
 *Pentest autônomo guiado por IA, com controlador determinístico, escopo obrigatório, classificação de risco e aprovação humana — **a IA nunca é a autoridade.***
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-1329%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-1351%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -492,6 +492,7 @@ mesclagem, garantindo unicidade mesmo com deduplicação entre lotes de síntese
 | `form_probe` | nativa (httpx + `html.parser`) | SAFE | extração de formulários HTML (action/method/campos) — mapeia CSRF/mass assignment/upload |
 | `bbot_run` | nativa (shell: binário `bbot`) | CAUTION | recon multi-fonte (OSINT) via **bbot** — DNS passivo, certificados, subdomain enum, módulos de terceiros (Shodan/IntelX/Censys etc.) |
 | `nuclei_run` | shell (binário `nuclei`) | CAUTION | varredura de vulnerabilidades conhecidas via **templates da comunidade** (CVE/exposição/misconfig) — mercado/free (ProjectDiscovery) |
+| `inject_fuzz` | nativa (httpx) | CAUTION | fuzzer determinístico de parâmetros (SQLi/XSS/SSTI): corpus embutido + payload externo opcional (ex.: SecLists `Fuzzing/`), detecção por assinatura/reflexo |
 
 > `dirsearch`/`feroxbuster` exigem o binário no `PATH`; as wordlists externas são
 > resolvidas por `PENTAGENT_WORDLISTS_DIR` (nome) ou caminho direto. Detalhes em
@@ -547,6 +548,19 @@ mesclagem, garantindo unicidade mesmo com deduplicação entre lotes de síntese
 > resultado, nunca é promovido a "confirmado" automaticamente. Aparece no
 > checklist de `web`/`api`/`infra` (`WSTG-VULN-01`/`API-VULN-01`/
 > `CIS-VULN-01`).
+
+> `inject_fuzz` (Fase 24-B) testa um corpus DETERMINÍSTICO de payloads
+> (SQLi/XSS/SSTI, sem nenhum payload baseado em timing/SLEEP — nada
+> dependente de latência de rede) contra um ou mais parâmetros de query
+> string, com detecção por ASSINATURA: erro de banco conhecido no corpo
+> (SQLi), payload refletido sem escaping (XSS) ou avaliação heurística de
+> template (`{{7*7}}` → `49`, sempre marcada como heurística). Aceita
+> `--payload-file` com um payload por linha, resolvido pela MESMA
+> infraestrutura de wordlists da Fase 13 (`PENTAGENT_WORDLISTS_DIR`) —
+> aponta direto para listas de mercado como as pastas `Fuzzing/` do
+> SecLists. **Todo achado é um INDÍCIO**, nunca confirmação automática —
+> passa pelo Verifier como qualquer outro resultado. CAUTION por padrão
+> (`safety/guard.py`).
 
 > `search_exploit` consulta a base de conhecimento de exploração offline (`pentagent/knowledge/data/exploits.jsonl`, BM25 puro-Python, sem GPU/internet), hoje com **41 técnicas** mapeadas para MITRE ATT&CK — cobrindo desde classes classicas (SQLi, XSS, IDOR, SSRF) até CSRF, HTTP Parameter Pollution, SSTI, XXE, deserialização insegura, JWT (alg=none/kid), mass assignment, rate limiting, GraphQL introspection, upload irrestrito, clickjacking, LDAP/NoSQL injection, subdomain takeover, AXFR/SNMP/SSH mal configurados e a cadeia SSRF→IMDS→roubo de credenciais cloud (`EXP-CLOUD-IMDS-SSRF`, técnica T1552.005). Extensível com corpus próprio via `PENTAGENT_RAG_PATH`.
 
@@ -967,6 +981,27 @@ O plano de evolução por fases (com critérios de aceite e nota de VPS) está e
   (`tests/test_tools_nuclei.py`). Próximos passos já identificados:
   fuzzer de parâmetros de injeção (Fase 24-B) e reconhecimento AD on-prem
   via LDAP (Fase 24-C).
+
+- [x] **Fuzzer determinístico de parâmetros para injeção (`inject_fuzz`,
+  Fase 24-B)** (2026-11) — segundo item da resposta ao gap de "exploração
+  ativa" identificado na autoavaliação do projeto: antes, testar SQLi/XSS/
+  SSTI em um parâmetro dependia do LLM montar o payload certo a cada
+  passo via `http_request`/`cmd`, sem corpus nem detecção padronizados.
+  Nova ferramenta NATIVA (Python puro, sem binário externo) `inject_fuzz`:
+  corpus embutido (sem payload baseado em timing/SLEEP — nada dependente
+  de latência de rede, mantendo o resultado reprodutível) para SQLi/XSS/
+  SSTI, com detecção DETERMINÍSTICA por assinatura (erro de banco
+  conhecido, payload refletido sem escaping, avaliação heurística de
+  template) — nunca o LLM "decidindo" se algo é vulnerável. Aceita
+  `--payload-file` reusando a MESMA infraestrutura de wordlists da Fase 13
+  (`PENTAGENT_WORDLISTS_DIR`) — aponta direto para listas de mercado como
+  as pastas `Fuzzing/` do SecLists. CAUTION por padrão
+  (`safety/guard.py` ganhou o padrão `inject_fuzz`); todo achado é um
+  INDÍCIO heurístico, nunca confirmação automática — passa pelo Verifier
+  como qualquer outro resultado. Reforça os itens de checklist
+  `WSTG-INPV-01`/`WSTG-INPV-05` (web). 22 testes novos
+  (`tests/test_tools_fuzz.py`). Último item já identificado da série:
+  reconhecimento AD on-prem via LDAP (Fase 24-C).
 
 Itens menores: SQL injection explícita no playbook de demo (via HITL de
 payload).

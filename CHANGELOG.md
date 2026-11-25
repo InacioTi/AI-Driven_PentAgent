@@ -8,6 +8,34 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Fuzzer deterministico de parametros para injecao - `inject_fuzz`
+  (Fase 24-B, 2026-11-25)**: segundo item da resposta ao gap de
+  "exploracao ativa" identificado na autoavaliacao do projeto.
+  - `pentagent/tools/fuzz.py` (novo): ferramenta NATIVA (Python puro, sem
+    binario externo) com corpus embutido para SQLi/XSS/SSTI - sem payload
+    baseado em timing/SLEEP, mantendo o resultado reprodutivel. Deteccao
+    por ASSINATURA: erro de banco conhecido no corpo (SQLi), payload
+    refletido sem escaping (XSS), avaliacao heuristica de template
+    (`{{7*7}}` -> `49`). `inject_fuzz_cli`/`parse_inject_fuzz`.
+  - Aceita `--payload-file` reusando a MESMA infraestrutura de wordlists
+    da Fase 13 (`PENTAGENT_WORDLISTS_DIR`) - compativel com listas de
+    mercado como as pastas `Fuzzing/` do SecLists.
+  - `pentagent/tools/base.py`: `inject_fuzz` registrado em `NATIVE_TOOLS`
+    e despachado em `run_native` (teto de timeout elevado, como
+    `bbot_run`, por envolver multiplas requisicoes).
+  - `pentagent/tools/spec.py`: `ToolSpec` `inject_fuzz` (mesmo padrao dos
+    demais nativos tipados - `header_probe`/`form_probe`/`bbot_run`) com
+    parametros `url`/`param`/`category`/`payload_file`/`max_payloads`.
+  - `pentagent/safety/guard.py`: novo padrao CAUTION `inject_fuzz` -
+    payloads de injecao ativos contra o alvo.
+  - `pentagent/engagements/profiles.py`: `WSTG-INPV-01` (XSS) e
+    `WSTG-INPV-05` (SQLi) do tipo `web` ganharam `inject_fuzz` como
+    ferramenta adicional.
+  - Todo achado e um INDICIO heuristico - passa pelo Verifier como
+    qualquer outro resultado, nunca "confirmado" automaticamente.
+  - 22 testes novos (`tests/test_tools_fuzz.py`). Suite completa (1351
+    testes, antes 1329) + ruff verdes.
+
 - **Scanner de vulnerabilidades conhecidas via templates - `nuclei_run`
   (Fase 24-A, 2026-11-25)**: primeiro item de uma resposta direta ao gap
   identificado na própria autoavaliação do projeto ("o LaboraCorvo tem

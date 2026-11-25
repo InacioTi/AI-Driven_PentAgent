@@ -41,6 +41,7 @@ from pentagent.tools.identity import (
     cloud_aad_tenant_probe_cli, cloud_aad_user_probe_cli,
 )
 from pentagent.tools.recon import bbot_run_cli
+from pentagent.tools.fuzz import inject_fuzz_cli
 from pentagent.tools.browser import browser_cli, browser_login_cli
 from pentagent.tools.burp_mcp import burp_mcp_cli
 from pentagent.tools.iam_lint import cloud_iam_policy_lint_cli
@@ -50,7 +51,7 @@ NATIVE_TOOLS = {"http_probe", "dirfuzz", "http_request", "header_probe",
                 "auth_login", "browser", "browser_login", "bin_hash",
                 "burp_mcp", "cloud_s3_probe", "cloud_azure_blob_probe",
                 "cloud_gcs_probe", "cloud_aad_tenant_probe", "cloud_aad_user_probe",
-                "cloud_iam_policy_lint", "bbot_run"}
+                "cloud_iam_policy_lint", "bbot_run", "inject_fuzz"}
 # ferramentas tipadas resolvidas por ToolSpec (Fase 3)
 TYPED_TOOLS = set(TOOL_SPECS)
 MAX_OUTPUT_CHARS = 100_000
@@ -161,6 +162,8 @@ def run_native(tool: str, args: str, timeout: float = 30) -> ExecResult:
             out = cloud_iam_policy_lint_cli(args, timeout=timeout)
         elif tool == "bbot_run":
             out = bbot_run_cli(args, timeout=timeout)
+        elif tool == "inject_fuzz":
+            out = inject_fuzz_cli(args, timeout=timeout)
         else:
             out = f"[erro] ferramenta nativa desconhecida: {tool}"
         return ExecResult(0, out, time.time() - t0)
@@ -421,7 +424,7 @@ def dispatch(command: str, run_dir: Optional[Path] = None,
         # 60s (adequado para probes rapidos como http_probe/dirfuzz) o
         # deixaria inutil. Ainda respeita o --timeout do operador (nao
         # ultrapassa o que foi pedido), so eleva o TETO MAXIMO permitido.
-        native_cap = 600 if tool == "bbot_run" else 60
+        native_cap = 600 if tool in ("bbot_run", "inject_fuzz") else 60
         return run_native(tool, rest, timeout=min(timeout, native_cap))
     if tool in TYPED_TOOLS and tool not in NATIVE_TOOLS:
         # ferramenta tipada: preferir ARGV (shell=False); senao, comando canonico

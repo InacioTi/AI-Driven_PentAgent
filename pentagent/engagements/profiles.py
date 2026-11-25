@@ -250,12 +250,19 @@ def _web() -> Engagement:
                       "SESS", ("http_request",)),
         ChecklistItem("WSTG-INPV-01", "test",
                       "Cross Site Scripting refletido",
-                      "Testar reflexao de entrada sem sanitizacao.",
-                      "INPV", ("http_request",)),
+                      "Testar reflexao de entrada sem sanitizacao; "
+                      "inject_fuzz (Fase 24-B) automatiza o corpus de "
+                      "payloads XSS com deteccao deterministica por "
+                      "reflexo sem escaping.",
+                      "INPV", ("http_request", "inject_fuzz"),
+                      risk="caution", gate=True),
         ChecklistItem("WSTG-INPV-05", "test",
                       "Injecao de SQL",
-                      "Testar injecao de SQL em parametros de entrada.",
-                      "INPV", ("sqlmap_run",), risk="caution", gate=True),
+                      "Testar injecao de SQL em parametros de entrada; "
+                      "inject_fuzz cobre deteccao rapida por assinatura de "
+                      "erro antes de aprofundar com sqlmap_run.",
+                      "INPV", ("sqlmap_run", "inject_fuzz"),
+                      risk="caution", gate=True),
         ChecklistItem("WSTG-ERRH-01", "test",
                       "Tratamento improprio de erros",
                       "Provocar erros e avaliar vazamento de stack/detalhes.",

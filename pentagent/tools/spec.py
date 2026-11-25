@@ -36,6 +36,7 @@ from pentagent.tools.identity import (
 )
 from pentagent.tools.iam_lint import parse_cloud_iam_policy_lint
 from pentagent.tools.recon import parse_bbot_run
+from pentagent.tools.fuzz import parse_inject_fuzz
 
 
 class ToolValidationError(ValueError):
@@ -295,6 +296,20 @@ def _b_header_probe(p: Dict[str, Any]) -> str:
 
 def _b_form_probe(p: Dict[str, Any]) -> str:
     return f"form_probe {p['url']}"
+
+
+def _b_inject_fuzz(p: Dict[str, Any]) -> str:
+    """Monta 'inject_fuzz <url> [--param N] [--category C1,C2] [--payload-file F]'."""
+    cmd = f"inject_fuzz {p['url']}"
+    if p.get("param"):
+        cmd += f" --param {p['param']}"
+    if p.get("category"):
+        cmd += f" --category {p['category']}"
+    if p.get("payload_file"):
+        cmd += f' --payload-file "{p["payload_file"]}"'
+    if p.get("max_payloads"):
+        cmd += f" --max-payloads {int(p['max_payloads'])}"
+    return cmd
 
 
 def _b_dir_fuzz(p: Dict[str, Any]) -> str:
@@ -992,6 +1007,40 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
         preconditions="URL no escopo",
         postconditions="dict {status, forms, hidden_fields, file_fields}",
     ),
+    # -- Fase 24-B: fuzzer deterministico de injecao (SQLi/XSS/SSTI) ----- #
+    "inject_fuzz": ToolSpec(
+        name="inject_fuzz",
+        summary=("Fuzzer de parametros para injecao (SQLi/XSS/SSTI): testa "
+                 "um corpus de payloads conhecidos e detecta por ASSINATURA "
+                 "(erro de banco, reflexo sem escaping, avaliacao de "
+                 "template) - nunca o LLM decidindo. CAUTION - achado e "
+                 "sempre INDICIO, nunca confirmacao automatica."),
+        risk="caution",
+        noise="loud",
+        params=[
+            ParamSpec("url", "str", pattern=r"^https?://\S+$",
+                      help="URL com query string (ou use 'param' p/ um novo parametro)"),
+            ParamSpec("param", "str", required=False, pattern=r"^[A-Za-z0-9_]+$",
+                      help="parametro especifico a fuzzar (default: todos os da query)"),
+            ParamSpec("category", "str", required=False,
+                      pattern=r"^[a-z,]+$",
+                      help="sqli,xss,ssti,custom (default: sqli,xss,ssti)"),
+            ParamSpec("payload_file", "str", required=False,
+                      pattern=_WORDLIST_PATH_PATTERN,
+                      help="arquivo de payloads (1 por linha) via "
+                           "PENTAGENT_WORDLISTS_DIR ou caminho - ex: listas "
+                           "Fuzzing/ do SecLists"),
+            ParamSpec("max_payloads", "int", required=False,
+                      minimum=1, maximum=500,
+                      help="limite de payloads testados (todas as categorias somadas)"),
+        ],
+        build=_b_inject_fuzz,
+        parse=parse_inject_fuzz,
+        example=('{"tool":"inject_fuzz","params":{"url":"http://ALVO/item?id=1",'
+                 '"category":"sqli,xss"}}'),
+        preconditions="URL no escopo; alvo autorizado a teste intrusivo",
+        postconditions="dict {url, params, categories, payloads_tested, findings:[...], count}",
+    ),
     "dir_fuzz": ToolSpec(
         name="dir_fuzz",
         summary=("Descoberta de diretorios/arquivos web (wordlist embutida, "
@@ -1546,6 +1595,8 @@ TOOL_ALIASES = {
     "http_request": "http_request",
     "header_probe": "header_probe",
     "form_probe": "form_probe",
+    "inject_fuzz": "inject_fuzz",
+    "fuzz": "inject_fuzz",
     "search": "search_exploit",
     "search_exploit": "search_exploit",
     "auth_login": "auth_login",
