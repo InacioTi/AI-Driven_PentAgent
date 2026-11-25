@@ -8,6 +8,8 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Redesign visual do viewer web (Fase 26, 2026-11-25)**: pedido explicito do operador apos aprovar o `--launch-ui` - "deixar a web mais bonito, mais elaborado, pegar as melhores funcionalidades do ARTEX". Reescrito o CSS (`_CSS`) e as paginas HTML em `pentagent/reporting/viewer.py` (`_page`, `render_index`, `render_run`, `render_graph`, `render_launch_form`) com um layout tipo "console de operador": topbar com marca/navegacao, dashboard de indice com tiles de estatisticas (runs, em andamento, achados totais) e cards por run, badges de status com indicador pulsante para runs em andamento (`badge-live`/`badge-done`), pills de severidade coloridas (critical/high/medium/low/info) nos achados, secoes do detalhe de run organizadas em cards. Nao e uma copia do ARTEX (cujo front-end interno nao e documentado/verificavel) - sao funcionalidades de console de operador genuinamente uteis e honestas (status ao vivo, dashboard de severidade, hierarquia visual), implementadas preservando TODOS os textos literais e estrutura de formularios que os testes existentes verificam (`tests/test_viewer_hitl_graph.py`, `tests/test_p2_viewer.py`, `tests/test_viewer_launch.py` - 54/54 passam sem alteracao). Nenhuma logica de seguranca (Guard/Scope, token, fail-closed, redacao de credenciais) foi tocada - mudanca e puramente visual/apresentacao.
+
 - **Lancar um run pela web - `pentagent viewer --launch-ui`
   (Fase 25, 2026-11-25)**: pedido explicito do operador apos validar o
   XBEN real - "melhore a parte web... e que seja possivel rodar o

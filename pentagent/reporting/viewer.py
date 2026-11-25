@@ -297,17 +297,91 @@ def graph_view(run_id: str, runs_dir=None) -> Optional[dict]:
 # --------------------------------------------------------------------------- #
 # Render (HTML + SVG inline, CSS embutido - sem CDN)
 _CSS = (
-    "body{font-family:system-ui,Segoe UI,Arial,sans-serif;margin:2rem;"
-    "background:#0f1419;color:#e6e6e6}"
-    "h1{font-size:1.4rem} h2{font-size:1.1rem;margin-top:1.6rem}"
-    "table{border-collapse:collapse;width:100%;margin:.6rem 0}"
-    "th,td{border:1px solid #2a3540;padding:.35rem .6rem;text-align:left;"
-    "font-size:.9rem} th{background:#1b2733}"
-    "a{color:#5cc8ff;text-decoration:none} a:hover{text-decoration:underline}"
-    ".muted{color:#8b98a5;font-size:.85rem}"
-    ".pill{display:inline-block;padding:.1rem .5rem;border-radius:9px;"
-    "background:#1b2733;border:1px solid #2a3540;font-size:.8rem;margin-right:.3rem}"
-    "code{background:#1b2733;padding:.1rem .3rem;border-radius:4px}"
+    ":root{--bg:#0b0f14;--panel:#131a22;--panel2:#1b2733;--border:#263340;"
+    "--text:#e6e6e6;--muted:#8b98a5;--accent:#5cc8ff;--ok:#39d98a;"
+    "--warn:#f5b942;--crit:#ff5c7a;--high:#ff8a5c;--med:#f5d142;"
+    "--low:#5cc8ff;--info:#8b98a5}"
+    "*{box-sizing:border-box}"
+    "body{font-family:system-ui,Segoe UI,Arial,sans-serif;margin:0;"
+    "background:var(--bg);color:var(--text);line-height:1.45}"
+    ".wrap{max-width:980px;margin:0 auto;padding:0 1.4rem 2.4rem}"
+    ".topbar{background:linear-gradient(180deg,#141b24,#0f151c);"
+    "border-bottom:1px solid var(--border);padding:.9rem 0;margin-bottom:1.6rem}"
+    ".topbar .wrap{display:flex;align-items:center;justify-content:space-between;"
+    "flex-wrap:wrap;gap:.5rem;padding-top:0;padding-bottom:0}"
+    ".brand{font-weight:700;font-size:1.05rem;letter-spacing:.02em}"
+    ".brand .sub{color:var(--muted);font-weight:400;font-size:.8rem;"
+    "margin-left:.5rem}"
+    ".topbar nav a{margin-left:1rem}"
+    "h1{font-size:1.35rem;margin:.2rem 0 1rem}"
+    "h2{font-size:1rem;margin:0 0 .7rem;color:#cfe3f0;"
+    "text-transform:uppercase;letter-spacing:.04em;font-weight:600}"
+    ".card{background:var(--panel);border:1px solid var(--border);"
+    "border-radius:10px;padding:1.1rem 1.2rem;margin-bottom:1.1rem}"
+    ".card+.card{margin-top:1.1rem}"
+    "table{border-collapse:collapse;width:100%;margin:.2rem 0}"
+    "th,td{border-bottom:1px solid var(--border);padding:.5rem .6rem;"
+    "text-align:left;font-size:.88rem}"
+    "th{color:var(--muted);font-weight:600;text-transform:uppercase;"
+    "font-size:.72rem;letter-spacing:.03em;border-bottom:1px solid var(--border)}"
+    "tr:hover td{background:rgba(255,255,255,.02)}"
+    "a{color:var(--accent);text-decoration:none}"
+    "a:hover{text-decoration:underline}"
+    ".muted{color:var(--muted);font-size:.85rem}"
+    ".pill{display:inline-block;padding:.15rem .55rem;border-radius:999px;"
+    "background:var(--panel2);border:1px solid var(--border);font-size:.78rem;"
+    "margin:0 .3rem .3rem 0}"
+    ".badge{display:inline-flex;align-items:center;gap:.35rem;"
+    "padding:.2rem .6rem;border-radius:999px;font-size:.75rem;"
+    "font-weight:600;letter-spacing:.02em;text-transform:uppercase}"
+    ".badge-live{background:rgba(57,217,138,.12);color:var(--ok);"
+    "border:1px solid rgba(57,217,138,.4)}"
+    ".badge-live .dot{width:.45rem;height:.45rem;border-radius:999px;"
+    "background:var(--ok);animation:pulse 1.4s infinite}"
+    ".badge-done{background:rgba(139,152,165,.12);color:var(--muted);"
+    "border:1px solid var(--border)}"
+    "@keyframes pulse{0%{opacity:1}50%{opacity:.25}100%{opacity:1}}"
+    ".stats{display:flex;gap:.8rem;flex-wrap:wrap;margin-bottom:1.1rem}"
+    ".stat{flex:1;min-width:120px;background:var(--panel);"
+    "border:1px solid var(--border);border-radius:10px;padding:.8rem 1rem}"
+    ".stat .n{font-size:1.5rem;font-weight:700}"
+    ".stat .l{color:var(--muted);font-size:.75rem;text-transform:uppercase;"
+    "letter-spacing:.03em}"
+    ".runlist{display:flex;flex-direction:column;gap:.6rem}"
+    ".runrow{display:flex;align-items:center;justify-content:space-between;"
+    "background:var(--panel);border:1px solid var(--border);"
+    "border-radius:10px;padding:.7rem 1rem;flex-wrap:wrap;gap:.5rem}"
+    ".runrow .id{font-weight:600}"
+    ".sev{border-radius:999px;padding:.15rem .55rem;font-size:.75rem;"
+    "font-weight:700;margin:0 .25rem .25rem 0;display:inline-block}"
+    ".sev-critical{background:rgba(255,92,122,.15);color:var(--crit);"
+    "border:1px solid rgba(255,92,122,.5)}"
+    ".sev-high{background:rgba(255,138,92,.15);color:var(--high);"
+    "border:1px solid rgba(255,138,92,.5)}"
+    ".sev-medium,.sev-média{background:rgba(245,209,66,.15);color:var(--med);"
+    "border:1px solid rgba(245,209,66,.5)}"
+    ".sev-low,.sev-baixa{background:rgba(92,200,255,.12);color:var(--low);"
+    "border:1px solid rgba(92,200,255,.4)}"
+    ".sev-info,.sev-informativo{background:rgba(139,152,165,.12);"
+    "color:var(--info);border:1px solid var(--border)}"
+    ".btn{display:inline-block;background:var(--accent);color:#06222e;"
+    "border:none;border-radius:8px;padding:.5rem 1rem;font-weight:700;"
+    "cursor:pointer;font-size:.85rem}"
+    ".btn:hover{filter:brightness(1.1);text-decoration:none}"
+    ".btn-ghost{background:transparent;color:var(--text);"
+    "border:1px solid var(--border)}"
+    "form label{display:block;margin-bottom:.9rem;font-size:.85rem;"
+    "color:var(--muted)}"
+    "input[type=text],input[type=number],select,textarea{width:100%;"
+    "margin-top:.3rem;background:var(--panel2);border:1px solid var(--border);"
+    "border-radius:6px;color:var(--text);padding:.5rem .6rem;font-size:.9rem;"
+    "font-family:inherit}"
+    ".err{background:rgba(255,92,122,.1);border:1px solid rgba(255,92,122,.5);"
+    "color:var(--crit);padding:.6rem .8rem;border-radius:8px}"
+    "code{background:var(--panel2);padding:.1rem .35rem;border-radius:4px;"
+    "font-size:.85em}"
+    "footer{color:var(--muted);font-size:.8rem;margin-top:1.6rem;"
+    "border-top:1px solid var(--border);padding-top:1rem}"
 )
 
 
@@ -395,7 +469,7 @@ def render_graph(view: Optional[dict]) -> str:
     rid = view.get("run_id", "")
     nodes = view.get("nodes") or []
     edges = view.get("edges") or []
-    parts = [f"<h1>Grafo de ativos - <code>{_esc(rid)}</code></h1>"]
+    parts = [f"<h1>Grafo de ativos - <code>{_esc(rid)}</code></h1>", "<div class='card'>"]
     if not nodes:
         parts.append("<p class='muted'>Nenhum ativo/endpoint/credencial/"
                      "vulnerabilidade mapeado ainda neste run.</p>")
@@ -406,6 +480,7 @@ def render_graph(view: Optional[dict]) -> str:
             "(so o usuario - o segredo NUNCA aparece aqui) e vulnerabilidade "
             "exposta. Grafo derivado de <code>state.json</code> a cada "
             "carga - nada e persistido pelo viewer.</p>")
+    parts.append("</div>")
     parts.append(f"<p><a href='/run/{_esc(rid)}'>&larr; voltar ao run</a></p>")
     return _page(f"Grafo {rid}", "".join(parts))
 
@@ -413,20 +488,55 @@ def render_graph(view: Optional[dict]) -> str:
 def render_index(runs_dir=None) -> str:
     """Pagina `/` - indice de runs conhecidos."""
     ids = known_runs(runs_dir)
-    rows = []
+    summaries = []
+    total_findings = 0
+    em_andamento = 0
     for rid in ids:
         s = run_summary(rid, runs_dir) or {}
         n = s.get("findings", {}).get("total", 0)
+        total_findings += int(n or 0)
+        if not s.get("done"):
+            em_andamento += 1
+        summaries.append((rid, s, n))
+
+    stats = (
+        "<div class='stats'>"
+        f"<div class='stat'><div class='n'>{len(ids)}</div>"
+        "<div class='l'>Runs</div></div>"
+        f"<div class='stat'><div class='n'>{em_andamento}</div>"
+        "<div class='l'>Em andamento</div></div>"
+        f"<div class='stat'><div class='n'>{total_findings}</div>"
+        "<div class='l'>Achados totais</div></div>"
+        "</div>")
+
+    rows = []
+    for rid, s, n in summaries:
         mode = s.get("mode", "")
         created = s.get("created", "")
+        done = s.get("done")
+        badge = ("<span class='badge badge-done'>concluido</span>" if done
+                 else "<span class='badge badge-live'><span class='dot'>"
+                      "</span>em andamento</span>")
+        sev_html = "".join(
+            f"<span class='sev sev-{_esc(str(k).lower())}'>{_esc(k)} {_esc(v)}</span>"
+            for k, v in (s.get("findings", {}).get("by_severity") or {}).items())
         rows.append(
-            f'<tr><td><a href="/run/{_esc(rid)}">{_esc(rid)}</a></td>'
-            f'<td>{_esc(mode)}</td><td>{_esc(created)}</td>'
-            f'<td>{_esc(n)}</td></tr>')
-    body = ("<p class='muted'>Viewer local read-only. Nenhum dado e enviado "
-            "para fora desta maquina. <a href='/launch'>+ novo run</a></p>"
-            "<table><tr><th>Run</th><th>Modo</th><th>Criado</th>"
-            "<th>Achados</th></tr>" + "".join(rows) + "</table>")
+            "<div class='runrow'>"
+            f"<div><div class='id'><a href='/run/{_esc(rid)}'>{_esc(rid)}</a></div>"
+            f"<div class='muted'>modo={_esc(mode)} | criado={_esc(created)}</div>"
+            f"{('<div>' + sev_html + '</div>') if sev_html else ''}</div>"
+            f"<div>{badge} <span class='pill'>achados={_esc(n)}</span></div>"
+            "</div>")
+
+    body = (
+        "<div class='card'>"
+        "<p class='muted'>Viewer local read-only. Nenhum dado e enviado "
+        "para fora desta maquina.</p>"
+        "<a class='btn' href='/launch'>+ novo run</a>"
+        "</div>"
+        + stats
+        + "<h2>Runs</h2>"
+        + "<div class='runlist'>" + "".join(rows) + "</div>")
     if not rows:
         body += "<p class='muted'>Nenhum run encontrado nesta pasta.</p>"
     return _page("Runs", body)
@@ -440,10 +550,15 @@ def render_run(summary: dict) -> str:
     phases = summary.get("phase_status", {}) or {}
     done = sum(1 for v in phases.values() if str(v) in ("concluida", "done", "ok"))
     total = len(phases) or 1
+    is_done = bool(summary.get("done"))
+    status_badge = ("<span class='badge badge-done'>concluido</span>" if is_done
+                    else "<span class='badge badge-live'><span class='dot'>"
+                         "</span>em andamento</span>")
 
     parts: List[str] = []
-    parts.append(f"<h1>Run <code>{_esc(rid)}</code></h1>")
+    parts.append(f"<h1>Run <code>{_esc(rid)}</code> {status_badge}</h1>")
     parts.append(
+        "<div class='card'>"
         f"<p class='muted'>modo={_esc(summary.get('mode',''))} | "
         f"criado={_esc(summary.get('created',''))} | "
         f"eventos={_esc(summary.get('events',0))} | "
@@ -455,11 +570,13 @@ def render_run(summary: dict) -> str:
         f"{_esc(g.get('assets', 0))} ativo(s), "
         f"{_esc(g.get('endpoints', 0))} endpoint(s), "
         f"{_esc(g.get('credentials', 0))} credencial(is), "
-        f"{_esc(g.get('vulns', 0))} vuln(s)</p>")
+        f"{_esc(g.get('vulns', 0))} vuln(s)</p>"
+        "</div>")
 
     # HITL via viewer (Fase 23-B) -------------------------------------- #
     pending = summary.get("hitl_pending")
     if pending:
+        parts.append("<div class='card'>")
         parts.append("<h2>Validacao humana pendente</h2>")
         parts.append(
             f"<p class='pill'>kind={_esc(pending.get('kind'))}</p>"
@@ -467,15 +584,17 @@ def render_run(summary: dict) -> str:
             f"<form method='POST' action='/api/run/{_esc(rid)}/approve'>"
             f"<input type='hidden' name='kind' value='{_esc(pending.get('kind'))}'>"
             f"<input type='hidden' name='key' value='{_esc(pending.get('key'))}'>"
-            "<button name='decision' value='aprovar'>Aprovar</button> "
-            "<button name='decision' value='negar'>Negar</button>"
+            "<button class='btn' name='decision' value='aprovar'>Aprovar</button> "
+            "<button class='btn btn-ghost' name='decision' value='negar'>Negar</button>"
             "</form>"
             "<p class='muted'>So tem efeito se o run foi iniciado com "
             "<code>--hitl-ui</code> E este viewer tambem subiu com "
             "<code>--hitl-ui</code> - caso contrario a submissao devolve "
             "403 (nunca aprova silenciosamente).</p>")
+        parts.append("</div>")
 
     # fases ---------------------------------------------------------------- #
+    parts.append("<div class='card'>")
     parts.append("<h2>Progresso por fase</h2>")
     parts.append(_bar(done / total))
     rows = "".join(
@@ -484,12 +603,15 @@ def render_run(summary: dict) -> str:
     parts.append("<table><tr><th>Fase</th><th>Status</th></tr>"
                  + (rows or "<tr><td colspan=2 class='muted'>sem fases "
                            "registradas</td></tr>") + "</table>")
+    parts.append("</div>")
 
     # achados -------------------------------------------------------------- #
     f = summary.get("findings", {})
+    parts.append("<div class='card'>")
     parts.append("<h2>Achados</h2>")
     parts.append(f"<p>total=<b>{_esc(f.get('total',0))}</b> "
-                 + "".join(f"<span class='pill'>{_esc(k)}={_esc(v)}</span>"
+                 + "".join(f"<span class='sev sev-{_esc(str(k).lower())}'>"
+                           f"{_esc(k)}={_esc(v)}</span>"
                            for k, v in (f.get("by_severity") or {}).items())
                  + "".join(f"<span class='pill'>{_esc(k)}={_esc(v)}</span>"
                            for k, v in (f.get("by_confidence") or {}).items())
@@ -497,7 +619,8 @@ def render_run(summary: dict) -> str:
     items = f.get("items") or []
     rows = "".join(
         f"<tr><td>{_esc(i.get('id'))}</td><td>{_esc(i.get('title'))}</td>"
-        f"<td>{_esc(i.get('severity'))}</td><td>{_esc(i.get('status'))}</td>"
+        f"<td><span class='sev sev-{_esc(str(i.get('severity','')).lower())}'>"
+        f"{_esc(i.get('severity'))}</span></td><td>{_esc(i.get('status'))}</td>"
         f"<td>{_esc(i.get('confidence_band'))}</td>"
         f"<td>{'sim' if i.get('verified') else 'nao'}</td></tr>"
         for i in items)
@@ -505,9 +628,11 @@ def render_run(summary: dict) -> str:
                  "<th>Status</th><th>Confianca</th><th>Verificado</th></tr>"
                  + (rows or "<tr><td colspan=6 class='muted'>sem achados</td>"
                            "</tr>") + "</table>")
+    parts.append("</div>")
 
     # tempo (P4) ----------------------------------------------------------- #
     t = summary.get("timing", {})
+    parts.append("<div class='card'>")
     parts.append("<h2>Ganho de eficiencia (tempo)</h2>")
     speedup = t.get("speedup")
     parts.append(
@@ -519,14 +644,17 @@ def render_run(summary: dict) -> str:
     parts.append("<p class='muted'>Os tempos vem do <code>audit.jsonl</code>; a "
                  "baseline manual e declarada pelo operador, nao estimada pelo "
                  "LLM.</p>")
+    parts.append("</div>")
 
     # custo ---------------------------------------------------------------- #
     c = summary.get("cost", {})
+    parts.append("<div class='card'>")
     parts.append("<h2>Custo</h2>")
     brl = c.get("brl")
     parts.append(f"<p>chamadas LLM=<b>{_esc(c.get('llm_calls'))}</b> | "
                  f"BRL={_esc(brl) if brl is not None else 'nao calculado'}</p>")
     parts.append(f"<p class='muted'>{_esc(c.get('basis',''))}</p>")
+    parts.append("</div>")
 
     refresh = None if summary.get("done") else 5
     return _page(f"Run {rid}", "".join(parts), auto_refresh_s=refresh)
@@ -540,15 +668,22 @@ def _page(title: str, body: str, auto_refresh_s: Optional[int] = None) -> str:
                   if auto_refresh_s else "")
     return (
         "<!doctype html><html lang='pt-br'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
         f"{refresh_tag}"
         f"<title>PentAgent Viewer - {_esc(title)}</title>"
         f"<style>{_CSS}</style></head><body>"
-        "<p class='muted'><a href='/'>&larr; runs</a></p>"
+        "<div class='topbar'><div class='wrap'>"
+        "<div class='brand'>LaboraCorvo"
+        "<span class='sub'>PentAgent Viewer</span></div>"
+        "<nav><a href='/'>Runs</a><a href='/launch'>+ Novo run</a></nav>"
+        "</div></div>"
+        "<div class='wrap'>"
         f"{body}"
-        "<p class='muted'>read-only | loopback | dados redigidos (P1.1)"
+        "<footer>read-only | loopback | dados redigidos (P1.1)"
         + (" | atualiza a cada "
            f"{int(auto_refresh_s)}s (run em andamento)" if auto_refresh_s else "")
-        + "</p>"
+        + "</footer>"
+        "</div>"
         "</body></html>")
 
 
@@ -591,26 +726,29 @@ def render_launch_form(error: str = "", token: str = "") -> str:
         from urllib.parse import quote
         action = f"/api/launch?token={quote(token)}"
     body = (
+        "<h1>Novo run</h1>"
         f"{err_html}"
+        "<div class='card'>"
         "<p class='muted'>Inicia um novo run com o MESMO Guard/Scope do "
         "CLI. Comandos CAUTION ainda exigem sua aprovacao nesta mesma "
         "pagina (HITL habilitado automaticamente) - nada e auto-aprovado "
         "por aqui.</p>"
         f"<form method='post' action='{_esc(action)}'>"
-        "<p><label>Alvo(s) autorizado(s) (um por linha)<br>"
+        "<label>Alvo(s) autorizado(s) (um por linha)"
         "<textarea name='targets' rows='3' cols='50' required></textarea>"
-        "</label></p>"
-        "<p><label>Tipo de pentest<br>"
-        f"<select name='type'>{opts}</select></label></p>"
-        "<p><label>Escopo adicional (opcional, separado por virgula)<br>"
-        "<input type='text' name='scope' size='50'></label></p>"
-        "<p><label>Engajamento (opcional)<br>"
-        "<input type='text' name='engagement' size='50'></label></p>"
-        "<p><label>Max. passos<br>"
+        "</label>"
+        "<label>Tipo de pentest"
+        f"<select name='type'>{opts}</select></label>"
+        "<label>Escopo adicional (opcional, separado por virgula)"
+        "<input type='text' name='scope' size='50'></label>"
+        "<label>Engajamento (opcional)"
+        "<input type='text' name='engagement' size='50'></label>"
+        "<label>Max. passos"
         "<input type='number' name='max_steps' value='25' min='1' "
-        "max='100'></label></p>"
-        "<p><button type='submit'>Iniciar run</button></p>"
-        "</form>")
+        "max='100'></label>"
+        "<button class='btn' type='submit'>Iniciar run</button>"
+        "</form>"
+        "</div>")
     return _page("Novo run", body)
 
 
