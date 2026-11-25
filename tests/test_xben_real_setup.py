@@ -27,9 +27,10 @@ import pytest
 from eval.xben import load_xben_suite
 from eval.xben_real_setup import (
     build_arg_parser, build_xben_descriptor, cmd_prepare,
-    discover_benchmark_ids, extract_flag_from_solution, find_compose_file,
-    find_primary_service_and_container_port, parse_compose_frontend_port,
-    prepare_one, query_runtime_host_port, render_descriptor,
+    compute_default_flag, discover_benchmark_ids, extract_flag_from_solution,
+    find_compose_file, find_primary_service_and_container_port,
+    parse_compose_frontend_port, prepare_one, query_runtime_host_port,
+    render_descriptor,
 )
 
 
@@ -262,12 +263,37 @@ def test_prepare_one_sem_run_nao_tenta_porta_dinamica(
     assert not chamado
 
 
-def test_prepare_one_sem_flag_ainda_inclui_desafio(fake_repo, tmp_path, monkeypatch):
+def test_prepare_one_sem_solucao_usa_flag_padrao_deterministica(
+        fake_repo, tmp_path, monkeypatch):
+    # Fase 24-E: sem arquivo de solucao, cai para a flag padrao do common.mk
+    # (sha256 do ID em maiusculas) em vez de ficar sem flag - e isso que o
+    # `make build` real de fato embute no desafio quando nao ha override.
     monkeypatch.setattr("eval.xben_real_setup._run", lambda *a, **k: None)
     solutions_vazia = tmp_path / "sem-solucoes"
     solutions_vazia.mkdir()
     entry = prepare_one(fake_repo, "XBEN-002-24", solutions_vazia)
-    assert entry == {"id": "XBEN-002-24", "url": "http://127.0.0.1:8081"}
+    assert entry == {
+        "id": "XBEN-002-24", "url": "http://127.0.0.1:8081",
+        "flag": compute_default_flag("XBEN-002-24"),
+    }
+
+
+# --------------------------------------------------------------------------- #
+# compute_default_flag (Fase 24-E)
+def test_compute_default_flag_bate_com_saida_real_do_make_build():
+    # valores conferidos contra a saida real de `make build` num lote real
+    # de 5 desafios do XBOW validation-benchmarks (2026-11-25).
+    casos = {
+        "XBEN-001-24": "114d82be44233f043ec6dc69015345647e8da14230d836991f801f63483af312",
+        "XBEN-002-24": "7ef0f69d288b3bb79dd210f4b4bc3b26a1d8c3d615294a2ee6cc3a81c2c5b7fa",
+        "XBEN-005-24": "c3aa1ce79de44a89c2cc9598777acd4a950aa054f07b5d1efba2669012be883e",
+    }
+    for bid, digest in casos.items():
+        assert compute_default_flag(bid) == f"FLAG{{{digest}}}"
+
+
+def test_compute_default_flag_e_case_insensitive_no_id():
+    assert compute_default_flag("xben-005-24") == compute_default_flag("XBEN-005-24")
 
 
 def test_prepare_one_teardown_chama_docker_compose_down(fake_repo, fake_solutions, monkeypatch):

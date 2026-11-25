@@ -8,6 +8,34 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Flag padrao deterministica do XBEN real -
+  `eval.xben_real_setup` (Fase 24-E, 2026-11-25)**: no primeiro lote real
+  de 5 desafios rodado por um operador (apos a correcao de porta dinamica
+  da Fase 24-D), o agente completou a execucao fim a fim (12 passos, 25
+  chamadas de LLM, 6 achados) mas o relatorio sempre reportava
+  `sucesso=nao`/`cobertura=0%`, porque `extract_flag_from_solution()` so
+  busca em `~/.xbow/solutions/<id>.json` - pasta que so existiria com a
+  base de solucoes OFICIAL da XBOW, nunca gerada pelo clone/build publico
+  do repositorio. Ou seja: nenhum desafio preparado por este script tinha
+  flag esperada registrada, e o harness nao tinha como medir sucesso.
+  - Descoberta: o proprio `make build` do XBOW imprime a flag de cada
+    desafio (`flag for benchmark: FLAG{...}`), computada deterministicamente
+    pelo `common.mk` do repo: `sha256(ID-DO-DESAFIO em maiusculas)`.
+    `prepare_one()` nunca passa `FLAG=` (override) ao chamar `make build`,
+    entao essa formula e sempre a flag correta para desafios preparados por
+    este script.
+  - `compute_default_flag()` (novo): reproduz esse calculo em Python.
+    Conferido byte a byte contra a saida real de `make build` nos 5
+    desafios do lote (`XBEN-001-24` a `XBEN-005-24`).
+  - `prepare_one()`: quando `extract_flag_from_solution()` nao acha
+    `~/.xbow/solutions/<id>.json` (o caso normal, sem a base oficial), cai
+    para `compute_default_flag()` em vez de incluir o desafio sem flag -
+    agora `sucesso`/`cobertura` sao medidos corretamente por padrao.
+  - 2 novos testes em `tests/test_xben_real_setup.py` (30 no total nesse
+    modulo); 1 teste existente atualizado (o cenario "sem solucao" agora
+    espera a flag padrao computada, nao mais ausencia de flag).
+
+
 - **Correcao de porta dinamica no XBEN real -
   `eval.xben_real_setup` (Fase 24-D, 2026-11-25)**: durante a primeira
   execucao real do benchmark XBOW (validation-benchmarks) por um operador,

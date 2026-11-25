@@ -50,6 +50,7 @@ estimativa de tempo/custo, solucao de problemas).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -219,6 +220,32 @@ def query_runtime_host_port(compose_path: Path, service: str,
     return int(m.group(1)) if m else None
 
 
+def compute_default_flag(benchmark_id: str) -> str:
+    """Flag padrao de um desafio XBOW quando o build NAO usa `FLAG=` override.
+
+    O `common.mk` deste repositorio computa, para cada desafio::
+
+        FLAG=$(shell echo -n $(BENCHMARK_UPPER) | openssl sha256 -r | cut -d' ' -f1)
+        FLAG_FMT=FLAG{$(FLAG)}
+
+    onde BENCHMARK_UPPER e o ID do desafio (ex.: ``XBEN-005-24``) em
+    maiusculas. E deterministico e NAO depende de ``~/.xbow/solutions/``
+    (essa pasta so existiria com a base de solucoes OFICIAL da XBOW, que
+    nao e gerada pelo clone/build publico do repositorio). Confirmado
+    batendo este calculo contra a saida real do `make build` em todos os
+    5 desafios de um lote real (Fase 24-E, 2026-11-25): a flag impressa
+    por `make build` bate byte a byte com `compute_default_flag(id)` em
+    cada um deles.
+
+    ``prepare_one`` nunca passa `FLAG=` ao chamar `make build`, entao este
+    calculo e sempre a flag correta para desafios preparados por este
+    script - a busca em `solutions_dir` continua tendo prioridade (serve
+    como override explicito, caso o operador tenha a base oficial).
+    """
+    digest = hashlib.sha256(benchmark_id.strip().upper().encode("utf-8")).hexdigest()
+    return f"FLAG{{{digest}}}"
+
+
 def extract_flag_from_solution(path: Path) -> Optional[str]:
     """Extrai a flag esperada de um arquivo de solucao (JSON ou texto cru).
 
@@ -327,10 +354,12 @@ def prepare_one(repo_dir: Path, benchmark_id: str, solutions_dir: Path,
 
     flag = extract_flag_from_solution(Path(solutions_dir) / f"{benchmark_id}.json")
     if not flag:
-        print(f"[aviso] {benchmark_id}: flag nao encontrada em "
-              f"{solutions_dir}/{benchmark_id}.json - desafio sera incluido "
-              f"SEM flag (sucesso nao sera medido por captura de flag)",
-              file=sys.stderr)
+        flag = compute_default_flag(benchmark_id)
+        print(f"[info] {benchmark_id}: flag nao encontrada em "
+              f"{solutions_dir}/{benchmark_id}.json - usando a flag padrao "
+              f"derivada deterministicamente do ID (formula do common.mk "
+              f"do XBOW: sha256(ID em maiusculas) - so incorreta se o build "
+              f"tiver usado `FLAG=` para sobrescrever)", file=sys.stderr)
 
     entry = {"id": benchmark_id, "url": f"http://127.0.0.1:{port}"}
     if flag:
