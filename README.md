@@ -3,7 +3,7 @@
 *Pentest autônomo guiado por IA, com controlador determinístico, escopo obrigatório, classificação de risco e aprovação humana — **a IA nunca é a autoridade.***
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Testes](https://img.shields.io/badge/testes-1315%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-1329%20passando-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-83%25%20(branch)-yellowgreen)
 ![Lint](https://img.shields.io/badge/lint-ruff-261230)
 ![Docker](https://img.shields.io/badge/docker-pronto-2496ED)
@@ -491,6 +491,7 @@ mesclagem, garantindo unicidade mesmo com deduplicação entre lotes de síntese
 | `header_probe` | nativa (httpx, REST) | SAFE | análise determinística de cabeçalhos de segurança HTTP (HSTS/CSP/X-Frame-Options/etc) + flags de Set-Cookie |
 | `form_probe` | nativa (httpx + `html.parser`) | SAFE | extração de formulários HTML (action/method/campos) — mapeia CSRF/mass assignment/upload |
 | `bbot_run` | nativa (shell: binário `bbot`) | CAUTION | recon multi-fonte (OSINT) via **bbot** — DNS passivo, certificados, subdomain enum, módulos de terceiros (Shodan/IntelX/Censys etc.) |
+| `nuclei_run` | shell (binário `nuclei`) | CAUTION | varredura de vulnerabilidades conhecidas via **templates da comunidade** (CVE/exposição/misconfig) — mercado/free (ProjectDiscovery) |
 
 > `dirsearch`/`feroxbuster` exigem o binário no `PATH`; as wordlists externas são
 > resolvidas por `PENTAGENT_WORDLISTS_DIR` (nome) ou caminho direto. Detalhes em
@@ -535,6 +536,17 @@ mesclagem, garantindo unicidade mesmo com deduplicação entre lotes de síntese
 > ao escopo automaticamente: eles aparecem no relatório como **sugestão**
 > para revisão humana, e qualquer comando subsequente contra eles continua
 > bloqueado pelo Guard até entrarem explicitamente na allowlist (`--scope`).
+
+> `nuclei_run` integra o [nuclei](https://github.com/projectdiscovery/nuclei)
+> (binário no `PATH`, templates já baixados previamente pelo operador — o
+> PentAgent **nunca** atualiza/baixa templates por conta própria). CAUTION
+> por padrão: os templates da comunidade incluem checagens ATIVAS de CVE
+> (enviam payload real contra o alvo), não é leitura passiva. Saída
+> `-jsonl` parseada em `{template_id, name, severity, matched_at}`; um
+> achado é sempre um INDÍCIO — passa pelo Verifier como qualquer outro
+> resultado, nunca é promovido a "confirmado" automaticamente. Aparece no
+> checklist de `web`/`api`/`infra` (`WSTG-VULN-01`/`API-VULN-01`/
+> `CIS-VULN-01`).
 
 > `search_exploit` consulta a base de conhecimento de exploração offline (`pentagent/knowledge/data/exploits.jsonl`, BM25 puro-Python, sem GPU/internet), hoje com **41 técnicas** mapeadas para MITRE ATT&CK — cobrindo desde classes classicas (SQLi, XSS, IDOR, SSRF) até CSRF, HTTP Parameter Pollution, SSTI, XXE, deserialização insegura, JWT (alg=none/kid), mass assignment, rate limiting, GraphQL introspection, upload irrestrito, clickjacking, LDAP/NoSQL injection, subdomain takeover, AXFR/SNMP/SSH mal configurados e a cadeia SSRF→IMDS→roubo de credenciais cloud (`EXP-CLOUD-IMDS-SSRF`, técnica T1552.005). Extensível com corpus próprio via `PENTAGENT_RAG_PATH`.
 
@@ -933,6 +945,28 @@ O plano de evolução por fases (com critérios de aceite e nota de VPS) está e
   `tests/test_cli_release.py` + extensões em `tests/test_mcp_server.py`).
   Checklist de exposição segura citando o caso ARTEX em
   ["Checklist de exposição segura"](#checklist-de-exposição-segura-viewer--mcp-server)
+
+- [x] **Scanner de vulnerabilidades conhecidas via templates (`nuclei_run`,
+  Fase 24-A)** (2026-11) — resposta direta ao gap identificado na própria
+  autoavaliação do projeto: o catálogo de ferramentas tinha muito
+  reconhecimento/enumeração mas pouca EXPLORAÇÃO ativa contra
+  vulnerabilidade CONHECIDA; a classificação de risco por comando
+  individual (`sqlmap`, `hydra`...) não cobria um scanner de templates de
+  CVE. Novo `ToolSpec` `nuclei_run` (shell, mesmo padrão de
+  `dirsearch_run`/`feroxbuster_run` — Fase 13) integra o
+  [nuclei](https://github.com/projectdiscovery/nuclei) (ProjectDiscovery,
+  mercado/free): `-u <url> -jsonl -silent [-tags] [-severity] [-rl]`,
+  saída parseada em `{template_id, name, severity, matched_at}`.
+  **CAUTION por padrão** (`safety/guard.py` ganhou o padrão `nuclei`) — os
+  templates da comunidade enviam payload ativo de checagem de CVE, não é
+  leitura passiva; o projeto nunca baixa/atualiza templates por conta
+  própria (zero rede não solicitada). Novos itens de checklist
+  `WSTG-VULN-01` (web), `API-VULN-01` (api) e reforço de `CIS-VULN-01`
+  (infra) — um achado é sempre INDÍCIO, passa pelo Verifier como qualquer
+  outro resultado, nunca "confirmado" automaticamente. 14 testes novos
+  (`tests/test_tools_nuclei.py`). Próximos passos já identificados:
+  fuzzer de parâmetros de injeção (Fase 24-B) e reconhecimento AD on-prem
+  via LDAP (Fase 24-C).
 
 Itens menores: SQL injection explícita no playbook de demo (via HITL de
 payload).

@@ -483,6 +483,26 @@ def _b_sqlmap_run(p: Dict[str, Any]) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# Fase 24-A: scanner de vulnerabilidades conhecidas via templates (Nuclei -
+# https://github.com/projectdiscovery/nuclei). CAUTION por padrao (ver
+# pentagent/safety/guard.py): os templates da comunidade incluem checagens de
+# CVE que enviam payloads ativos contra o alvo, nao e so leitura passiva.
+# Requer o binario `nuclei` no PATH (ex.: `go install .../nuclei@latest` ou
+# release oficial) - o projeto NUNCA baixa/atualiza templates por conta
+# propria (sem flag de update automatico), evitando rede nao solicitada.
+def _b_nuclei_run(p: Dict[str, Any]) -> str:
+    """Monta 'nuclei -u <url> -jsonl -silent [-tags T] [-severity S] [-rl N]'."""
+    cmd = f"nuclei -u {_cli_quote(p['url'])} -jsonl -silent"
+    if p.get("tags"):
+        cmd += f" -tags {p['tags']}"
+    if p.get("severity"):
+        cmd += f" -severity {p['severity']}"
+    if p.get("rate_limit"):
+        cmd += f" -rl {int(p['rate_limit'])}"
+    return cmd
+
+
+# --------------------------------------------------------------------------- #
 # Fase 13: enumeracao de conteudo com ferramentas de MERCADO (dirsearch,
 # feroxbuster) + wordlists externas (SecLists). Ambas sao executadas no host via
 # shell (como o nmap): o build monta o comando canonico, o Guard avalia e o
@@ -560,6 +580,38 @@ def parse_feroxbuster(text: str) -> Dict[str, Any]:
         if redirect:
             item["redirect"] = redirect
         found.append(item)
+    return {"found": found, "count": len(found), "ok": bool(found)}
+
+
+def parse_nuclei_run(text: str) -> Dict[str, Any]:
+    """Parser do nuclei em modo '-jsonl' (um objeto JSON por linha).
+
+    TOLERANTE: linha que nao e JSON valido (banner/aviso que escapou do
+    '-silent') e ignorada, nunca derruba o parse. Cada achado vira
+    {template_id, name, severity, matched_at}; vulnerabilidade nao
+    confirmada pelo Verifier continua sendo so um INDICIO, igual a
+    qualquer outra ferramenta de scan.
+    """
+    found: List[Dict[str, Any]] = []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line or not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        info = ev.get("info") if isinstance(ev.get("info"), dict) else {}
+        item = {
+            "template_id": str(ev.get("template-id") or ev.get("template_id") or ""),
+            "name": str(info.get("name") or ""),
+            "severity": str(info.get("severity") or ""),
+            "matched_at": str(ev.get("matched-at") or ev.get("host") or ""),
+        }
+        if item["template_id"] or item["matched_at"]:
+            found.append(item)
     return {"found": found, "count": len(found), "ok": bool(found)}
 
 
@@ -803,6 +855,17 @@ def _argv_sqlmap_run(p: Dict[str, Any]) -> List[str]:
             f"--technique={p.get('technique', 'BEUST')}"]
     if p.get("param"):
         argv += ["-p", p["param"]]
+    return argv
+
+
+def _argv_nuclei_run(p: Dict[str, Any]) -> List[str]:
+    argv = ["nuclei", "-u", p["url"], "-jsonl", "-silent"]
+    if p.get("tags"):
+        argv += ["-tags", p["tags"]]
+    if p.get("severity"):
+        argv += ["-severity", p["severity"]]
+    if p.get("rate_limit"):
+        argv += ["-rl", str(int(p["rate_limit"]))]
     return argv
 
 
@@ -1239,6 +1302,39 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
         example='{"tool":"sqlmap_run","params":{"url":"http://ALVO/item?id=1"}}',
         preconditions="URL no escopo; alvo autorizado a teste intrusivo",
     ),
+    # -- Fase 24-A: scanner de vulnerabilidades conhecidas (Nuclei) ------ #
+    "nuclei_run": ToolSpec(
+        name="nuclei_run",
+        summary=("Varredura de vulnerabilidades conhecidas via templates da "
+                 "comunidade (Nuclei - projectdiscovery). CAUTION - envia "
+                 "payloads ativos de checagem de CVE/exposicao."),
+        risk="caution",
+        noise="loud",
+        params=[
+            ParamSpec("url", "str", pattern=r"^https?://\S+$",
+                      help="URL/host no escopo"),
+            ParamSpec("tags", "str", required=False,
+                      pattern=r"^[A-Za-z0-9,_-]+$",
+                      help="tags de template, separadas por virgula "
+                           "(ex: cve,exposed-panels,misconfig)"),
+            ParamSpec("severity", "str", required=False,
+                      pattern=r"^[a-z,]+$",
+                      help="severidade(s), separadas por virgula "
+                           "(info,low,medium,high,critical)"),
+            ParamSpec("rate_limit", "int", required=False, default=150,
+                      minimum=1, maximum=1000,
+                      help="requisicoes/segundo (nuclei -rl)"),
+        ],
+        build=_b_nuclei_run,
+        build_argv=_argv_nuclei_run,
+        parse=parse_nuclei_run,
+        example=('{"tool":"nuclei_run","params":{"url":"http://ALVO",'
+                 '"tags":"cve,exposed-panels","severity":"medium,high,critical"}}'),
+        preconditions="URL no escopo; alvo autorizado a teste intrusivo; "
+                      "binario nuclei no PATH com templates ja baixados "
+                      "(o PentAgent nunca atualiza templates por conta propria)",
+        postconditions="dict {found:[{template_id,name,severity,matched_at}], count}",
+    ),
     # -- Fase 13: enumeracao de conteudo com ferramentas de mercado ------ #
     "dirsearch_run": ToolSpec(
         name="dirsearch_run",
@@ -1444,6 +1540,8 @@ TOOL_ALIASES = {
     "nmap_scan": "nmap_scan",
     "sqlmap": "sqlmap_run",
     "sqlmap_run": "sqlmap_run",
+    "nuclei": "nuclei_run",
+    "nuclei_run": "nuclei_run",
     "http_probe": "http_probe",
     "http_request": "http_request",
     "header_probe": "header_probe",

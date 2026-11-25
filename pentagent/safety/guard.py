@@ -66,6 +66,7 @@ _CAUTION_PATTERNS = [
     r"\b--script\s*=?\s*\S*(exploit|brute|auth|vuln)",
     r"\bunicornscan\b",
     r"\bnikto\b",
+    r"\bnuclei\b",  # Fase 24-A: scanner de templates CVE - payloads ativos
     r"\bbbot_run\b",  # recon multi-fonte: modulos ativos variam, exige revisao
     r"\bauth_login\b",
     r"\bbrowser_login\b",                                  # submissao de credenciais

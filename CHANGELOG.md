@@ -8,6 +8,32 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
+- **Scanner de vulnerabilidades conhecidas via templates - `nuclei_run`
+  (Fase 24-A, 2026-11-25)**: primeiro item de uma resposta direta ao gap
+  identificado na própria autoavaliação do projeto ("o LaboraCorvo tem
+  muito reconhecimento/enumeração mas pouca exploração ativa contra
+  vulnerabilidade conhecida").
+  - `pentagent/tools/spec.py`: novo `ToolSpec` `nuclei_run` (mesmo padrão
+    shell de `dirsearch_run`/`feroxbuster_run` da Fase 13) integrando o
+    [nuclei](https://github.com/projectdiscovery/nuclei) (ProjectDiscovery,
+    mercado/free). Parâmetros `url`/`tags`/`severity`/`rate_limit`;
+    `build`/`build_argv` montam `nuclei -u <url> -jsonl -silent [-tags]
+    [-severity] [-rl]`; `parse_nuclei_run` extrai cada linha JSON em
+    `{template_id, name, severity, matched_at}`, tolerante a linha não-JSON
+    que escape do `-silent`.
+  - `pentagent/safety/guard.py`: novo padrão CAUTION `nuclei` - os
+    templates da comunidade incluem checagens ATIVAS de CVE (payload real
+    contra o alvo), nunca é leitura passiva.
+  - `pentagent/engagements/profiles.py`: novos itens de checklist
+    `WSTG-VULN-01` (web) e `API-VULN-01` (api), ambos `gate=True`; reforço
+    de `CIS-VULN-01` (infra) com `nuclei_run` como alternativa a
+    `nmap_scan` para correlação de CVE em serviços HTTP.
+  - O projeto nunca baixa/atualiza templates do nuclei por conta própria
+    (zero rede não solicitada) - o operador mantém seus próprios templates
+    atualizados (`nuclei -update-templates`), fora do comando canônico.
+  - 14 testes novos (`tests/test_tools_nuclei.py`). Suíte completa (1329
+    testes, antes 1315) + ruff verdes.
+
 - **Empacotamento + endurecimento pós-ARTEX - SBOM/assinatura/instalador,
   autenticação padrão no MCP server (Fase 23-E/F, 2026-11-24)**: resposta
   direta às DUAS falhas de desenho que o alerta do FBI

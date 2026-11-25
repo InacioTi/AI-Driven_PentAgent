@@ -293,6 +293,13 @@ def _web() -> Engagement:
                       "Testar ausencia de token anti-CSRF em acoes que "
                       "alteram estado.",
                       "SESS", ("form_probe", "http_request"), risk="caution"),
+        ChecklistItem("WSTG-VULN-01", "test",
+                      "Vulnerabilidades conhecidas via templates (Nuclei)",
+                      "Varrer o alvo contra templates de CVE/exposicao/"
+                      "misconfig mantidos pela comunidade (Nuclei). "
+                      "Resultado e INDICIO, nunca confirmacao automatica - "
+                      "passa pelo Verifier como qualquer outro achado.",
+                      "VULN", ("nuclei_run",), risk="caution", gate=True),
         ChecklistItem("WSTG-SESS-04", "test",
                       "Expiracao/timeout de sessao",
                       "Verificar se a sessao expira apos inatividade e se "
@@ -384,6 +391,12 @@ def _api() -> Engagement:
                       "Consumo inseguro de APIs de terceiros",
                       "Avaliar confianca em respostas de terceiros (API10).",
                       "API10", ("http_request",)),
+        ChecklistItem("API-VULN-01", "test",
+                      "Vulnerabilidades conhecidas via templates (Nuclei)",
+                      "Varrer endpoints da API contra templates de CVE/"
+                      "exposicao/misconfig (Nuclei). Resultado e INDICIO, "
+                      "nunca confirmacao automatica.",
+                      "API8", ("nuclei_run",), risk="caution", gate=True),
         ChecklistItem("API-CONF-01", "enumerate",
                       "Versionamento inseguro (API antiga exposta)",
                       "Procurar versoes antigas da API (/v1, /v2-deprecated) "
@@ -578,8 +591,11 @@ def _infra() -> Engagement:
                       "CIS", ("auth_login",), risk="caution", gate=True),
         ChecklistItem("CIS-VULN-01", "test",
                       "Vulnerabilidades conhecidas (CVEs)",
-                      "Correlacionar versoes de servicos com CVEs.",
-                      "CIS", ("nmap_scan",)),
+                      "Correlacionar versoes de servicos com CVEs; para "
+                      "servicos HTTP, nuclei_run cobre templates de CVE/"
+                      "exposicao/misconfig mantidos pela comunidade "
+                      "(Fase 24-A).",
+                      "CIS", ("nmap_scan", "nuclei_run"), risk="caution"),
         ChecklistItem("CIS-SMB-01", "test",
                       "Exposicao SMB/NetBIOS",
                       "Testar compartilhamentos, null session e assinatura.",
