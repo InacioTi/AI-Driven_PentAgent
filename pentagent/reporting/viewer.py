@@ -314,15 +314,31 @@ _CSS = (
     "*{box-sizing:border-box}"
     "body{font-family:system-ui,Segoe UI,Arial,sans-serif;margin:0;"
     "background:var(--bg);color:var(--text);line-height:1.45}"
-    ".wrap{max-width:980px;margin:0 auto;padding:0 1.4rem 2.4rem}"
-    ".topbar{background:linear-gradient(180deg,#141b24,#0f151c);"
-    "border-bottom:1px solid var(--border);padding:.9rem 0;margin-bottom:1.6rem}"
-    ".topbar .wrap{display:flex;align-items:center;justify-content:space-between;"
-    "flex-wrap:wrap;gap:.5rem;padding-top:0;padding-bottom:0}"
-    ".brand{font-weight:700;font-size:1.05rem;letter-spacing:.02em}"
-    ".brand .sub{color:var(--muted);font-weight:400;font-size:.8rem;"
-    "margin-left:.5rem}"
-    ".topbar nav a{margin-left:1rem}"
+    ".shell{display:flex;min-height:100vh}"
+    ".sidebar{width:230px;flex-shrink:0;background:linear-gradient("    "180deg,#141b24,#0f151c);border-right:1px solid var(--border);"
+    "padding:1.3rem 1.1rem;position:sticky;top:0;align-self:flex-start;"
+    "height:100vh;overflow-y:auto}"
+    ".sidebar .brand{font-weight:700;font-size:1.05rem;letter-spacing:.02em;"
+    "display:flex;align-items:center;gap:.45rem}"
+    ".sidebar .brand .sub{display:block;color:var(--muted);font-weight:400;"
+    "font-size:.74rem;letter-spacing:.06em;text-transform:uppercase;"
+    "margin-top:.15rem}"
+    ".sidenav{margin-top:1.6rem}"
+    ".navlabel{color:var(--muted);font-size:.68rem;text-transform:uppercase;"
+    "letter-spacing:.07em;font-weight:700;margin:1.1rem 0 .45rem}"
+    ".navgroup:first-child .navlabel{margin-top:0}"
+    ".sidenav a{display:block;padding:.4rem .55rem;border-radius:6px;"
+    "color:var(--text);font-size:.86rem;margin-bottom:.1rem}"
+    ".sidenav a:hover{background:var(--panel2);text-decoration:none}"
+    ".sidenav a.current{background:rgba(92,200,255,.12);color:var(--accent);"
+    "font-weight:600}"
+    ".sidefoot{margin-top:1.6rem;padding-top:1rem;"
+    "border-top:1px solid var(--border)}"
+    ".main{flex:1;min-width:0}"
+    ".wrap{max-width:1040px;margin:0 auto;padding:1.7rem 1.5rem 2.4rem}"
+    "@media (max-width:760px){.shell{flex-direction:column}"
+    ".sidebar{width:100%;height:auto;position:static;"
+    "border-right:none;border-bottom:1px solid var(--border)}}"
     "h1{font-size:1.35rem;margin:.2rem 0 1rem}"
     "h2{font-size:1rem;margin:0 0 .7rem;color:#cfe3f0;"
     "text-transform:uppercase;letter-spacing:.04em;font-weight:600}"
@@ -392,6 +408,7 @@ _CSS = (
     "font-size:.85em}"
     "footer{color:var(--muted);font-size:.8rem;margin-top:1.6rem;"
     "border-top:1px solid var(--border);padding-top:1rem}"
+    ".stat .sevline{margin-top:.4rem}"
 )
 
 
@@ -521,6 +538,7 @@ def render_index(runs_dir=None) -> str:
     summaries = []
     total_findings = 0
     em_andamento = 0
+    sev_totais: Dict[str, int] = {}
     groups: "dict[str, list]" = {}
     for rid in ids:
         s = run_summary(rid, runs_dir) or {}
@@ -528,10 +546,18 @@ def render_index(runs_dir=None) -> str:
         total_findings += int(n or 0)
         if not s.get("done"):
             em_andamento += 1
+        for k, v in (s.get("findings", {}).get("by_severity") or {}).items():
+            sev_totais[k] = sev_totais.get(k, 0) + int(v or 0)
         summaries.append((rid, s, n))
         eng = (s.get("engagement") or "").strip() or "Avulsos"
         groups.setdefault(eng, []).append((rid, s, n))
 
+    # Fase 35: breakdown por severidade embaixo do total (padrao de console
+    # de operador - ex. ARTEX - sem copiar o layout literal) em vez de so um
+    # numero cru de "achados totais".
+    sev_line = "".join(
+        f"<span class='sev sev-{_esc(str(k).lower())}'>{_esc(k)} {_esc(v)}</span>"
+        for k, v in sev_totais.items())
     stats = (
         "<div class='stats'>"
         f"<div class='stat'><div class='n'>{len(ids)}</div>"
@@ -539,18 +565,23 @@ def render_index(runs_dir=None) -> str:
         f"<div class='stat'><div class='n'>{em_andamento}</div>"
         "<div class='l'>Em andamento</div></div>"
         f"<div class='stat'><div class='n'>{total_findings}</div>"
-        "<div class='l'>Achados totais</div></div>"
+        "<div class='l'>Achados totais</div>"
+        + (f"<div class='sevline'>{sev_line}</div>" if sev_line else "")
+        + "</div>"
         "</div>")
 
     # "Avulsos" sempre por ultimo; os demais engajamentos em ordem alfabetica.
     ordered = sorted(groups.keys(), key=lambda k: (k == "Avulsos", k.lower()))
     sections = []
+    page_nav = []
     for eng in ordered:
+        anchor = f"eng-{slugify(eng)}"
         rows = "".join(_runrow_html(rid, s, n) for rid, s, n in groups[eng])
         sections.append(
-            f"<h2>{_esc(eng)} <span class='muted'>"
+            f"<h2 id='{anchor}'>{_esc(eng)} <span class='muted'>"
             f"({len(groups[eng])})</span></h2>"
             f"<div class='runlist'>{rows}</div>")
+        page_nav.append((f"#{anchor}", f"{eng} ({len(groups[eng])})"))
 
     body = (
         "<div class='card'>"
@@ -562,7 +593,7 @@ def render_index(runs_dir=None) -> str:
         + "".join(sections))
     if not ids:
         body += "<p class='muted'>Nenhum run encontrado nesta pasta.</p>"
-    return _page("Runs", body)
+    return _page("Runs", body, page_nav=page_nav)
 
 
 def render_run(summary: dict) -> str:
@@ -579,9 +610,10 @@ def render_run(summary: dict) -> str:
                          "</span>em andamento</span>")
 
     parts: List[str] = []
+    page_nav: List[Tuple[str, str]] = [("#visao-geral", "Visao geral")]
     parts.append(f"<h1>Run <code>{_esc(rid)}</code> {status_badge}</h1>")
     parts.append(
-        "<div class='card'>"
+        "<div class='card' id='visao-geral'>"
         f"<p class='muted'>modo={_esc(summary.get('mode',''))} | "
         f"criado={_esc(summary.get('created',''))} | "
         f"eventos={_esc(summary.get('events',0))} | "
@@ -599,7 +631,8 @@ def render_run(summary: dict) -> str:
     # HITL via viewer (Fase 23-B) -------------------------------------- #
     pending = summary.get("hitl_pending")
     if pending:
-        parts.append("<div class='card'>")
+        page_nav.append(("#hitl", "Validacao pendente"))
+        parts.append("<div class='card' id='hitl'>")
         parts.append("<h2>Validacao humana pendente</h2>")
         parts.append(
             f"<p class='pill'>kind={_esc(pending.get('kind'))}</p>"
@@ -617,7 +650,8 @@ def render_run(summary: dict) -> str:
         parts.append("</div>")
 
     # fases ---------------------------------------------------------------- #
-    parts.append("<div class='card'>")
+    page_nav.append(("#fases", "Fases"))
+    parts.append("<div class='card' id='fases'>")
     parts.append("<h2>Progresso por fase</h2>")
     parts.append(_bar(done / total))
     rows = "".join(
@@ -630,7 +664,8 @@ def render_run(summary: dict) -> str:
 
     # achados -------------------------------------------------------------- #
     f = summary.get("findings", {})
-    parts.append("<div class='card'>")
+    page_nav.append(("#achados", "Achados"))
+    parts.append("<div class='card' id='achados'>")
     parts.append("<h2>Achados</h2>")
     parts.append(f"<p>total=<b>{_esc(f.get('total',0))}</b> "
                  + "".join(f"<span class='sev sev-{_esc(str(k).lower())}'>"
@@ -657,7 +692,8 @@ def render_run(summary: dict) -> str:
     mrows = (summary.get("mitre") or {}).get("rows") or []
     if mrows:
         mcov = (summary.get("mitre") or {}).get("coverage") or {}
-        parts.append("<div class='card'>")
+        page_nav.append(("#mitre", "MITRE ATT&CK"))
+        parts.append("<div class='card' id='mitre'>")
         parts.append("<h2>MITRE ATT&amp;CK</h2>")
         tactics = mcov.get("tactics") or []
         if tactics:
@@ -683,7 +719,8 @@ def render_run(summary: dict) -> str:
 
     # tempo (P4) ----------------------------------------------------------- #
     t = summary.get("timing", {})
-    parts.append("<div class='card'>")
+    page_nav.append(("#tempo", "Eficiencia"))
+    parts.append("<div class='card' id='tempo'>")
     parts.append("<h2>Ganho de eficiencia (tempo)</h2>")
     speedup = t.get("speedup")
     parts.append(
@@ -699,7 +736,8 @@ def render_run(summary: dict) -> str:
 
     # custo ---------------------------------------------------------------- #
     c = summary.get("cost", {})
-    parts.append("<div class='card'>")
+    page_nav.append(("#custo", "Custo"))
+    parts.append("<div class='card' id='custo'>")
     parts.append("<h2>Custo</h2>")
     brl = c.get("brl")
     parts.append(f"<p>chamadas LLM=<b>{_esc(c.get('llm_calls'))}</b> | "
@@ -707,33 +745,72 @@ def render_run(summary: dict) -> str:
     parts.append(f"<p class='muted'>{_esc(c.get('basis',''))}</p>")
     parts.append("</div>")
 
+    page_nav.append((f"/run/{rid}/graph", "Grafo de ativos"))
     refresh = None if summary.get("done") else 5
-    return _page(f"Run {rid}", "".join(parts), auto_refresh_s=refresh)
+    return _page(f"Run {rid}", "".join(parts), auto_refresh_s=refresh,
+                page_nav=page_nav)
 
 
-def _page(title: str, body: str, auto_refresh_s: Optional[int] = None) -> str:
+def slugify(text: str) -> str:
+    """Slug ASCII simples e deterministico (sem libs) para ids de ancora."""
+    out = []
+    prev_dash = False
+    for ch in str(text).strip().lower():
+        if ch.isalnum():
+            out.append(ch)
+            prev_dash = False
+        elif not prev_dash:
+            out.append("-")
+            prev_dash = True
+    return "".join(out).strip("-") or "x"
+
+
+def _page(title: str, body: str, auto_refresh_s: Optional[int] = None,
+          page_nav: Optional[List[Tuple[str, str]]] = None) -> str:
+    """Fase 35: layout com sidebar persistente (inspirado no console de
+    operador de dashboards de seguranca como o ARTEX - sem copiar o visual
+    literal, so o padrao de navegacao lateral fixa). ``page_nav`` e uma
+    lista opcional de (href, label) com a navegacao especifica da pagina
+    atual (ex.: ancoras para as secoes do detalhe de um run, ou para cada
+    grupo de engajamento no indice) - sempre somada aos links globais fixos
+    (Runs / + Novo run).
+    """
     # Fase 22: auto-refresh so para runs EM ANDAMENTO (meta refresh simples,
     # sem JS/websocket - o viewer so re-le os arquivos que ja existem em
     # disco a cada carga). None/0 = sem refresh (pagina estatica).
     refresh_tag = (f"<meta http-equiv='refresh' content='{int(auto_refresh_s)}'>"
                   if auto_refresh_s else "")
+    page_links = "".join(f"<a href='{_esc(href)}'>{_esc(label)}</a>"
+                         for href, label in (page_nav or []))
+    sidebar = (
+        "<aside class='sidebar'>"
+        "<div class='brand'>🐦‍⬛ LaboraCorvo"
+        "<span class='sub'>PentAgent Viewer</span></div>"
+        "<nav class='sidenav'>"
+        "<div class='navgroup'><div class='navlabel'>Operacao</div>"
+        "<a href='/'>Runs</a><a href='/launch'>+ Novo run</a></div>"
+        + (f"<div class='navgroup'><div class='navlabel'>Nesta pagina</div>"
+           f"{page_links}</div>" if page_links else "")
+        + "</nav>"
+        "<div class='sidefoot muted'>read-only<br>loopback"
+        + (f"<br>atualiza a cada {int(auto_refresh_s)}s"
+           if auto_refresh_s else "") + "</div>"
+        "</aside>")
     return (
         "<!doctype html><html lang='pt-br'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
         f"{refresh_tag}"
         f"<title>PentAgent Viewer - {_esc(title)}</title>"
         f"<style>{_CSS}</style></head><body>"
-        "<div class='topbar'><div class='wrap'>"
-        "<div class='brand'>LaboraCorvo"
-        "<span class='sub'>PentAgent Viewer</span></div>"
-        "<nav><a href='/'>Runs</a><a href='/launch'>+ Novo run</a></nav>"
-        "</div></div>"
-        "<div class='wrap'>"
+        "<div class='shell'>"
+        f"{sidebar}"
+        "<main class='main'><div class='wrap'>"
         f"{body}"
         "<footer>read-only | loopback | dados redigidos (P1.1)"
         + (" | atualiza a cada "
            f"{int(auto_refresh_s)}s (run em andamento)" if auto_refresh_s else "")
         + "</footer>"
+        "</div></main>"
         "</div>"
         "</body></html>")
 
