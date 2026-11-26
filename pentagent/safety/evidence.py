@@ -44,6 +44,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 
+from pentagent.safety import custody as _custody
+
 # Ancoragem textual -------------------------------------------------------- #
 # Tokens curtos/ruidosos (linhas de log, http, tamanhos) nao provam nada.
 _MIN_TOKEN = 4
@@ -124,6 +126,18 @@ def capture_evidence(run_dir, finding_id: str, kind: str, command: str,
     manifest[kind] = cap.to_dict()
     manifest_path.write_bytes(
         json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
+
+    # Fase 33 (task): registra o evento no livro-razao de custodia
+    # append-only (hash-chain) - automatico, nenhum chamador de
+    # `capture_evidence` precisa saber que isso existe. Best-effort: um
+    # problema ao gravar o livro-razao nunca derruba a captura em si
+    # (a evidencia principal ja foi gravada acima).
+    try:
+        _custody.record_custody_event(
+            run_dir, finding_id, kind, cap.sha256, command=command,
+            status=status, ts=cap.ts, evidence_path=cap.path)
+    except OSError:
+        pass
     return cap
 
 

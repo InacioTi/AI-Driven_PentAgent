@@ -19,6 +19,7 @@ from pentagent.memory import PHASES, RunState
 from pentagent.safety import confidence as evidence_confidence
 from pentagent.safety import cvss as cvss_score
 from pentagent.safety import evidence as evidence_raw
+from pentagent.safety import custody as evidence_custody
 from pentagent.safety.audit import AuditLog
 from pentagent.tools.spec import noise_of
 
@@ -479,6 +480,14 @@ def generate_report(state: RunState, run_dir: Path,
                   f"`{Path(_index).relative_to(Path(run_dir))}`. A reproducao por "
                   "achado esta em \"Achados Detalhados\".")
         md.append("")
+
+    # Fase 33 (task): cadeia de custodia da evidencia (livro-razao
+    # append-only encadeado por hash - ver pentagent/safety/custody.py).
+    # So aparece se alguma captura aconteceu neste run (mesmo criterio do
+    # indice de anexos acima).
+    _custody_md = evidence_custody.custody_section(run_dir)
+    if _custody_md:
+        md.append(_custody_md)
 
     md.append("## Limitacoes")
     md.append("")
