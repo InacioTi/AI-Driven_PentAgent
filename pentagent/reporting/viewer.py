@@ -1338,6 +1338,7 @@ def render_inbox(runs_dir=None, *, status: str = "", severity: str = "",
     from pentagent.reporting import inbox as _inbox
     all_items = _inbox.collect_inbox(runs_dir)
     counts = _inbox.summarize(all_items)
+    sev_counts = _inbox.summarize_severity(all_items)
     items = _inbox.sort_for_triage(_inbox.filter_inbox(
         all_items, status=status, severity=severity,
         engagement=engagement, category=category))
@@ -1370,7 +1371,26 @@ def render_inbox(runs_dir=None, *, status: str = "", severity: str = "",
         f"<td><a href='/run/{_esc(i.run_id)}#achados'>{_esc(i.run_id)}</a></td>"
         f"<td>{_esc(i.created or '-')}</td></tr>"
         for i in items)
+    # Fase 54: cards de estatisticas (ARTEX mostra Total/Pending/Critical/
+    # High/Medium/Low) - sempre sobre o TOTAL (independente do filtro
+    # aplicado embaixo), pra dar uma visao geral de uma olhada so.
+    stats = (
+        "<div class='stats'>"
+        f"<div class='stat'><div class='n'>{_esc(len(all_items))}</div>"
+        "<div class='l'>Total</div></div>"
+        f"<div class='stat'><div class='n'>{_esc(counts.get('candidato', 0))}</div>"
+        "<div class='l'>Pendentes</div></div>"
+        f"<div class='stat'><div class='n'>{_esc(sev_counts.get('Critical', 0))}</div>"
+        "<div class='l'>Criticos</div></div>"
+        f"<div class='stat'><div class='n'>{_esc(sev_counts.get('High', 0))}</div>"
+        "<div class='l'>Altos</div></div>"
+        f"<div class='stat'><div class='n'>{_esc(sev_counts.get('Medium', 0))}</div>"
+        "<div class='l'>Medios</div></div>"
+        f"<div class='stat'><div class='n'>{_esc(sev_counts.get('Low', 0))}</div>"
+        "<div class='l'>Baixos</div></div>"
+        "</div>")
     body = (
+        f"{stats}"
         "<div class='card'><h1>Inbox de achados</h1>"
         "<p class='muted'>Triagem central - todos os achados de todos os "
         "runs conhecidos numa lista so, mais facil de revisar em lote do "
@@ -1470,7 +1490,8 @@ def _page(title: str, body: str, auto_refresh_s: Optional[int] = None,
         "<span class='sub'>PentAgent Viewer</span></div>"
         "<nav class='sidenav'>"
         "<div class='navgroup'><div class='navlabel'>Operacao</div>"
-        "<a href='/'>Runs</a><a href='/dashboard'>Dashboard</a>"
+        "<a href='/'>Runs</a><a href='/inbox'>Achados</a>"
+        "<a href='/dashboard'>Dashboard</a>"
         "<a href='/launch'>+ Novo run</a>"
         "<a href='/settings'>Configuracoes</a>"
         "<a href='/usage'>Consumo</a></div>"

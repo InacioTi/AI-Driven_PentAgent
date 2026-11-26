@@ -120,3 +120,13 @@ def summarize(items: List[InboxItem]) -> Dict[str, int]:
     for i in items:
         out[i.status] = out.get(i.status, 0) + 1
     return out
+
+
+def summarize_severity(items: List[InboxItem]) -> Dict[str, int]:
+    """Contagem por severidade (Fase 54) - alimenta os cards de
+    estatisticas da pagina `/inbox` (inspirados no breakdown "Critical/
+    High/Medium/Low" do ARTEX). So contagem - nunca reclassifica nada."""
+    out: Dict[str, int] = {}
+    for i in items:
+        out[i.severity] = out.get(i.severity, 0) + 1
+    return out

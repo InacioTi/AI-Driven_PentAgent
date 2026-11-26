@@ -394,7 +394,10 @@ python -m pentagent viewer --hitl-ui --port 8787   # read-only por padrão;
 # GET /login (sem credencial válida, uma rota HTML agora REDIRECIONA pra lá
 # em vez de 401 cru) cria uma sessão por cookie (HttpOnly/SameSite=Lax,
 # validade de 12h); scripts/automação usam Basic Auth com as MESMAS
-# credenciais em vez de embutir um segredo na URL:
+# credenciais em vez de embutir um segredo na URL. Fase 54: /inbox (achados
+# cross-run, Fase 36) ganha cards Total/Pendentes/Critical/High/Medium/Low
+# (estilo ARTEX) e link "Achados" na sidebar fixa - a página já existia,
+# só não aparecia na navegação:
 python -m pentagent viewer --launch-ui --username $PENTAGENT_VIEWER_USER \
     --password $PENTAGENT_VIEWER_PASSWORD --port 8787
 
