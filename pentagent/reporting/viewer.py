@@ -637,7 +637,8 @@ def render_index(runs_dir=None) -> str:
         "<div class='card'>"
         "<p class='muted'>Viewer local read-only. Nenhum dado e enviado "
         "para fora desta maquina.</p>"
-        "<a class='btn' href='/launch'>+ novo run</a>"
+        "<a class='btn' href='/launch'>+ novo run</a> "
+        "<a class='btn btn-ghost' href='/history'>historico por alvo</a>"
         "</div>"
         + stats
         + vulnclass_card
@@ -815,6 +816,84 @@ def render_run(summary: dict) -> str:
     refresh = None if summary.get("done") else 5
     return _page(f"Run {rid}", "".join(parts), auto_refresh_s=refresh,
                 page_nav=page_nav)
+
+
+_VERDICT_LABEL = {
+    "novo": "Novo (so uma observacao ate agora)",
+    "persistente": "Persistente (confirmado em TODAS as campanhas conhecidas)",
+    "regressao": "REGRESSAO (oscilou e voltou a confirmar)",
+    "ultima_observacao_diverge": "Ultima observacao diverge da anterior "
+                                 "(sem evidencia suficiente pra afirmar correcao)",
+}
+
+
+def render_history_index(runs_dir=None) -> str:
+    """Pagina `/history` - hosts com mais de um run conhecido, cada um com
+    a contagem de linhagens correlacionadas e quantas sao REGRESSAO (Fase
+    34 - task: correlacao historica por alvo, complementar ao modo
+    RETESTE manual em `pentagent/retest/`)."""
+    from pentagent.reporting import history as _history
+    by_host = _history.correlate_all(runs_dir)
+    rows = []
+    for host in sorted(by_host.keys()):
+        lineages = by_host[host]
+        regressoes = sum(1 for lin in lineages if lin.verdict == _history.REGRESSAO)
+        reg_cell = (f"<span class='sev sev-high'>{_esc(regressoes)} "
+                    "regressao(oes)</span>" if regressoes else "-")
+        rows.append(
+            f"<tr><td><a href='/history/{_esc(host)}'>{_esc(host)}</a></td>"
+            f"<td>{_esc(len(lineages))}</td><td>{reg_cell}</td></tr>")
+    body = (
+        "<div class='card'><h1>Historico por alvo</h1>"
+        "<p class='muted'>Correlaciona achados do MESMO host entre todos "
+        "os runs conhecidos, sem precisar declarar manualmente qual e o "
+        "'laudo anterior' (isso continua sendo o modo <code>pentagent "
+        "retest</code>, pra reteste formal de um laudo especifico). So "
+        "aparecem aqui hosts alimentados por mais de um run - um unico "
+        "run ainda nao tem historico pra correlacionar.</p></div>"
+        "<table><tr><th>Host</th><th>Linhagens</th><th>Regressoes</th></tr>"
+        + ("".join(rows) or "<tr><td colspan=3 class='muted'>nenhum host "
+                            "com historico ainda</td></tr>")
+        + "</table>")
+    return _page("Historico por alvo", body)
+
+
+def render_history(host: str, runs_dir=None) -> str:
+    """Pagina `/history/<host>` - linha do tempo de achados correlacionados
+    para UM host, mais antigo primeiro (Fase 34 - task)."""
+    from pentagent.reporting import history as _history
+    by_host = _history.correlate_all(runs_dir)
+    lineages = by_host.get(host)
+    if lineages is None:
+        return _page(
+            "Historico nao encontrado",
+            f"<p>Sem historico correlacionavel para o host "
+            f"<code>{_esc(host)}</code> (precisa de pelo menos dois runs "
+            "distintos com achados nesse host).</p>")
+    parts = [f"<h1>Historico - <code>{_esc(host)}</code></h1>"]
+    for lin in lineages:
+        badge_cls = ("badge-live" if lin.verdict == _history.REGRESSAO
+                    else "badge-done")
+        parts.append("<div class='card'>")
+        parts.append(f"<h2>{_esc(lin.title)} "
+                     f"<span class='pill'>{_esc(lin.category or 'sem categoria')}"
+                     "</span></h2>")
+        parts.append(f"<p><span class='badge {badge_cls}'>"
+                     f"{_esc(_VERDICT_LABEL.get(lin.verdict, lin.verdict))}"
+                     "</span></p>")
+        rows = "".join(
+            f"<tr><td>{_esc(o.created or '-')}</td>"
+            f"<td><a href='/run/{_esc(o.run_id)}'>{_esc(o.run_id)}</a></td>"
+            f"<td>{_esc(o.engagement or '-')}</td>"
+            f"<td><span class='sev sev-{_esc(str(o.severity).lower())}'>"
+            f"{_esc(o.severity)}</span></td>"
+            f"<td>{_esc(o.status)}</td></tr>"
+            for o in lin.observations)
+        parts.append(
+            "<table><tr><th>Data</th><th>Run</th><th>Engajamento</th>"
+            "<th>Severidade</th><th>Status</th></tr>" + rows + "</table>")
+        parts.append("</div>")
+    return _page(f"Historico - {host}", "".join(parts))
 
 
 def slugify(text: str) -> str:
@@ -1069,6 +1148,16 @@ class ViewerHandler(BaseHTTPRequestHandler):
 
         if path == "/":
             self._send(200, render_index(self.runs_dir).encode("utf-8"))
+            return
+
+        if path == "/history":
+            self._send(200, render_history_index(self.runs_dir).encode("utf-8"))
+            return
+
+        m_hist = re.fullmatch(r"/history/([^/]+)", path)
+        if m_hist:
+            host = unquote(m_hist.group(1))
+            self._send(200, render_history(host, self.runs_dir).encode("utf-8"))
             return
 
         if path == "/launch":
