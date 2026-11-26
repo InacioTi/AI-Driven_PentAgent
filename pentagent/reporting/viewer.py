@@ -56,6 +56,7 @@ from typing import Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, unquote, urlparse
 
 from pentagent.reporting import hitl_bridge as _hitl
+from pentagent.knowledge import mitre as _mitre
 from pentagent.reporting import timing as _timing
 from pentagent.safety import confidence as _confidence
 from pentagent.safety.redact import redact_obj
@@ -210,6 +211,14 @@ def run_summary(run_id: str, runs_dir=None) -> Optional[dict]:
                 }
                 for f in findings
             ],
+        },
+        # Fase 31: mapeamento MITRE ATT&CK por achado (deterministico,
+        # offline - ver pentagent/knowledge/mitre.py), reaproveitado do
+        # relatorio Markdown para o viewer web tambem mostrar a
+        # kill-chain/tatica de cada achado, nao so a severidade.
+        "mitre": {
+            "rows": _mitre.table_rows(findings),
+            "coverage": _mitre.coverage(findings),
         },
         # Custo: sem tabela de precos configurada -> nao inventamos BRL.
         "cost": {
@@ -643,6 +652,34 @@ def render_run(summary: dict) -> str:
                  + (rows or "<tr><td colspan=6 class='muted'>sem achados</td>"
                            "</tr>") + "</table>")
     parts.append("</div>")
+
+    # MITRE ATT&CK (Fase 31) ------------------------------------------------ #
+    mrows = (summary.get("mitre") or {}).get("rows") or []
+    if mrows:
+        mcov = (summary.get("mitre") or {}).get("coverage") or {}
+        parts.append("<div class='card'>")
+        parts.append("<h2>MITRE ATT&amp;CK</h2>")
+        tactics = mcov.get("tactics") or []
+        if tactics:
+            parts.append(
+                "<p class='muted'>kill-chain coberta: "
+                + " &rarr; ".join(_esc(t) for t in tactics) + "</p>")
+        mtable = "".join(
+            f"<tr><td>{_esc(r.get('id'))}</td><td>{_esc(r.get('title'))}</td>"
+            f"<td><span class='pill'>{_esc(r.get('technique'))}</span></td>"
+            f"<td>{_esc(r.get('tactic'))}</td>"
+            f"<td>{_esc(r.get('confidence'))}</td></tr>"
+            for r in mrows)
+        parts.append(
+            "<table><tr><th>ID</th><th>Achado</th><th>Tecnica</th>"
+            "<th>Tatica</th><th>Confianca do mapeamento</th></tr>"
+            + mtable + "</table>")
+        parts.append(
+            "<p class='muted'>Mapeamento deterministico e offline "
+            "(categoria/titulo/descricao do achado - sem chamada a LLM nem "
+            "rede externa); confianca 'alta' quando veio de categoria/"
+            "parametro estruturados.</p>")
+        parts.append("</div>")
 
     # tempo (P4) ----------------------------------------------------------- #
     t = summary.get("timing", {})
