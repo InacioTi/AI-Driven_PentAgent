@@ -111,6 +111,17 @@ Guardrails (todos verificados em tests/test_p2_viewer.py):
     dado novo e inventado, so contagem do que `state.targets`/achados ja
     tinham.
 
+  * C13 - log de trafego/requisicoes cross-run (`/trafego`, Fase 57): so
+    leitura, mesma classe de seguranca de `/ativos`/`/llm`/`/inbox` -
+    junta os eventos `command_generated`/`guard`/`executed` do MESMO
+    `step` de CADA `audit.jsonl` conhecido (ja existente desde a Fase 14/
+    22/37, mesma fonte do feed de raciocinio), filtrando pra ferramentas
+    que de fato fazem chamada de rede (`pentagent.reporting.traffic.
+    HTTP_TRAFFIC_TOOLS`). Nenhum evento novo e gravado nem reinterpretado
+    - so reconstroi, a partir da trilha deterministica ja gravada, uma
+    linha por "requisicao" (ferramenta/comando/veredito do Guard/codigo de
+    saida/duracao).
+
 Custo: `cost.brl` fica `None` de proposito - o projeto nao tem tabela de
 CONVERSAO em BRL configurada, entao nao inventamos esse valor. Ja `cost.usd` e
 real (Fase 50): soma de `cost_usd` por chamada, ja medido/estimado e gravado
@@ -1510,7 +1521,7 @@ def _page(title: str, body: str, auto_refresh_s: Optional[int] = None,
         "<nav class='sidenav'>"
         "<div class='navgroup'><div class='navlabel'>Operacao</div>"
         "<a href='/'>Runs</a><a href='/inbox'>Achados</a>"
-        "<a href='/ativos'>Ativos</a>"
+        "<a href='/ativos'>Ativos</a><a href='/trafego'>Trafego</a>"
         "<a href='/dashboard'>Dashboard</a>"
         "<a href='/launch'>+ Novo run</a>"
         "<a href='/settings'>Configuracoes</a>"
@@ -1594,6 +1605,73 @@ def render_login_page(error: str = "", next_path: str = "/") -> str:
         "</label>"
         "<button type='submit' class='btn'>Entrar</button>"
         "</form></div></div></body></html>")
+
+
+def render_traffic(runs_dir=None, *, tool: str = "") -> str:
+    """Pagina `/trafego` (Fase 57) - log de trafego/requisicoes cross-run:
+    uma linha por chamada de ferramenta de rede (`pentagent.reporting.
+    traffic.HTTP_TRAFFIC_TOOLS`), reconstruida juntando `command_generated`
+    + `guard` + `executed` do MESMO `step` em cada `audit.jsonl` conhecido
+    - mesma trilha deterministica ja usada pelo feed de raciocinio (Fase
+    37), nenhum evento novo e gravado. Mais recente primeiro."""
+    from pentagent.reporting import traffic as _traffic
+    all_items = _traffic.collect_traffic(runs_dir)
+    items = _traffic.collect_traffic(runs_dir, tool=tool) if tool else all_items
+
+    counts: dict = {}
+    for it in all_items:
+        counts[it.tool] = counts.get(it.tool, 0) + 1
+
+    def _filter_link(label: str, t: str) -> str:
+        cls = "pill pill-active" if t == tool else "pill"
+        href = f"/trafego?tool={_esc(t)}" if t else "/trafego"
+        return f"<a class='{cls}' href='{href}'>{_esc(label)}</a>"
+
+    tool_bar = _filter_link(f"todas ({len(all_items)})", "") + " " + " ".join(
+        _filter_link(f"{t} ({n})", t) for t, n in sorted(counts.items()))
+
+    def _verdict_badge(it) -> str:
+        if it.approved is True:
+            return "<span class='badge badge-done'>aprovado</span>"
+        if it.approved is False:
+            return ("<span class='badge' style='background:var(--warn-bg);"
+                    f"color:var(--warn)'>{_esc(it.verdict or 'bloqueado')}"
+                    "</span>")
+        return "<span class='muted'>-</span>"
+
+    rows = "".join(
+        f"<tr><td class='muted'>{_esc(it.ts or '-')}</td>"
+        f"<td><a href='/run/{_esc(it.run_id)}#feed'>{_esc(it.run_id)}</a></td>"
+        f"<td>{_esc(it.tool)}</td>"
+        f"<td>{_esc(_truncate_cmd(it.command))}</td>"
+        f"<td>{_verdict_badge(it)}</td>"
+        f"<td>{_esc(it.exit_code if it.exit_code is not None else '-')}</td>"
+        f"<td>{_esc(it.duration_s if it.duration_s is not None else '-')}</td>"
+        f"<td class='muted'>{_esc(it.phase or '-')}</td></tr>"
+        for it in items)
+    body = (
+        "<div class='card'><h1>Trafego/requisicoes</h1>"
+        "<p class='muted'>Uma linha por chamada de ferramenta de rede "
+        "contra o alvo, reconstruida a partir da trilha de auditoria "
+        "(<code>audit.jsonl</code>) ja gravada de cada run - mesma fonte "
+        "do <a href='#'>feed de raciocinio</a> de cada run (Fase 37). "
+        "Nenhuma requisicao nova e feita e nenhum evento e "
+        "reinterpretado aqui.</p>"
+        f"<p>{tool_bar}</p></div>"
+        f"<p class='muted'>{_esc(len(items))} de {_esc(len(all_items))} "
+        "requisicao(oes) (apos filtro)</p>"
+        "<table><tr><th>Quando</th><th>Run</th><th>Ferramenta</th>"
+        "<th>Comando</th><th>Guard</th><th>Codigo</th><th>Duracao (s)</th>"
+        "<th>Fase</th></tr>"
+        + (rows or "<tr><td colspan=8 class='muted'>nenhuma requisicao "
+                   "conhecida ainda</td></tr>")
+        + "</table>")
+    return _page("Trafego/requisicoes", body)
+
+
+def _truncate_cmd(value, n: int = 140) -> str:
+    s = str(value or "")
+    return s if len(s) <= n else s[: n - 1] + "…"
 
 
 def render_assets(runs_dir=None) -> str:
@@ -2317,6 +2395,15 @@ class ViewerHandler(BaseHTTPRequestHandler):
             # Fase 56: so leitura, mesma classe de seguranca de /llm (C12)
             # - sem opt-in extra, sem chamada de rede.
             self._send(200, render_assets(self.runs_dir).encode("utf-8"))
+            return
+
+        if path == "/trafego":
+            # Fase 57: so leitura, mesma classe de seguranca de /ativos
+            # (C13) - sem opt-in extra, nenhuma requisicao nova e feita.
+            self._send(200, render_traffic(
+                self.runs_dir,
+                tool=(query.get("tool") or [""])[0],
+            ).encode("utf-8"))
             return
 
         if path == "/launch":

@@ -404,7 +404,11 @@ python -m pentagent viewer --hitl-ui --port 8787   # read-only por padrão;
 # 56: /ativos agrega por host todos os runs/achados ja vistos
 # (reusando o mesmo agrupamento por host do /history, Fase 34) -
 # util pra ver de relance qual ativo concentra mais achados
-# confirmados entre campanhas diferentes:
+# confirmados entre campanhas diferentes. Fase 57: /trafego junta
+# command_generated+guard+executed do mesmo passo de cada
+# audit.jsonl conhecido (mesma trilha do feed de raciocinio) numa
+# visao cross-run de requisicoes - fecha as quatro paginas
+# inspiradas no ARTEX pedidas pelo operador:
 python -m pentagent viewer --launch-ui --username $PENTAGENT_VIEWER_USER \
     --password $PENTAGENT_VIEWER_PASSWORD --port 8787
 
