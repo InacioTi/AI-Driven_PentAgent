@@ -397,7 +397,10 @@ python -m pentagent viewer --hitl-ui --port 8787   # read-only por padrão;
 # credenciais em vez de embutir um segredo na URL. Fase 54: /inbox (achados
 # cross-run, Fase 36) ganha cards Total/Pendentes/Critical/High/Medium/Low
 # (estilo ARTEX) e link "Achados" na sidebar fixa - a página já existia,
-# só não aparecia na navegação:
+# só não aparecia na navegação. Fase 55: /llm mostra, por papel do
+# agente (supervisor/executor/synth/verifier/reporter), qual
+# provider/modelo seria usado numa execução nova, de onde vem essa
+# escolha e se uma chave foi detectada - nunca a chave em si:
 python -m pentagent viewer --launch-ui --username $PENTAGENT_VIEWER_USER \
     --password $PENTAGENT_VIEWER_PASSWORD --port 8787
 

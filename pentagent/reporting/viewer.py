@@ -92,6 +92,17 @@ Guardrails (todos verificados em tests/test_p2_viewer.py):
     usuario/senha via query string (apareceria em logs de proxy/historico
     do navegador) - so header ou cookie de sessao.
 
+  * C11 - config de LLM por papel (`/llm`, Fase 54): so leitura, mesma
+    classe de seguranca de `/`, `/inbox`, `/history` e `/dashboard` (sem
+    opt-in extra, sem chamada de rede) - resolve o mesmo mapeamento
+    papel->provider/modelo que `pentagent.config.resolve_all` ja calcula
+    pro CLI (env var > `config/roles.yaml` > default de `/settings`),
+    nunca uma logica nova. So mostra se uma chave de API foi DETECTADA
+    (variavel de ambiente presente OU chave salva em `/settings` pro
+    provider certo) e se existe entrada na tabela de precos
+    (`pentagent/pricing.py`) - NUNCA a chave em si (mesma regra C1 de
+    sempre).
+
 Custo: `cost.brl` fica `None` de proposito - o projeto nao tem tabela de
 CONVERSAO em BRL configurada, entao nao inventamos esse valor. Ja `cost.usd` e
 real (Fase 50): soma de `cost_usd` por chamada, ja medido/estimado e gravado
@@ -1494,6 +1505,7 @@ def _page(title: str, body: str, auto_refresh_s: Optional[int] = None,
         "<a href='/dashboard'>Dashboard</a>"
         "<a href='/launch'>+ Novo run</a>"
         "<a href='/settings'>Configuracoes</a>"
+        "<a href='/llm'>LLM</a>"
         "<a href='/usage'>Consumo</a></div>"
         + (f"<div class='navgroup'><div class='navlabel'>Nesta pagina</div>"
            f"{page_links}</div>" if page_links else "")
@@ -1573,6 +1585,79 @@ def render_login_page(error: str = "", next_path: str = "/") -> str:
         "</label>"
         "<button type='submit' class='btn'>Entrar</button>"
         "</form></div></div></body></html>")
+
+
+def render_llm_config(runs_dir=None) -> str:
+    """Pagina `/llm` (Fase 55) - mostra, por PAPEL do agente (supervisor/
+    executor/synth/verifier/reporter - `pentagent.config.ROLES`), qual
+    provider/modelo seria usado numa execucao nova e de ONDE essa escolha
+    vem (variavel de ambiente > `config/roles.yaml` > default salvo em
+    `/settings`) - o MESMO mapeamento que `pentagent.config.resolve_all`
+    ja calcula pro CLI, nunca uma logica nova. So sinaliza se uma chave de
+    API foi detectada (variavel de ambiente do provider, ou chave salva em
+    `/settings` pro MESMO provider) e se o modelo tem entrada na tabela de
+    precos - nunca mostra a chave em si (C1)."""
+    from pentagent import config as _config
+    from pentagent import pricing as _pricing
+    from pentagent.llm import provider_env_var
+
+    saved = load_settings(runs_dir)
+    default_provider = saved.get("provider") or "ollama"
+    default_model = saved.get("model") or ""
+    roles_cfg = _config.load_roles_file()
+    mapping = _config.resolve_all(default_provider, default_model)
+
+    def _origem(role: str) -> str:
+        env_prov = os.environ.get(f"PENTAGENT_PROVIDER_{role.upper()}")
+        env_model = os.environ.get(f"PENTAGENT_MODEL_{role.upper()}")
+        if env_prov or env_model:
+            return "variavel de ambiente"
+        if role in roles_cfg:
+            return "config/roles.yaml"
+        return "default (/settings)"
+
+    def _chave_detectada(provider: str) -> bool:
+        if os.environ.get(provider_env_var(provider)):
+            return True
+        return bool(saved.get("api_key")) and (saved.get("provider") or "") == provider
+
+    rows = ""
+    for role in _config.ROLES:
+        provider, model = mapping[role]
+        origem = _origem(role)
+        chave_ok = _chave_detectada(provider)
+        preco_ok = _pricing.price_for(provider, model) is not None
+        chave_badge = (f"<span class='badge badge-done'>detectada</span>"
+                      if chave_ok else
+                      "<span class='badge' style='background:var(--warn-bg);"
+                      "color:var(--warn)'>nao detectada</span>")
+        preco_badge = (f"<span class='badge badge-done'>tabelado</span>"
+                      if preco_ok else
+                      "<span class='badge' style='background:var(--info-bg);"
+                      "color:var(--info)'>nao tabelado</span>")
+        rows += (
+            f"<tr><td><b>{_esc(role)}</b></td>"
+            f"<td>{_esc(provider or '-')}</td>"
+            f"<td>{_esc(model or '-')}</td>"
+            f"<td class='muted'>{_esc(origem)}</td>"
+            f"<td>{chave_badge}</td>"
+            f"<td>{preco_badge}</td></tr>")
+
+    body = (
+        "<div class='card'><h1>Configuracao de LLM por papel</h1>"
+        "<p class='muted'>Cada papel do agente (supervisor/executor/synth/"
+        "verifier/reporter - Fase 1/28) pode rodar num provider/modelo "
+        "diferente. Esta pagina so MOSTRA o que uma execucao nova "
+        "resolveria agora - mesma precedencia do CLI: variavel de "
+        "ambiente <code>PENTAGENT_PROVIDER_&lt;PAPEL&gt;</code>/"
+        "<code>PENTAGENT_MODEL_&lt;PAPEL&gt;</code> &gt; "
+        "<code>config/roles.yaml</code> &gt; default salvo em "
+        "<a href='/settings'>Configuracoes</a>. Nunca inicia nada e nunca "
+        "mostra nenhuma chave de API - so se uma foi DETECTADA.</p></div>"
+        "<table><tr><th>Papel</th><th>Provider</th><th>Modelo</th>"
+        "<th>Origem</th><th>Chave</th><th>Preco</th></tr>"
+        + rows + "</table>")
+    return _page("Config de LLM", body)
 
 
 def render_launch_form(error: str = "",
@@ -2167,6 +2252,12 @@ class ViewerHandler(BaseHTTPRequestHandler):
             # Fase 50: so leitura, mesma classe de seguranca de / /inbox
             # /history (C8) - sem opt-in extra, sem chamada de rede.
             self._send(200, render_dashboard(self.runs_dir).encode("utf-8"))
+            return
+
+        if path == "/llm":
+            # Fase 55: so leitura, mesma classe de seguranca de /dashboard
+            # (C11) - sem opt-in extra, sem chamada de rede.
+            self._send(200, render_llm_config(self.runs_dir).encode("utf-8"))
             return
 
         if path == "/launch":
