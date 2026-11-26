@@ -25,6 +25,17 @@ DEFAULT_BASE_URLS = {
     "lmstudio": "http://localhost:1234/v1",
 }
 
+# Fase 27: cada provider tem sua propria env var "dona". Resolver a API key
+# por ESSA env var primeiro evita o bug em que `OPENAI_API_KEY` (presente no
+# ambiente por outro motivo, ou so parcialmente exportada) vazava prioridade
+# sobre `OPENROUTER_API_KEY`/`GROQ_API_KEY` mesmo quando o provider pedido
+# explicitamente (`--models openrouter:...`) era outro.
+_PROVIDER_ENV_VARS = {
+    "openai": "OPENAI_API_KEY",
+    "openrouter": "OPENROUTER_API_KEY",
+    "groq": "GROQ_API_KEY",
+}
+
 
 class LLMError(Exception):
     """Erro de comunicacao com o provedor de modelo."""
@@ -63,12 +74,23 @@ class LLMClient:
             self.base_url = base_url or DEFAULT_BASE_URLS.get(
                 self.provider, DEFAULT_BASE_URLS["openai"]
             )
-            self.api_key = (
-                api_key
-                or os.getenv("OPENAI_API_KEY", "")
-                or os.getenv("OPENROUTER_API_KEY", "")
-                or os.getenv("GROQ_API_KEY", "")
-            )
+            # Fase 27: tenta primeiro a env var DONA do provider pedido -
+            # isso e o que faz `--models openrouter:x` respeitar
+            # OPENROUTER_API_KEY mesmo com OPENAI_API_KEY tambem setada no
+            # ambiente. So cai no fallback generico (ordem antiga, mantida
+            # por compatibilidade com setups que so usam uma env var
+            # qualquer) quando o provider nao e um dos 3 mapeados ou a env
+            # var dona dele esta vazia.
+            primary_env = _PROVIDER_ENV_VARS.get(self.provider)
+            self.api_key = api_key or ""
+            if not self.api_key and primary_env:
+                self.api_key = os.getenv(primary_env, "")
+            if not self.api_key:
+                self.api_key = (
+                    os.getenv("OPENROUTER_API_KEY", "")
+                    or os.getenv("OPENAI_API_KEY", "")
+                    or os.getenv("GROQ_API_KEY", "")
+                )
             if self.provider in ("ollama", "lmstudio") and not self.api_key:
                 self.api_key = "local"
 
