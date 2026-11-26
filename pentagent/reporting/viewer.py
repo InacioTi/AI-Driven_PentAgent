@@ -67,6 +67,19 @@ Guardrails (todos verificados em tests/test_p2_viewer.py):
     (achados confirmados, custo USD ja medido na trilha de auditoria).
     Nenhum valor novo e estimado aqui, so agregado entre runs.
 
+  * C9 - cookie de sessao para o token (Fase 51): depois que o operador
+    acerta o token UMA vez (via `?token=` ou header `X-Pentagent-Token`),
+    o viewer reemite um cookie `pentagent_token` (`HttpOnly` - JS da
+    propria pagina nao le; `SameSite=Lax` - nunca enviado num POST
+    cross-site, so em navegacao normal dentro do proprio viewer; sem
+    `Secure` porque o uso padrao e HTTP em loopback) pra sidebar e
+    formularios funcionarem sem repetir `?token=` em toda URL. So e
+    ACEITO depois de uma autenticacao valida por header/query - nunca cria
+    uma sessao nova sozinho. `SameSite=Lax` e o motivo de isso nao abrir
+    CSRF contra `/api/launch`/`/api/settings`: um POST disparado por outro
+    site NUNCA leva o cookie, so uma navegacao normal (GET) dentro do
+    proprio viewer leva - e todas as rotas que mudam algo aqui sao POST.
+
 Custo: `cost.brl` fica `None` de proposito - o projeto nao tem tabela de
 CONVERSAO em BRL configurada, entao nao inventamos esse valor. Ja `cost.usd` e
 real (Fase 50): soma de `cost_usd` por chamada, ja medido/estimado e gravado
@@ -83,10 +96,11 @@ import secrets
 import subprocess
 import sys
 from datetime import datetime, timezone
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from pentagent.reporting import hitl_bridge as _hitl
 from pentagent.knowledge import mitre as _mitre
@@ -1937,6 +1951,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self._maybe_set_token_cookie()
         self.end_headers()
         self.wfile.write(body)
 
@@ -1944,16 +1959,54 @@ class ViewerHandler(BaseHTTPRequestHandler):
         self.send_response(303)
         self.send_header("Location", location)
         self.send_header("Content-Length", "0")
+        self._maybe_set_token_cookie()
         self.end_headers()
+
+    def _maybe_set_token_cookie(self) -> None:
+        """Fase 51 (C9): reemite `pentagent_token` em TODA resposta de uma
+        requisicao ja autenticada (idempotente - so renova o prazo).
+        NUNCA chamado antes de `_authorized` confirmar o token certo, e
+        nunca quando o servidor nao tem token configurado."""
+        token = getattr(self, "_token_to_remember", None)
+        if not token:
+            return
+        value = quote(token, safe="")
+        self.send_header(
+            "Set-Cookie",
+            f"pentagent_token={value}; Path=/; HttpOnly; SameSite=Lax; "
+            "Max-Age=43200")
+
+    def _extract_token(self, query: dict) -> str:
+        """Header explicito > `?token=` > cookie de sessao (Fase 51, C9) -
+        nessa ordem, pra um token explicito na requisicao sempre vencer um
+        cookie antigo."""
+        given = self.headers.get("X-Pentagent-Token") or ""
+        if given:
+            return given
+        vals = query.get("token") or []
+        if vals and vals[0]:
+            return vals[0]
+        cookie_header = self.headers.get("Cookie") or ""
+        if cookie_header:
+            jar = SimpleCookie()
+            try:
+                jar.load(cookie_header)
+            except Exception:
+                return ""
+            if "pentagent_token" in jar:
+                return jar["pentagent_token"].value
+        return ""
 
     def _authorized(self, query: dict) -> bool:
         if not self.token:
             return True
-        given = self.headers.get("X-Pentagent-Token") or ""
-        if not given:
-            vals = query.get("token") or []
-            given = vals[0] if vals else ""
-        return given == self.token
+        given = self._extract_token(query)
+        ok = given == self.token
+        if ok:
+            # Fase 51: lembra o token pra `_send`/`_redirect` reemitirem o
+            # cookie nesta resposta - so depois de confirmado certo aqui.
+            self._token_to_remember = self.token
+        return ok
 
     # -- rotas ---------------------------------------------------------- #
     def do_GET(self):  # noqa: N802 (API do BaseHTTPRequestHandler)
@@ -2001,10 +2054,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
                            b"viewer (suba com --launch-ui e --token)",
                            "text/plain; charset=utf-8")
                 return
-            given_token = self.headers.get("X-Pentagent-Token") or ""
-            if not given_token:
-                vals = query.get("token") or []
-                given_token = vals[0] if vals else ""
+            given_token = self._extract_token(query)
             defaults = load_settings(self.runs_dir)
             self._send(200, render_launch_form(
                 token=given_token, defaults=defaults).encode("utf-8"))
@@ -2019,10 +2069,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
                            b"neste viewer (suba com --launch-ui e --token)",
                            "text/plain; charset=utf-8")
                 return
-            given_token = self.headers.get("X-Pentagent-Token") or ""
-            if not given_token:
-                vals = query.get("token") or []
-                given_token = vals[0] if vals else ""
+            given_token = self._extract_token(query)
             saved = load_settings(self.runs_dir)
             notice = ("Configuracoes salvas."
                       if (query.get("saved") or [""])[0] == "1" else "")

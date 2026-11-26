@@ -382,7 +382,11 @@ python -m pentagent viewer --hitl-ui --port 8787   # read-only por padrão;
 # com achado já confirmado; custo em USD é o mesmo já medido/estimado
 # por chamada (Fase 15), agora também quebrado por provider/modelo -
 # útil pra comparar custo x eficácia entre modelos. Leitura pura, sem
-# exigir --launch-ui/token (mesma classe de / /inbox /history):
+# exigir --launch-ui/token (mesma classe de / /inbox /history). Fase 51:
+# depois de acertar o token uma vez (?token= ou header), o viewer grava
+# um cookie de sessão (HttpOnly, SameSite=Lax) - dá pra navegar pelos
+# links da sidebar e usar os formulários sem repetir ?token= em toda
+# URL:
 python -m pentagent viewer --launch-ui --token $PENTAGENT_VIEWER_TOKEN --port 8787
 
 # deriva o escopo apenas dos alvos afetados pelo diff (gate de CI)
