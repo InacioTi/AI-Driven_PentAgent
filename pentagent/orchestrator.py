@@ -105,6 +105,14 @@ class RunConfig:
     temperature: float = 0.2
     mode: str = "interactive"          # interactive | auto | dry
     max_steps: int = 25
+    # Fase 26: orcamento de passos ADAPTATIVO mas bounded - nunca um
+    # numero magico fixo que estoura silenciosamente. O teto PRINCIPAL
+    # continua sendo `max_steps`; esta extensao so e concedida quando o
+    # teto e atingido com achado AINDA NAO verificado (ver
+    # `Orchestrator._budget_exhausted`), para nao descartar um achado a
+    # um passo de ser confirmado/descartado por evidencia - nunca para
+    # exploracao nova, e sempre limitada a este numero de passos extra.
+    max_steps_verify_extension: int = 3
     run_id: str = ""
     runs_dir: Path = field(default_factory=lambda: Path("runs"))
     auto_yes: bool = False             # aprova caution automaticamente
@@ -339,6 +347,7 @@ class Orchestrator:
         self._task_approval_reuses = 0
         self._noop_streak = 0  # decisoes seguidas do supervisor sem progresso
         self._failure_streak = {}  # Fase 24/25: streak de falha por (fase,objetivo)
+        self._verify_extension_used = 0  # Fase 26: extensao de orcamento concedida
         # Fase 14 / P2.2: quantas sinteses tiveram parsing degradado no run.
         self._synth_degraded = 0
         # Fase 14 / P2.4: quantos itens do Synth precisaram de aperto de schema
@@ -638,6 +647,37 @@ class Orchestrator:
                       f"autorizado(s), {len(deny)} negado(s)[/dim]")
 
     # ------------------------------------------------------------------ #
+    def _budget_exhausted(self) -> bool:
+        """Fase 26: orcamento de passos adaptativo, mas BOUNDED e
+        deterministico (``a IA nunca e a autoridade`` tambem se aplica a
+        quando o run para).
+
+        O teto PRINCIPAL continua sendo ``cfg.max_steps`` - isso nao muda,
+        e nunca e o Supervisor (LLM) quem decide a extensao. A UNICA
+        extensao concedida e para deixar a barreira de verificacao forcada
+        da Fase 29 (``_accept_done``) terminar o que ja comecou: se o teto
+        foi atingido mas ainda existe achado que nunca passou por nenhuma
+        tentativa de verificacao, o controller concede ate
+        ``cfg.max_steps_verify_extension`` passos extras - NUNCA para
+        exploracao nova - para nao descartar um achado que estava a UM
+        passo de ser confirmado/descartado por evidencia so porque o
+        orcamento normal acabou no momento errado. Esgotada a extensao (ou
+        quando nao ha mais achado pendente de verificar), o run encerra de
+        qualquer forma - nunca cresce sem limite.
+        """
+        if self.state.steps_done < self.cfg.max_steps:
+            return False
+        unverified = any(
+            f.status != "confirmado" and f.id not in self._verified_ids
+            for f in self.state.findings)
+        if not unverified:
+            return True
+        if self._verify_extension_used >= self.cfg.max_steps_verify_extension:
+            return True
+        self._verify_extension_used += 1
+        return False
+
+    # ------------------------------------------------------------------ #
     def run(self) -> RunState:
         console.print(f"[bold]run[/bold] {self.cfg.run_id} | alvo={self.cfg.targets}"
                       f" | modo={self.cfg.mode}")
@@ -702,7 +742,7 @@ class Orchestrator:
                                count=n_sc)
 
         try:
-            while self.state.steps_done < self.cfg.max_steps and not self.state.done:
+            while not self._budget_exhausted() and not self.state.done:
                 # P2.1: qualquer edicao do scope.yaml durante o run e auditada
                 # (antes e depois do passo, para pegar mudancas em comando longo).
                 self._poll_scope_changes()
@@ -722,7 +762,12 @@ class Orchestrator:
             self.audit.lifecycle("interrompido pelo operador")
 
         if not self.state.done and not self.state.stop_reason:
-            self.state.stop_reason = f"limite de passos ({self.cfg.max_steps}) atingido"
+            extra = (
+                f" (+{self._verify_extension_used} passo(s) extra "
+                "concedido(s) para tentar terminar verificacao pendente)"
+                if self._verify_extension_used else "")
+            self.state.stop_reason = (
+                f"limite de passos ({self.cfg.max_steps}) atingido{extra}")
 
         # sintese de achados ao final (se ainda nao houve update_findings tardio)
         self._synthesize(force=False)

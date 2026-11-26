@@ -210,6 +210,7 @@ def cmd_run(args) -> int:
         targets=targets, scope_entries=scope, provider=args.provider,
         model=args.model, base_url=args.base_url, api_key=args.api_key,
         temperature=args.temperature, mode=args.mode, max_steps=args.max_steps,
+        max_steps_verify_extension=args.max_steps_verify_extension,
         runs_dir=PROJECT_ROOT / "runs", auto_yes=args.yes,
         auto_yes_tools=frozenset(
             t.strip().lower() for t in getattr(args, 'yes_tools', '').split(',')
@@ -1694,6 +1695,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="interactive: HITL nos intrusivos | auto: SAFE automaticos | "
                         "dry: apenas plano")
     r.add_argument("--max-steps", type=int, default=25)
+    r.add_argument("--max-steps-verify-extension", type=int, default=3,
+                   help="Fase 26: passos extra alem de --max-steps so "
+                        "concedidos para terminar verificacao de achado "
+                        "ja pendente quando o teto normal e atingido "
+                        "(nunca para exploracao nova)")
     r.add_argument("--yes", action="store_true",
                    help="auto-aprova comandos intrusivos (usar com criterio)")
     r.add_argument("--yes-tools", default="",
