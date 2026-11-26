@@ -6,7 +6,7 @@ run`), em vez de so ler ou aprovar algo que o agente ja pediu - por isso e
 o ponto mais parecido com o padrao que tornou o ARTEX perigoso (FBI
 FLASH-20261113-001). Cobre as mitigacoes deliberadas:
 
-  1. `--launch-ui` exige `--token` SEMPRE, mesmo em bind loopback;
+  1. `--launch-ui` exige `--password` SEMPRE, mesmo em bind loopback;
   2. liga `--hitl-ui` automaticamente - nenhum CAUTION e auto-aprovado;
   3. nunca aceita `--yes`/auto-aprovacao vindo do formulario;
   4. alvo/tipo/escopo viram `--flag=valor` (forma com `=`) - um valor
@@ -49,7 +49,8 @@ def server_launch(runs_dir: Path, monkeypatch):
     monkeypatch.setattr("pentagent.reporting.viewer.subprocess.Popen", _fake_popen)
 
     srv, host = build_server(runs_dir=runs_dir, host="127.0.0.1", port=0,
-                             token="s3gredo", launch_enabled=True)
+                             username="op", password="s3gredo",
+                             launch_enabled=True)
     port = srv.server_address[1]
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()
@@ -80,9 +81,15 @@ def _post(url: str, fields: dict, headers=None):
         return e.code, e.read().decode("utf-8", "replace"), getattr(e, "url", None)
 
 
+def _basic(user: str, pw: str) -> dict:
+    import base64
+    tok = base64.b64encode(f"{user}:{pw}".encode()).decode()
+    return {"Authorization": f"Basic {tok}"}
+
+
 # --------------------------------------------------------------------------- #
 # build_server - exigencias de seguranca na configuracao
-def test_build_server_launch_sem_token_falha_mesmo_em_loopback(runs_dir):
+def test_build_server_launch_sem_password_falha_mesmo_em_loopback(runs_dir):
     with pytest.raises(ViewerError, match="--launch-ui"):
         build_server(runs_dir=runs_dir, host="127.0.0.1", port=0,
                      launch_enabled=True)
@@ -90,7 +97,7 @@ def test_build_server_launch_sem_token_falha_mesmo_em_loopback(runs_dir):
 
 def test_build_server_launch_liga_hitl_automaticamente(runs_dir):
     srv, _ = build_server(runs_dir=runs_dir, host="127.0.0.1", port=0,
-                          token="t", launch_enabled=True)
+                          username="op", password="t", launch_enabled=True)
     try:
         assert srv.RequestHandlerClass.hitl_enabled is True
         assert srv.RequestHandlerClass.launch_enabled is True
@@ -98,7 +105,7 @@ def test_build_server_launch_liga_hitl_automaticamente(runs_dir):
         srv.server_close()
 
 
-def test_build_server_sem_launch_nao_exige_token_em_loopback(runs_dir):
+def test_build_server_sem_launch_nao_exige_password_em_loopback(runs_dir):
     srv, _ = build_server(runs_dir=runs_dir, host="127.0.0.1", port=0)
     try:
         assert srv.RequestHandlerClass.launch_enabled is False
@@ -222,29 +229,57 @@ def test_post_api_launch_403_quando_desabilitado(runs_dir):
 
 
 # --------------------------------------------------------------------------- #
-# HTTP - rotas habilitadas (launch_enabled=True, token obrigatorio)
+# HTTP - rotas habilitadas (launch_enabled=True, login obrigatorio)
 def test_get_launch_form_quando_habilitado(server_launch):
     base, _, _ = server_launch
-    code, body = _get(f"{base}/launch",
-                      headers={"X-Pentagent-Token": "s3gredo"})
+    code, body = _get(f"{base}/launch", headers=_basic("op", "s3gredo"))
     assert code == 200
     assert "novo run" in body.lower() or "<form" in body.lower()
 
 
-def test_get_launch_propaga_token_para_o_action_do_form(server_launch):
-    # bug real corrigido: sem isso, o botao "Iniciar run" do navegador dava
-    # 401 mesmo depois de abrir a pagina certa com o token na URL, porque
-    # o <form action="/api/launch"> nao carregava o token pro POST.
+def test_sessao_cookie_e_suficiente_para_form_de_launch(server_launch):
+    # Fase 53: o formulario nunca mais embute credencial na URL de acao -
+    # a autorizacao do POST vem so do cookie de sessao criado em /login.
+    # Isso elimina de raiz o bug que a Fase 25 corrigia manualmente (token
+    # que nao chegava no <form action>).
+    import http.cookiejar
+    import urllib.request as ur
+    base, _, chamadas = server_launch
+    jar = http.cookiejar.CookieJar()
+    opener = ur.build_opener(ur.HTTPCookieProcessor(jar))
+    data = urllib.parse.urlencode(
+        {"username": "op", "password": "s3gredo", "next": "/launch"}).encode()
+    opener.open(ur.Request(f"{base}/login", data=data, method="POST"), timeout=10)
+    assert {c.name for c in jar} == {"pentagent_session"}
+
+    r = opener.open(f"{base}/launch", timeout=10)
+    body = r.read().decode("utf-8", "replace")
+    assert r.status == 200
+    assert "action='/api/launch'" in body  # nunca mais ?token= na action
+
+    post_data = urllib.parse.urlencode(
+        {"targets": "https://alvo.local", "type": "web"}).encode()
+    try:
+        r2 = opener.open(ur.Request(f"{base}/api/launch", data=post_data,
+                                    method="POST"), timeout=10)
+        status = r2.status
+    except urllib.error.HTTPError as e:
+        # Popen mockado - o run nao existe de verdade em disco, entao o
+        # redirect 303 (seguido automaticamente) cai num /run/<id> 404; o
+        # que importa aqui e que o POST foi AUTORIZADO (nao deu 401) so
+        # com o cookie de sessao, sem nenhum token na action do form.
+        status = e.code
+    assert status == 404
+    assert len(chamadas) == 1
+
+
+def test_password_protege_launch(server_launch):
     base, _, _ = server_launch
-    code, body = _get(f"{base}/launch?token=s3gredo")
+    # GET de pagina HTML sem login -> redirect pra /login (nunca 401 cru)
+    code, body = _get(f"{base}/launch")
     assert code == 200
-    assert "action='/api/launch?token=s3gredo'" in body
-
-
-def test_token_protege_launch(server_launch):
-    base, _, _ = server_launch
-    code, _ = _get(f"{base}/launch")
-    assert code == 401
+    assert "Entrar" in body
+    # POST na API sem login -> 401 (cliente programatico)
     code2, _, _ = _post(f"{base}/api/launch", {"targets": "https://x"})
     assert code2 == 401
 
@@ -254,7 +289,7 @@ def test_post_api_launch_sucesso_spawna_e_redireciona(server_launch):
     code, _, final_url = _post(
         f"{base}/api/launch",
         {"targets": "https://alvo.local", "type": "web"},
-        headers={"X-Pentagent-Token": "s3gredo"})
+        headers=_basic("op", "s3gredo"))
     # urllib ja seguiu o redirect 303 para /run/<id>; como o Popen esta
     # mockado, nenhum run de verdade foi escrito em disco, entao a pagina
     # do run responde 404 - o que importa aqui e que o REDIRECT apontou
@@ -272,7 +307,7 @@ def test_post_api_launch_sucesso_spawna_e_redireciona(server_launch):
 def test_post_api_launch_sem_alvo_retorna_400_com_form(server_launch):
     base, _, chamadas = server_launch
     code, body, _ = _post(f"{base}/api/launch", {"targets": ""},
-                          headers={"X-Pentagent-Token": "s3gredo"})
+                          headers=_basic("op", "s3gredo"))
     assert code == 400
     assert "alvo" in body.lower()
     assert not chamadas

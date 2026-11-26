@@ -9,10 +9,11 @@ Decisoes de guardrail verificadas aqui:
   * C2 - estritamente READ-ONLY: so GET responde; POST/DELETE -> 405;
   * C3 - `run_id` validado contra a lista de runs conhecidos (sem path traversal)
     -> id desconhecido/malicioso = 404, nunca leitura de arquivo arbitrario;
-  * C4 - bind em loopback por padrao; bind externo sem token -> erro fail-closed.
+  * C4 - bind em loopback por padrao; bind externo sem senha -> erro fail-closed.
 """
 from __future__ import annotations
 
+import base64
 import json
 import threading
 import urllib.error
@@ -90,12 +91,18 @@ def server(runs_dir: Path):
         srv.server_close()
 
 
-def _get(url: str):
+def _get(url: str, headers=None):
+    req = urllib.request.Request(url, headers=headers or {})
     try:
-        with urllib.request.urlopen(url, timeout=10) as r:
+        with urllib.request.urlopen(req, timeout=10) as r:
             return r.status, r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         return e.code, e.read().decode("utf-8", "replace")
+
+
+def _basic(user: str, pw: str) -> dict:
+    token = base64.b64encode(f"{user}:{pw}".encode()).decode()
+    return {"Authorization": f"Basic {token}"}
 
 
 # --------------------------------------------------------------------------- #
@@ -212,29 +219,32 @@ def test_http_is_read_only(server):
         assert e.code == 405
 
 
-def test_http_token_required_when_configured(runs_dir):
+def test_http_password_required_when_configured(runs_dir):
     srv, _ = build_server(runs_dir=runs_dir, host="127.0.0.1", port=0,
-                          token="tok123")
+                          username="op", password="s3nha")
     port = srv.server_address[1]
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()
     try:
         base = f"http://127.0.0.1:{port}"
-        code, _ = _get(base + "/")
-        assert code == 401
-        code, body = _get(base + "/?token=tok123")
+        # sem credencial -> GET de pagina HTML REDIRECIONA pra /login (Fase
+        # 53), nao 401 cru - urlopen segue o redirect e devolve 200.
+        code, body = _get(base + "/")
+        assert code == 200 and "Entrar" in body
+        # com Basic Auth certo -> acessa normalmente
+        code, body = _get(base + "/", headers=_basic("op", "s3nha"))
         assert code == 200 and "run-abc" in body
     finally:
         srv.shutdown()
         srv.server_close()
 
 
-def test_non_loopback_bind_requires_token(runs_dir):
+def test_non_loopback_bind_requires_password(runs_dir):
     with pytest.raises(ViewerError):
-        build_server(runs_dir=runs_dir, host="0.0.0.0", port=0, token="")
-    # com token explicito, e permitido (nao sobe de fato: port 0 e fecha)
+        build_server(runs_dir=runs_dir, host="0.0.0.0", port=0, password="")
+    # com senha explicita, e permitido (nao sobe de fato: port 0 e fecha)
     srv, host = build_server(runs_dir=runs_dir, host="0.0.0.0", port=0,
-                             token="tok123")
+                             username="op", password="tok123")
     srv.server_close()
     assert host == "0.0.0.0"
 

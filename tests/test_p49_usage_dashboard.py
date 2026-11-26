@@ -8,9 +8,10 @@ Cobre:
     fetch, sucesso com tabela de metricas; garante que a chave crua nunca
     aparece no HTML renderizado.
   * Rotas HTTP `/usage` (GET) via servidor real: 403 com launch_enabled=False,
-    200 com token valido, e que o viewer nunca chama a rede de verdade (a
-    chamada HTTP e sempre mockada nos testes).
+    200 com login valido (Fase 53: Basic Auth nos testes), e que o viewer
+    nunca chama a rede de verdade (a chamada HTTP e sempre mockada).
 """
+import base64
 import threading
 import urllib.error
 import urllib.parse
@@ -27,6 +28,11 @@ def _get(url: str, headers=None):
             return r.status, r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         return e.code, e.read().decode("utf-8", "replace")
+
+
+def _basic(user: str, pw: str) -> dict:
+    tok = base64.b64encode(f"{user}:{pw}".encode()).decode()
+    return {"Authorization": f"Basic {tok}"}
 
 
 # --------------------------------------------------------------------- #
@@ -220,9 +226,10 @@ def test_render_sucesso_formata_valores_none_como_travessao():
 # Rotas HTTP /usage (servidor real)
 # --------------------------------------------------------------------- #
 
-def _start_server(tmp_path, launch_enabled=True, token="tok-p49"):
+def _start_server(tmp_path, launch_enabled=True, password="tok-p49"):
     srv, host = viewer.build_server(runs_dir=tmp_path, host="127.0.0.1", port=0,
-                                    token=token, launch_enabled=launch_enabled)
+                                    username="admin", password=password,
+                                    launch_enabled=launch_enabled)
     port = srv.server_address[1]
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()
@@ -236,7 +243,7 @@ def _stop_server(srv, th):
 
 
 def test_usage_route_403_quando_launch_desabilitado(tmp_path):
-    srv, th, base = _start_server(tmp_path, launch_enabled=False, token="")
+    srv, th, base = _start_server(tmp_path, launch_enabled=False, password="")
     try:
         status, _ = _get(f"{base}/usage")
         assert status == 403
@@ -244,10 +251,10 @@ def test_usage_route_403_quando_launch_desabilitado(tmp_path):
         _stop_server(srv, th)
 
 
-def test_usage_route_200_com_token_sem_chave_salva(tmp_path):
-    srv, th, base = _start_server(tmp_path, launch_enabled=True, token="tok-p49")
+def test_usage_route_200_com_login_sem_chave_salva(tmp_path):
+    srv, th, base = _start_server(tmp_path, launch_enabled=True, password="tok-p49")
     try:
-        status, body = _get(f"{base}/usage?token=tok-p49")
+        status, body = _get(f"{base}/usage", headers=_basic("admin", "tok-p49"))
         assert status == 200
         assert "Nenhuma chave salva" in body
     finally:
@@ -262,7 +269,7 @@ def test_usage_route_nunca_chama_rede_de_verdade_mesmo_com_chave_openrouter_salv
         {"provider": "openrouter", "model": "", "base_url": "", "api_key": "sk-or-fake"},
         tmp_path,
     )
-    srv, th, base = _start_server(tmp_path, launch_enabled=True, token="tok-p49")
+    srv, th, base = _start_server(tmp_path, launch_enabled=True, password="tok-p49")
     try:
         with patch.object(
             viewer, "fetch_openrouter_usage",
@@ -272,7 +279,7 @@ def test_usage_route_nunca_chama_rede_de_verdade_mesmo_com_chave_openrouter_salv
                 "limit_remaining": None, "is_free_tier": True,
             }},
         ) as mocked:
-            status, body = _get(f"{base}/usage?token=tok-p49")
+            status, body = _get(f"{base}/usage", headers=_basic("admin", "tok-p49"))
         assert status == 200
         assert "sk-or-...fake" in body
         assert "sk-or-fake" not in body
@@ -286,10 +293,10 @@ def test_usage_route_com_provider_nao_openrouter_nao_chama_fetch(tmp_path):
         {"provider": "ollama", "model": "", "base_url": "", "api_key": "chave-ollama"},
         tmp_path,
     )
-    srv, th, base = _start_server(tmp_path, launch_enabled=True, token="tok-p49")
+    srv, th, base = _start_server(tmp_path, launch_enabled=True, password="tok-p49")
     try:
         with patch.object(viewer, "fetch_openrouter_usage") as mocked:
-            status, body = _get(f"{base}/usage?token=tok-p49")
+            status, body = _get(f"{base}/usage", headers=_basic("admin", "tok-p49"))
         assert status == 200
         assert "so sabe consultar consumo da OpenRouter" in body
         mocked.assert_not_called()

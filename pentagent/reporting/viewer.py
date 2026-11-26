@@ -20,13 +20,13 @@ Guardrails (todos verificados em tests/test_p2_viewer.py):
   * C3 - sem path traversal: `run_id` e validado contra a lista de runs
     conhecidos; nunca e concatenado direto no caminho. Desconhecido -> 404.
   * C4 - exposicao de rede: bind em 127.0.0.1 por padrao. Bind externo exige
-    `--token` explicito (fail-closed, nunca silencioso).
+    `--password` explicito (fail-closed, nunca silencioso) - ver C9/C10.
   * C5 - lancar um run pela web (Fase 25, opt-in via `--launch-ui`, default
     DESLIGADO) e a UNICA excecao que de fato inicia uma acao ofensiva nova
     a partir do viewer - por isso e o ponto mais parecido com o padrao que
     tornou o ARTEX perigoso (FBI FLASH-20261113-001: consoles sem
     autenticacao conseguindo disparar operacoes remotamente). Diferencas
-    deliberadas em relacao ao ARTEX: (1) `--launch-ui` EXIGE `--token`
+    deliberadas em relacao ao ARTEX: (1) `--launch-ui` EXIGE `--password`
     SEMPRE, mesmo em bind loopback (nao e opcional como nas outras rotas);
     (2) habilita `--hitl-ui` automaticamente - nenhum comando CAUTION do
     run lancado e auto-aprovado, o operador aprova pela MESMA pagina;
@@ -38,7 +38,7 @@ Guardrails (todos verificados em tests/test_p2_viewer.py):
     `subprocess.Popen`, nunca pula a validacao.
 
   * C6 - configuracao persistida (`/settings`, Fase 48, mesmo opt-in de
-    C5 - exige `--launch-ui` + `--token`): grava defaults de provider/
+    C5 - exige `--launch-ui` + `--password`): grava defaults de provider/
     modelo/base-url/chave de API num arquivo JSON dentro do runs-dir
     (`.viewer_settings.json`, permissao 0600 desde a criacao, NUNCA
     versionado - ver `.gitignore`). So pre-preenche o formulario de
@@ -67,18 +67,30 @@ Guardrails (todos verificados em tests/test_p2_viewer.py):
     (achados confirmados, custo USD ja medido na trilha de auditoria).
     Nenhum valor novo e estimado aqui, so agregado entre runs.
 
-  * C9 - cookie de sessao para o token (Fase 51): depois que o operador
-    acerta o token UMA vez (via `?token=` ou header `X-Pentagent-Token`),
-    o viewer reemite um cookie `pentagent_token` (`HttpOnly` - JS da
+  * C9 - login usuario/senha com sessao por cookie (Fase 53, substitui o
+    cookie de token da Fase 51): o operador autentica uma vez em `/login`
+    (usuario+senha configurados via `--username`/`--password`, comparados
+    com `hmac.compare_digest` - tempo constante, nunca `==` puro). Sucesso
+    gera um id de sessao aleatorio (`secrets.token_urlsafe`, nunca a senha
+    em si) guardado em MEMORIA do processo (nunca em disco) com validade de
+    12h, devolvido num cookie `pentagent_session` (`HttpOnly` - JS da
     propria pagina nao le; `SameSite=Lax` - nunca enviado num POST
     cross-site, so em navegacao normal dentro do proprio viewer; sem
-    `Secure` porque o uso padrao e HTTP em loopback) pra sidebar e
-    formularios funcionarem sem repetir `?token=` em toda URL. So e
-    ACEITO depois de uma autenticacao valida por header/query - nunca cria
-    uma sessao nova sozinho. `SameSite=Lax` e o motivo de isso nao abrir
-    CSRF contra `/api/launch`/`/api/settings`: um POST disparado por outro
-    site NUNCA leva o cookie, so uma navegacao normal (GET) dentro do
+    `Secure` porque o uso padrao e HTTP em loopback). Rota HTML sem sessao
+    valida -> redirect 303 pra `/login` (nunca 401 cru, pra nao forcar o
+    operador a digitar usuario/senha na URL); rota `/api/*` sem sessao
+    valida -> 401 (cliente programatico, nao navegador - ver C10). `POST
+    /logout` invalida a sessao atual. `SameSite=Lax` e o motivo de isso nao
+    abrir CSRF contra `/api/launch`/`/api/settings`: um POST disparado por
+    outro site NUNCA leva o cookie, so uma navegacao normal (GET) dentro do
     proprio viewer leva - e todas as rotas que mudam algo aqui sao POST.
+
+  * C10 - acesso programatico (scripts/curl, Fase 53): alternativa ao
+    cookie de sessao, aceita HTTP Basic Auth (`Authorization: Basic
+    base64(usuario:senha)`) com as MESMAS credenciais de `/login`,
+    comparadas da mesma forma (`hmac.compare_digest`). Nunca aceita
+    usuario/senha via query string (apareceria em logs de proxy/historico
+    do navegador) - so header ou cookie de sessao.
 
 Custo: `cost.brl` fica `None` de proposito - o projeto nao tem tabela de
 CONVERSAO em BRL configurada, entao nao inventamos esse valor. Ja `cost.usd` e
@@ -88,6 +100,8 @@ no audit.jsonl pela Fase 15 (tokens x tabela deterministica em
 """
 from __future__ import annotations
 
+import base64
+import hmac
 import ipaddress
 import json
 import os
@@ -95,6 +109,7 @@ import re
 import secrets
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1464,7 +1479,11 @@ def _page(title: str, body: str, auto_refresh_s: Optional[int] = None,
         + "</nav>"
         "<div class='sidefoot muted'>read-only<br>loopback"
         + (f"<br>atualiza a cada {int(auto_refresh_s)}s"
-           if auto_refresh_s else "") + "</div>"
+           if auto_refresh_s else "")
+        + "<form method='post' action='/logout' style='margin-top:.6rem'>"
+          "<button type='submit' class='btn btn-ghost' style='width:100%;"
+          "font-size:.78rem;padding:.35rem .6rem'>Sair</button></form>"
+        + "</div>"
         "</aside>")
     return (
         "<!doctype html><html lang='pt-br'><head><meta charset='utf-8'>"
@@ -1509,7 +1528,33 @@ def _new_run_id() -> str:
     return f"web-{ts}-{secrets.token_hex(3)}"
 
 
-def render_launch_form(error: str = "", token: str = "",
+def render_login_page(error: str = "", next_path: str = "/") -> str:
+    """Pagina `/login` (Fase 53) - unica pagina HTML alcancavel sem sessao
+    valida. Formulario simples usuario+senha, SEM a sidebar/layout de
+    `_page` (nao faz sentido mostrar links que o operador ainda nao pode
+    acessar)."""
+    err_html = f"<p class='err'>{_esc(error)}</p>" if error else ""
+    return (
+        "<!doctype html><html lang='pt-br'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<title>PentAgent Viewer - Login</title>"
+        f"<style>{_CSS}</style></head><body>"
+        "<div class='wrap' style='max-width:360px;margin:3rem auto'>"
+        "<div class='card'>"
+        "<h1>\U0001f426\u200d\u2b1b LaboraCorvo</h1>"
+        "<p class='muted'>PentAgent Viewer</p>"
+        f"{err_html}"
+        "<form method='post' action='/login'>"
+        f"<input type='hidden' name='next' value='{_esc(next_path)}'>"
+        "<label>Usuario<input type='text' name='username' required "
+        "autofocus></label>"
+        "<label>Senha<input type='password' name='password' required>"
+        "</label>"
+        "<button type='submit' class='btn'>Entrar</button>"
+        "</form></div></div></body></html>")
+
+
+def render_launch_form(error: str = "",
                        defaults: Optional[dict] = None) -> str:
     """Pagina `/launch` - formulario para iniciar um novo run (Fase 25).
 
@@ -1517,12 +1562,9 @@ def render_launch_form(error: str = "", token: str = "",
     lancado por aqui sobe com `--hitl-ui` - comandos CAUTION continuam
     exigindo aprovacao humana, pela mesma pagina do run.
 
-    `token`: quando o viewer exige token (sempre que `--launch-ui` esta
-    ligado), o GET que carregou esta pagina ja trouxe o token (header ou
-    `?token=`) - ele e embutido na URL de acao do formulario para que o
-    POST tambem seja autorizado. Nunca colocado num campo de formulario
-    comum (apareceria no corpo da requisicao em vez da URL, e um iframe/
-    screenshot do formulario preenchido vazaria o token sem necessidade).
+    Fase 53: nao recebe mais token nenhum - a autorizacao do POST pra
+    `/api/launch` vem do cookie de sessao (`/login`), nunca de um segredo
+    embutido na URL de acao do formulario.
 
     `defaults` (Fase 48): configuracao persistida em `/settings`
     (`load_settings`) - pre-preenche provider/modelo/base-url pra nao
@@ -1541,9 +1583,6 @@ def render_launch_form(error: str = "", token: str = "",
         f"{_esc(p)}</option>"
         for p in _LLM_PROVIDERS)
     action = "/api/launch"
-    if token:
-        from urllib.parse import quote
-        action = f"/api/launch?token={quote(token)}"
     body = (
         "<h1>Novo run</h1>"
         f"{err_html}"
@@ -1805,12 +1844,11 @@ def apply_settings_form(form: Dict[str, List[str]], runs_dir=None) -> dict:
 
 
 def render_settings_form(saved: Optional[dict] = None, error: str = "",
-                         notice: str = "", token: str = "") -> str:
+                         notice: str = "") -> str:
     """Pagina `/settings` (Fase 48) - define os DEFAULTS de provider/
     modelo/base-url/chave que pre-preenchem o formulario `/launch`, pra
-    nao precisar redigitar a cada run. Mesma logica de token da pagina
-    de lancar run (embutido na URL de acao, nunca num campo de
-    formulario comum - ver docstring de `render_launch_form`)."""
+    nao precisar redigitar a cada run. Fase 53: autorizacao do POST vem do
+    cookie de sessao (`/login`) - nenhum token embutido na URL."""
     saved = saved or {}
     err_html = f"<p class='err'>{_esc(error)}</p>" if error else ""
     notice_html = f"<p class='muted'>{_esc(notice)}</p>" if notice else ""
@@ -1820,9 +1858,6 @@ def render_settings_form(saved: Optional[dict] = None, error: str = "",
         f"{_esc(p)}</option>"
         for p in _LLM_PROVIDERS)
     action = "/api/settings"
-    if token:
-        from urllib.parse import quote
-        action = f"/api/settings?token={quote(token)}"
     chave_atual = saved.get("api_key") or ""
     chave_status = (
         f"<p class='muted'>Chave atual salva: <code>{_esc(_mask_secret(chave_atual))}</code>. "
@@ -1972,7 +2007,9 @@ class ViewerHandler(BaseHTTPRequestHandler):
     """
 
     runs_dir = None
-    token = ""
+    username = "admin"
+    password = ""
+    sessions: Dict[str, float] = {}
     hitl_enabled = False
     launch_enabled = False
     server_version = "PentAgentViewer/1.0"
@@ -1987,7 +2024,6 @@ class ViewerHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self._maybe_set_token_cookie()
         self.end_headers()
         self.wfile.write(body)
 
@@ -1995,54 +2031,69 @@ class ViewerHandler(BaseHTTPRequestHandler):
         self.send_response(303)
         self.send_header("Location", location)
         self.send_header("Content-Length", "0")
-        self._maybe_set_token_cookie()
         self.end_headers()
 
-    def _maybe_set_token_cookie(self) -> None:
-        """Fase 51 (C9): reemite `pentagent_token` em TODA resposta de uma
-        requisicao ja autenticada (idempotente - so renova o prazo).
-        NUNCA chamado antes de `_authorized` confirmar o token certo, e
-        nunca quando o servidor nao tem token configurado."""
-        token = getattr(self, "_token_to_remember", None)
-        if not token:
-            return
-        value = quote(token, safe="")
-        self.send_header(
-            "Set-Cookie",
-            f"pentagent_token={value}; Path=/; HttpOnly; SameSite=Lax; "
-            "Max-Age=43200")
+    _SESSION_COOKIE = "pentagent_session"
+    _SESSION_TTL_S = 43200  # 12h (Fase 53)
 
-    def _extract_token(self, query: dict) -> str:
-        """Header explicito > `?token=` > cookie de sessao (Fase 51, C9) -
-        nessa ordem, pra um token explicito na requisicao sempre vencer um
-        cookie antigo."""
-        given = self.headers.get("X-Pentagent-Token") or ""
-        if given:
-            return given
-        vals = query.get("token") or []
-        if vals and vals[0]:
-            return vals[0]
+    def _extract_session_id(self) -> str:
+        """Le o cookie de sessao (Fase 53) - nunca um segredo em query
+        string (ficaria em logs de proxy/historico do navegador)."""
         cookie_header = self.headers.get("Cookie") or ""
-        if cookie_header:
-            jar = SimpleCookie()
-            try:
-                jar.load(cookie_header)
-            except Exception:
-                return ""
-            if "pentagent_token" in jar:
-                return jar["pentagent_token"].value
+        if not cookie_header:
+            return ""
+        jar = SimpleCookie()
+        try:
+            jar.load(cookie_header)
+        except Exception:
+            return ""
+        if self._SESSION_COOKIE in jar:
+            return jar[self._SESSION_COOKIE].value
         return ""
 
+    def _create_session(self) -> str:
+        """Gera uma sessao nova (Fase 53) - so chamado DEPOIS de validar
+        usuario/senha em `/login`. Guardada em memoria do processo
+        (`self.sessions`, isolada por servidor - nunca em disco, nunca a
+        senha em si)."""
+        sid = secrets.token_urlsafe(32)
+        self.sessions[sid] = time.time() + self._SESSION_TTL_S
+        return sid
+
+    def _session_cookie_header(self, sid: str, max_age: int) -> str:
+        return (f"{self._SESSION_COOKIE}={sid}; Path=/; HttpOnly; "
+               f"SameSite=Lax; Max-Age={max_age}")
+
+    def _check_basic_auth(self) -> bool:
+        """C10 (Fase 53): acesso programatico via `Authorization: Basic`,
+        mesmas credenciais do login - tempo constante
+        (`hmac.compare_digest`)."""
+        header = self.headers.get("Authorization") or ""
+        if not header.startswith("Basic "):
+            return False
+        try:
+            decoded = base64.b64decode(header[6:].strip()).decode("utf-8")
+            given_user, given_pass = decoded.split(":", 1)
+        except Exception:
+            return False
+        return (given_user == self.username
+                and hmac.compare_digest(given_pass, self.password))
+
     def _authorized(self, query: dict) -> bool:
-        if not self.token:
+        """Fase 53: sem senha configurada, tudo passa (igual ao token
+        antes dele) - senao, exige sessao valida (cookie de `/login`) OU
+        Basic Auth (C10). `query` fica na assinatura so por compatibilidade
+        com as chamadas existentes em do_GET/do_POST."""
+        if not self.password:
             return True
-        given = self._extract_token(query)
-        ok = given == self.token
-        if ok:
-            # Fase 51: lembra o token pra `_send`/`_redirect` reemitirem o
-            # cookie nesta resposta - so depois de confirmado certo aqui.
-            self._token_to_remember = self.token
-        return ok
+        sid = self._extract_session_id()
+        if sid:
+            exp = self.sessions.get(sid)
+            if exp and exp > time.time():
+                return True
+            if exp is not None:
+                self.sessions.pop(sid, None)  # expirada - limpa
+        return self._check_basic_auth()
 
     # -- rotas ---------------------------------------------------------- #
     def do_GET(self):  # noqa: N802 (API do BaseHTTPRequestHandler)
@@ -2050,8 +2101,21 @@ class ViewerHandler(BaseHTTPRequestHandler):
         path = u.path.rstrip("/") or "/"
         query = parse_qs(u.query)
 
+        if path == "/login":
+            # Fase 53: unica pagina HTML alcancavel sem sessao valida.
+            next_path = (query.get("next") or ["/"])[0]
+            if not next_path.startswith("/") or next_path.startswith("//"):
+                next_path = "/"  # nunca redireciona pra fora do proprio viewer
+            self._send(200, render_login_page(
+                next_path=next_path).encode("utf-8"))
+            return
+
         if not self._authorized(query):
-            self._send(401, b"unauthorized", "text/plain; charset=utf-8")
+            if path.startswith("/api/"):
+                self._send(401, b"unauthorized", "text/plain; charset=utf-8")
+                return
+            next_q = quote(self.path, safe="")
+            self._redirect(f"/login?next={next_q}")
             return
 
         if path == "/":
@@ -2087,13 +2151,12 @@ class ViewerHandler(BaseHTTPRequestHandler):
         if path == "/launch":
             if not self.launch_enabled:
                 self._send(403, b"launch via viewer desabilitado neste "
-                           b"viewer (suba com --launch-ui e --token)",
+                           b"viewer (suba com --launch-ui e --password)",
                            "text/plain; charset=utf-8")
                 return
-            given_token = self._extract_token(query)
             defaults = load_settings(self.runs_dir)
             self._send(200, render_launch_form(
-                token=given_token, defaults=defaults).encode("utf-8"))
+                defaults=defaults).encode("utf-8"))
             return
 
         if path == "/settings":
@@ -2102,15 +2165,14 @@ class ViewerHandler(BaseHTTPRequestHandler):
             # desligada neste viewer.
             if not self.launch_enabled:
                 self._send(403, b"configuracoes via viewer desabilitadas "
-                           b"neste viewer (suba com --launch-ui e --token)",
+                           b"neste viewer (suba com --launch-ui e --password)",
                            "text/plain; charset=utf-8")
                 return
-            given_token = self._extract_token(query)
             saved = load_settings(self.runs_dir)
             notice = ("Configuracoes salvas."
                       if (query.get("saved") or [""])[0] == "1" else "")
             self._send(200, render_settings_form(
-                saved, notice=notice, token=given_token).encode("utf-8"))
+                saved, notice=notice).encode("utf-8"))
             return
 
         if path == "/usage":
@@ -2119,7 +2181,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
             # escolheu confiar ao viewer via Configuracoes.
             if not self.launch_enabled:
                 self._send(403, b"consumo via viewer desabilitado neste "
-                           b"viewer (suba com --launch-ui e --token)",
+                           b"viewer (suba com --launch-ui e --password)",
                            "text/plain; charset=utf-8")
                 return
             saved = load_settings(self.runs_dir)
@@ -2213,7 +2275,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
                 return
             if not self.launch_enabled:
                 self._send(403, b"launch via viewer desabilitado neste "
-                           b"viewer (suba com --launch-ui e --token)",
+                           b"viewer (suba com --launch-ui e --password)",
                            "text/plain; charset=utf-8")
                 return
             try:
@@ -2232,14 +2294,14 @@ class ViewerHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/settings":
-            # Fase 48: mesmo opt-in/token de /api/launch - grava os
-            # defaults persistidos, nunca inicia run nenhum.
+            # Fase 48: mesmo opt-in de /api/launch - grava os defaults
+            # persistidos, nunca inicia run nenhum.
             if not self._authorized(query):
                 self._send(401, b"unauthorized", "text/plain; charset=utf-8")
                 return
             if not self.launch_enabled:
                 self._send(403, b"configuracoes via viewer desabilitadas "
-                           b"neste viewer (suba com --launch-ui e --token)",
+                           b"neste viewer (suba com --launch-ui e --password)",
                            "text/plain; charset=utf-8")
                 return
             try:
@@ -2250,12 +2312,55 @@ class ViewerHandler(BaseHTTPRequestHandler):
             form = parse_qs(raw.decode("utf-8", "replace"))
             settings = apply_settings_form(form, self.runs_dir)
             save_settings(settings, self.runs_dir)
-            given_token = (query.get("token") or [""])[0]
-            loc = "/settings?saved=1"
-            if given_token:
-                from urllib.parse import quote
-                loc += f"&token={quote(given_token)}"
-            self._redirect(loc)
+            self._redirect("/settings?saved=1")
+            return
+
+        if path == "/login":
+            # Fase 53: unica rota de escrita alcancavel sem sessao valida -
+            # so cria sessao depois de validar usuario/senha explicitamente
+            # aqui (hmac.compare_digest - tempo constante).
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            raw = self.rfile.read(length) if length > 0 else b""
+            form = parse_qs(raw.decode("utf-8", "replace"))
+            given_user = (form.get("username") or [""])[0]
+            given_pass = (form.get("password") or [""])[0]
+            next_path = (form.get("next") or ["/"])[0]
+            if not next_path.startswith("/") or next_path.startswith("//"):
+                next_path = "/"
+            ok = bool(self.password) and given_user == self.username \
+                and hmac.compare_digest(given_pass, self.password)
+            if not ok:
+                body = render_login_page(
+                    error="Usuario ou senha invalidos.",
+                    next_path=next_path).encode("utf-8")
+                self.send_response(401)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            sid = self._create_session()
+            self.send_response(303)
+            self.send_header("Location", next_path)
+            self.send_header("Content-Length", "0")
+            self.send_header("Set-Cookie", self._session_cookie_header(
+                sid, self._SESSION_TTL_S))
+            self.end_headers()
+            return
+
+        if path == "/logout":
+            sid = self._extract_session_id()
+            if sid:
+                self.sessions.pop(sid, None)
+            self.send_response(303)
+            self.send_header("Location", "/login")
+            self.send_header("Content-Length", "0")
+            self.send_header("Set-Cookie", self._session_cookie_header("", 0))
+            self.end_headers()
             return
 
         m = re.fullmatch(r"/api/run/([^/]+)/approve", path)
@@ -2298,35 +2403,45 @@ class ViewerHandler(BaseHTTPRequestHandler):
 
 
 def build_server(runs_dir=None, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
-                 token: str = "", hitl_enabled: bool = False,
+                 username: str = "", password: str = "",
+                 hitl_enabled: bool = False,
                  launch_enabled: bool = False
                  ) -> Tuple[ThreadingHTTPServer, str]:
     """Cria o servidor HTTP local. Retorna (server, host).
 
-    C4: bind fora do loopback EXIGE token explicito - nunca expomos a rede em
-    silencio. `hitl_enabled` (Fase 23-B, default False) habilita a UNICA
+    C4: bind fora do loopback EXIGE senha explicita - nunca expomos a rede
+    em silencio. `hitl_enabled` (Fase 23-B, default False) habilita a UNICA
     escrita que este viewer aceita (`POST /api/run/<id>/approve`) - sem ela,
     o viewer permanece 100% read-only como sempre foi. `launch_enabled`
     (Fase 25, default False) e mais sensivel ainda - inicia uma ACAO NOVA
-    (`pentagent run`) - por isso exige token SEMPRE, mesmo em bind loopback
+    (`pentagent run`) - por isso exige senha SEMPRE, mesmo em bind loopback
     (unica rota com essa exigencia extra), e liga `hitl_enabled`
     automaticamente mesmo que o operador nao tenha passado `--hitl-ui`.
+
+    Fase 53: `username`/`password` substituem o `token` unico das Fases
+    14-52 - login interativo em `/login` + sessao por cookie (C9), ou Basic
+    Auth pra scripts (C10); nunca mais um segredo colado na URL. Sem
+    `username` explicito, vira "admin" (operador unico - cadastro de
+    varias contas fica fora de escopo aqui).
     """
-    if not is_loopback(host) and not token:
+    if not is_loopback(host) and not password:
         raise ViewerError(
-            f"bind em {host!r} nao e loopback: exige --token explicito "
+            f"bind em {host!r} nao e loopback: exige --password explicito "
             "(fail-closed)")
-    if launch_enabled and not token:
+    if launch_enabled and not password:
         raise ViewerError(
-            "--launch-ui exige --token explicito mesmo em bind loopback "
+            "--launch-ui exige --password explicito mesmo em bind loopback "
             "(fail-closed - launch inicia uma acao nova, diferente de "
             "approve/read-only)")
-    token = token or ""
+    password = password or ""
+    username = username or "admin"
     hitl_enabled = bool(hitl_enabled) or bool(launch_enabled)
 
     handler = type("_BoundViewerHandler", (ViewerHandler,), {
         "runs_dir": _runs_dir(runs_dir),
-        "token": token,
+        "username": username,
+        "password": password,
+        "sessions": {},
         "hitl_enabled": hitl_enabled,
         "launch_enabled": bool(launch_enabled),
     })
@@ -2336,11 +2451,12 @@ def build_server(runs_dir=None, host: str = DEFAULT_HOST, port: int = DEFAULT_PO
 
 
 def serve(runs_dir=None, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
-          token: str = "", hitl_enabled: bool = False,
+          username: str = "", password: str = "", hitl_enabled: bool = False,
           launch_enabled: bool = False) -> int:
     """Sobe o viewer (bloqueante). Retorna 0 ao encerrar."""
     server, bound = build_server(runs_dir=runs_dir, host=host, port=port,
-                                 token=token, hitl_enabled=hitl_enabled,
+                                 username=username, password=password,
+                                 hitl_enabled=hitl_enabled,
                                  launch_enabled=launch_enabled)
     modo = " [read-only]"
     if launch_enabled:
@@ -2350,7 +2466,7 @@ def serve(runs_dir=None, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
     print(f"PentAgent viewer em http://{bound}:{port}  "
           f"[runs-dir={_runs_dir(runs_dir)}]{modo}")
     if not is_loopback(host):
-        print("AVISO: bind nao-loopback; protegido por token.")
+        print("AVISO: bind nao-loopback; protegido por login usuario/senha.")
     print("Ctrl+C para encerrar.")
     try:
         server.serve_forever()

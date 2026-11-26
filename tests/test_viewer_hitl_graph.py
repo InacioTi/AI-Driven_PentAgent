@@ -270,9 +270,10 @@ def test_pending_gate_aparece_na_pagina_do_run(server_hitl):
     assert "/api/run/run-graph/approve" in body
 
 
-def test_token_tambem_protege_approve(runs_dir):
+def test_login_tambem_protege_approve(runs_dir):
     srv, _ = build_server(runs_dir=runs_dir, host="127.0.0.1", port=0,
-                          hitl_enabled=True, token="segredo123")
+                          hitl_enabled=True, username="op",
+                          password="segredo123")
     port = srv.server_address[1]
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()
@@ -287,18 +288,16 @@ def test_token_tambem_protege_approve(runs_dir):
         assert exc.value.code == 401
         assert not (runs_dir / "run-graph" / hb.DECISION_FILENAME).exists()
 
-        # com o token certo, o POST grava a decisao; o redirect 303 (para
-        # /run/<id>) nao leva o token adiante - o GET seguinte tambem exige
-        # token (mesma regra de qualquer outra rota) e 401, o que e esperado
-        # neste bind nao-loopback-equivalente; o que importa e que a
-        # decisao foi persistida.
+        # com Basic Auth certo (Fase 53 - substitui o antigo ?token=), o
+        # POST grava a decisao normalmente.
+        import base64
+        auth = base64.b64encode(b"op:segredo123").decode()
         req2 = urllib.request.Request(
-            f"{base}/api/run/run-graph/approve?token=segredo123",
-            data=data, method="POST")
-        try:
-            urllib.request.urlopen(req2, timeout=10)
-        except urllib.error.HTTPError as e:
-            assert e.code == 401
+            f"{base}/api/run/run-graph/approve",
+            data=data, method="POST",
+            headers={"Authorization": f"Basic {auth}"})
+        with urllib.request.urlopen(req2, timeout=10) as r:
+            assert r.status == 200
         decision = json.loads(
             (runs_dir / "run-graph" / hb.DECISION_FILENAME).read_text())
         assert decision == {"kind": "fase", "key": "recon", "approved": True}

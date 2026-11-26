@@ -1089,9 +1089,9 @@ def cmd_viewer(args) -> int:
         return 0
 
     launch_enabled = bool(getattr(args, "launch_ui", False))
-    if launch_enabled and not (args.token or ""):
-        console.print("[red]viewer:[/red] --launch-ui exige --token "
-                      "explicito, mesmo em bind loopback (fail-closed)")
+    if launch_enabled and not (args.password or ""):
+        console.print("[red]viewer:[/red] --launch-ui exige --password "
+                      "explicita, mesmo em bind loopback (fail-closed)")
         return 2
     if not args.json:
         modo = "launch-ui" if launch_enabled else (
@@ -1100,7 +1100,7 @@ def cmd_viewer(args) -> int:
                       f"{args.runs_dir or (PROJECT_ROOT / 'runs')}[/dim]")
     try:
         return serve(runs_dir=runs_dir, host=args.host, port=args.port,
-                     token=args.token or "",
+                     username=args.username or "", password=args.password or "",
                      hitl_enabled=bool(getattr(args, "hitl_ui", False)),
                      launch_enabled=launch_enabled)
     except ViewerError as e:
@@ -1977,10 +1977,15 @@ def build_parser() -> argparse.ArgumentParser:
                     help="diretorio de runs (default: <projeto>/runs)")
     vw.add_argument("--host", default="127.0.0.1",
                     help="host de bind (default: 127.0.0.1; fora do loopback "
-                         "exige --token)")
+                         "exige --password)")
     vw.add_argument("--port", type=int, default=8030)
-    vw.add_argument("--token", default="",
-                    help="token exigido em binds nao-loopback")
+    vw.add_argument("--username", default="",
+                    help="usuario do login web (Fase 53; default: admin, "
+                         "se --password for informado)")
+    vw.add_argument("--password", default="",
+                    help="senha do login web (Fase 53, substitui o antigo "
+                         "--token) - exigida em binds nao-loopback e sempre "
+                         "que --launch-ui esta ligado")
     vw.add_argument("--list", action="store_true",
                     help="lista os runs disponiveis e sai")
     vw.add_argument("--run-id", default="",
@@ -1997,7 +2002,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Fase 25: habilita GET /launch + POST /api/launch "
                          "- inicia um 'pentagent run' NOVO a partir de um "
                          "formulario web (mesmo Guard/Scope do CLI, nunca "
-                         "bypassado). Exige --token SEMPRE, mesmo em bind "
+                         "bypassado). Exige --password SEMPRE, mesmo em bind "
                          "loopback (fail-closed - e a unica rota que inicia "
                          "uma acao ofensiva nova, nao so le ou aprova algo "
                          "que o agente ja pediu). Liga --hitl-ui "

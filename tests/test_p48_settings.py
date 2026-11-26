@@ -263,7 +263,8 @@ def test_launch_run_sem_nada_salvo_comporta_como_fase_47(runs_dir, monkeypatch):
 
 
 # --------------------------------------------------------------------------- #
-# HTTP - /settings e /api/settings seguem o MESMO opt-in/token de /launch
+# HTTP - /settings e /api/settings seguem o MESMO opt-in de /launch; a
+# autorizacao agora e login usuario/senha (Fase 53), Basic Auth nos testes.
 # --------------------------------------------------------------------- #
 def _get(url, headers=None):
     req = urllib.request.Request(url, headers=headers or {})
@@ -272,6 +273,12 @@ def _get(url, headers=None):
             return r.status, r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         return e.code, e.read().decode("utf-8", "replace")
+
+
+def _basic(user: str, pw: str) -> dict:
+    import base64
+    tok = base64.b64encode(f"{user}:{pw}".encode()).decode()
+    return {"Authorization": f"Basic {tok}"}
 
 
 def _post(url, fields, headers=None):
@@ -289,7 +296,8 @@ def server_settings(runs_dir, monkeypatch):
     monkeypatch.setattr("pentagent.reporting.viewer.subprocess.Popen",
                         lambda *a, **k: type("P", (), {"pid": 1})())
     srv, host = build_server(runs_dir=runs_dir, host="127.0.0.1", port=0,
-                             token="s3gredo", launch_enabled=True)
+                             username="op", password="s3gredo",
+                             launch_enabled=True)
     port = srv.server_address[1]
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()
@@ -326,21 +334,24 @@ def test_post_api_settings_403_quando_launch_desabilitado(runs_dir):
         srv.server_close()
 
 
-def test_get_settings_exige_token(server_settings):
+def test_get_settings_exige_login(server_settings):
     base, _ = server_settings
-    code, _ = _get(f"{base}/settings")
-    assert code == 401
+    # GET de pagina HTML sem sessao -> redirect 303 pra /login (Fase 53);
+    # urlopen segue o redirect, entao o corpo final e a pagina de login.
+    code, body = _get(f"{base}/settings")
+    assert code == 200
+    assert "Entrar" in body
 
 
-def test_post_api_settings_exige_token(server_settings):
+def test_post_api_settings_exige_login(server_settings):
     base, _ = server_settings
     code, _, _ = _post(f"{base}/api/settings", {"provider": "ollama"})
     assert code == 401
 
 
-def test_get_settings_com_token_mostra_pagina(server_settings):
+def test_get_settings_com_basic_auth_mostra_pagina(server_settings):
     base, _ = server_settings
-    code, body = _get(f"{base}/settings", headers={"X-Pentagent-Token": "s3gredo"})
+    code, body = _get(f"{base}/settings", headers=_basic("op", "s3gredo"))
     assert code == 200
     assert "configura" in body.lower()
 
@@ -351,7 +362,7 @@ def test_post_api_settings_salva_e_redireciona(server_settings):
         f"{base}/api/settings",
         {"provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash-1017",
          "api_key": "sk-or-via-http"},
-        headers={"X-Pentagent-Token": "s3gredo"})
+        headers=_basic("op", "s3gredo"))
     assert code == 200  # urllib ja seguiu o redirect 303
     assert "/settings" in final_url
     saved = load_settings(runs_dir)
@@ -363,8 +374,8 @@ def test_chave_salva_nunca_aparece_crua_na_resposta_http_de_settings(server_sett
     base, _ = server_settings
     _post(f"{base}/api/settings",
           {"provider": "openrouter", "api_key": "sk-or-nao-pode-vazar-no-corpo"},
-          headers={"X-Pentagent-Token": "s3gredo"})
-    code, body = _get(f"{base}/settings", headers={"X-Pentagent-Token": "s3gredo"})
+          headers=_basic("op", "s3gredo"))
+    code, body = _get(f"{base}/settings", headers=_basic("op", "s3gredo"))
     assert code == 200
     assert "sk-or-nao-pode-vazar-no-corpo" not in body
     assert _mask_secret("sk-or-nao-pode-vazar-no-corpo") in body
@@ -374,7 +385,7 @@ def test_build_server_launch_liga_tambem_habilita_settings_mesmo_flag(runs_dir):
     # /settings nao introduz um flag novo - reusa launch_enabled, entao
     # nao tem como ligar launch sem settings ou vice-versa.
     srv, _ = build_server(runs_dir=runs_dir, host="127.0.0.1", port=0,
-                          token="t", launch_enabled=True)
+                          username="op", password="t", launch_enabled=True)
     try:
         assert srv.RequestHandlerClass.launch_enabled is True
     finally:

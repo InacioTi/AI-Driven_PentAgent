@@ -389,8 +389,14 @@ python -m pentagent viewer --hitl-ui --port 8787   # read-only por padrão;
 # URL. Fase 52: tema claro por padrão (inspirado no visual do ARTEX -
 # cards brancos, badges sólidos, tabelas com hover), escuro automático
 # via prefers-color-scheme do navegador - sem JS, sem toggle manual,
-# mesma arquitetura HTML+CSS puro de sempre:
-python -m pentagent viewer --launch-ui --token $PENTAGENT_VIEWER_TOKEN --port 8787
+# mesma arquitetura HTML+CSS puro de sempre. Fase 53: troca o token único
+# por login usuário/senha (operador único, sem cadastro de várias contas) -
+# GET /login (sem credencial válida, uma rota HTML agora REDIRECIONA pra lá
+# em vez de 401 cru) cria uma sessão por cookie (HttpOnly/SameSite=Lax,
+# validade de 12h); scripts/automação usam Basic Auth com as MESMAS
+# credenciais em vez de embutir um segredo na URL:
+python -m pentagent viewer --launch-ui --username $PENTAGENT_VIEWER_USER \
+    --password $PENTAGENT_VIEWER_PASSWORD --port 8787
 
 # deriva o escopo apenas dos alvos afetados pelo diff (gate de CI)
 python -m pentagent ci --changed-files changed.txt --routes routes.yaml \
