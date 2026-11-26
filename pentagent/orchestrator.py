@@ -338,6 +338,7 @@ class Orchestrator:
         self._task_approved: Optional[Tuple[str, str]] = None
         self._task_approval_reuses = 0
         self._noop_streak = 0  # decisoes seguidas do supervisor sem progresso
+        self._failure_streak = {}  # Fase 24/25: streak de falha por (fase,objetivo)
         # Fase 14 / P2.2: quantas sinteses tiveram parsing degradado no run.
         self._synth_degraded = 0
         # Fase 14 / P2.4: quantos itens do Synth precisaram de aperto de schema
@@ -891,6 +892,87 @@ class Orchestrator:
         return True
 
     # ------------------------------------------------------------------ #
+    def _accept_done(self, step_no: int) -> None:
+        """Fase 24: barreira deterministica antes de aceitar 'done' do Supervisor.
+
+        A IA nunca e a autoridade final sobre o encerramento do run: se
+        existe algum achado que AINDA NAO passou por nenhuma tentativa de
+        verificacao (``self._verified_ids``), o controller FORCA a fase
+        'verify' - sujeita ao MESMO portao HITL de qualquer outra fase -
+        antes de permitir o encerramento. So aceita 'done' sem verificar
+        quando nao ha achado pendente de verificacao OU quando o operador
+        recusa explicitamente a fase 'verify' (decisao humana sempre
+        prevalece sobre a vontade do Supervisor de parar).
+
+        Isto e deterministico (nao depende do Supervisor "lembrar" de pedir
+        verify) e e exatamente o tipo de controle que falta quando um agente
+        reporta "done" com achados candidatos nunca confirmados nem
+        descartados por evidencia.
+        """
+        unverified = [f for f in self.state.findings
+                     if f.status != "confirmado" and f.id not in self._verified_ids]
+        if unverified and "verify" not in self._denied_phases:
+            console.print(
+                f"  [cyan]controller:[/cyan] {len(unverified)} achado(s) ainda "
+                "nao verificado(s) - forcando fase 'verify' antes de aceitar "
+                "'done' (a IA nunca e a autoridade final sobre o encerramento)")
+            self.audit.log("controller_forca_verify", step=step_no,
+                           pendentes=len(unverified))
+            if self._maybe_gate(step_no, "verify",
+                                "verificacao final forcada pelo controller"):
+                self._verify_findings(step_no)
+            else:
+                self.state.done = True
+                self.state.stop_reason = (
+                    "supervisor declarou conclusao; verificacao final "
+                    "recusada pelo operador")
+                self.state.steps_done = step_no
+                self.state.save(self._state_path())
+            return
+        console.print("[bold cyan]supervisor: run concluido[/bold cyan]")
+        self.state.done = True
+        self.state.stop_reason = "supervisor declarou conclusao"
+
+    # ------------------------------------------------------------------ #
+    def _apply_retry_note(self, step_no: int, phase: str, objective: str) -> str:
+        """Fase 25: retry estruturado por falha repetida na MESMA tarefa.
+
+        Mantem um contador por ``(fase, prefixo do objetivo)``: na 1a falha
+        pede so para tentar outra estrategia (comportamento pre-existente);
+        na 2a, exige uma VARIANTE CONCRETA diferente (nao so reformular o
+        texto); na 3a+, instrui a ABANDONAR a tecnica/alvo atual (categoria
+        de vulnerabilidade diferente, ou ``done``) e registra a escalada em
+        auditoria - evita o agente martelar o mesmo payload indefinidamente
+        ate o orcamento de passos acabar.
+        """
+        retry_key = f"{phase}:{objective[:40]}"
+        last = self.state.history[-1] if self.state.history else None
+        if last and last.get("status") in ("falha", "timeout", "bloqueado", "recusado") \
+                and last.get("objective", "").startswith(objective[:40]):
+            streak = self._failure_streak.get(retry_key, 0) + 1
+            self._failure_streak[retry_key] = streak
+            if streak >= 3:
+                objective += (
+                    " (NOTA DO CONTROLLER: 3+ falhas seguidas nesta mesma "
+                    "abordagem - NAO repita a mesma tecnica/payload. Mude de "
+                    "categoria de vulnerabilidade ou de alvo, ou declare done "
+                    "se o escopo estiver esgotado.)")
+                self.audit.log("retry_escalation", step=step_no, task=retry_key,
+                               streak=streak)
+            elif streak == 2:
+                objective += (
+                    " (NOTA: 2 falhas seguidas; tente uma VARIANTE CONCRETA "
+                    "diferente do payload/comando anterior, nao apenas "
+                    "reformule o texto.)")
+            else:
+                objective += (
+                    " (NOTA: abordagem anterior falhou; proponha outra "
+                    "estrategia ou done)")
+        else:
+            self._failure_streak.pop(retry_key, None)
+        return objective
+
+    # ------------------------------------------------------------------ #
     def _step(self) -> None:
         step_no = self.state.steps_done + 1
         projection = self.state.project()
@@ -937,9 +1019,7 @@ class Orchestrator:
                        skill_categoria=str(getattr(decision, "skill_category", "") or ""))
 
         if decision.action == "done":
-            console.print("[bold cyan]supervisor: run concluido[/bold cyan]")
-            self.state.done = True
-            self.state.stop_reason = "supervisor declarou conclusao"
+            self._accept_done(step_no)
             return
         if decision.action == "update_findings":
             before = (len(self.state.findings), len(self.state.history))
@@ -978,10 +1058,7 @@ class Orchestrator:
         task_key = (phase, objective)
 
         # repeticao de tarefa que acabou de falhar -> nota para mudar abordagem
-        last = self.state.history[-1] if self.state.history else None
-        if last and last.get("status") in ("falha", "timeout", "bloqueado", "recusado") \
-                and last.get("objective", "").startswith(objective[:40]):
-            objective += " (NOTA: abordagem anterior falhou; proponha outra estrategia ou done)"
+        objective = self._apply_retry_note(step_no, phase, objective)
 
         # ---------------- VALIDACAO HUMANA (HITL, Fase 10) -------- #
         if not self._maybe_gate(step_no, phase, objective):
@@ -1082,9 +1159,7 @@ class Orchestrator:
                        skill_categoria=str(getattr(decision, "skill_category", "") or ""))
 
         if decision.action == "done":
-            console.print("[bold cyan]supervisor: run concluido[/bold cyan]")
-            self.state.done = True
-            self.state.stop_reason = "supervisor declarou conclusao"
+            self._accept_done(step_no)
             return
         if decision.action == "update_findings":
             before = (len(self.state.findings), len(self.state.history))
@@ -1113,10 +1188,7 @@ class Orchestrator:
             return
 
         task_key = (phase, objective)
-        last = self.state.history[-1] if self.state.history else None
-        if last and last.get("status") in ("falha", "timeout", "bloqueado", "recusado") \
-                and last.get("objective", "").startswith(objective[:40]):
-            objective += " (NOTA: abordagem anterior falhou; proponha outra estrategia ou done)"
+        objective = self._apply_retry_note(step_no, phase, objective)
 
         if not self._maybe_gate(step_no, phase, objective):
             self.state.steps_done = step_no
