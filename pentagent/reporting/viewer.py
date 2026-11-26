@@ -522,6 +522,110 @@ def _graph_svg(nodes: List[dict], edges: List[dict],
     return "".join(parts)
 
 
+def kill_chain_view(run_id: str, runs_dir=None) -> Optional[dict]:
+    """Nos/arestas do grafo de ataque estilo kill-chain (Fase 38 - task).
+
+    Diferente de `graph_view` (ativos: host/porta/credencial/vuln), aqui os
+    nos sao as TATICAS MITRE ATT&CK observadas neste run, na ordem canonica
+    da kill-chain (`pentagent.knowledge.mitre.TACTIC_ORDER`), com as
+    tecnicas/achados que sustentam cada uma. Reaproveita o mapeamento ja
+    existente (`mitre.coverage()`) via `pentagent.reporting.killchain` -
+    nenhuma reclassificacao, so uma visualizacao nova do que ja era
+    calculado para a linha de texto do card MITRE em `render_run`.
+    """
+    from pentagent.reporting import killchain as _killchain
+
+    rid = resolve_run_id(run_id, runs_dir)
+    if rid is None:
+        return None
+    base = _runs_dir(runs_dir)
+    state = _load_state(base / rid)
+    findings = getattr(state, "findings", []) if state else []
+    view = _killchain.build_kill_chain(findings)
+    view["run_id"] = rid
+    return view
+
+
+def _kill_chain_svg(nodes: List[dict], row_w: int = 300, row_h: int = 70,
+                    pad: int = 16) -> str:
+    """SVG inline deterministico: uma coluna por TATICA, na ordem da
+    kill-chain, ligadas por setas da esquerda pra direita - sem JS, sem
+    bibliotecas (mesma filosofia do `_graph_svg` do grafo de ativos)."""
+    width = pad * 2 + max(1, len(nodes)) * row_w
+    height = pad * 2 + row_h
+
+    parts: List[str] = [
+        f'<svg width="{width}" height="{height}" role="img" '
+        f'aria-label="grafo de kill-chain" font-family="system-ui,Arial,'
+        f'sans-serif" font-size="11">'
+        f'<rect width="{width}" height="{height}" fill="#0f1419"/>'
+    ]
+    for i, n in enumerate(nodes):
+        x = pad + i * row_w
+        y = pad
+        if i > 0:
+            x1 = x - (row_w - 260)
+            x2 = x
+            ym = y + row_h / 2
+            parts.append(
+                f'<line x1="{x1}" y1="{ym}" x2="{x2}" y2="{ym}" '
+                f'stroke="#ff8a5c" stroke-width="2"/>'
+                f'<polygon points="{x2-8},{ym-5} {x2},{ym} {x2-8},{ym+5}" '
+                f'fill="#ff8a5c"/>')
+        label = str(n.get("label", n.get("id", "")))
+        short = (label[:28] + "…") if len(label) > 28 else label
+        sub = (f"{n.get('technique_count', 0)} tecnica(s) - "
+              f"{n.get('finding_count', 0)} achado(s)")
+        parts.append(
+            f'<rect x="{x}" y="{y}" width="260" height="{row_h}" rx="6" '
+            f'fill="#1b2733" stroke="#ff8a5c" stroke-width="1.5"/>'
+            f'<text x="{x + 10}" y="{y + 24}" fill="#e6e6e6" '
+            f'font-weight="bold"><title>{_esc(label)}</title>{_esc(short)}</text>'
+            f'<text x="{x + 10}" y="{y + 44}" fill="#8b98a5">{_esc(sub)}</text>')
+    parts.append('</svg>')
+    return "".join(parts)
+
+
+def render_kill_chain(view: Optional[dict]) -> str:
+    """Pagina `/run/<id>/killchain` - grafo de ataque estilo kill-chain
+    (Fase 38 - task), distinto do grafo de ativos (`/run/<id>/graph`) e da
+    linha de texto ja existente no card MITRE do detalhe do run."""
+    if not view:
+        return _page("Nao encontrado", "<p>Run nao encontrado.</p>")
+    rid = view.get("run_id", "")
+    nodes = view.get("nodes") or []
+    parts = [f"<h1>Kill-chain do ataque - <code>{_esc(rid)}</code></h1>",
+             "<div class='card'>"]
+    if not nodes:
+        parts.append("<p class='muted'>Nenhuma tatica MITRE ATT&amp;CK "
+                     "observada ainda neste run (sem achados mapeaveis).</p>")
+    else:
+        parts.append(
+            "<div style='overflow-x:auto'>" + _kill_chain_svg(nodes) + "</div>")
+        parts.append(
+            "<p class='muted'>Progressao do ATAQUE (nao dos ativos) na "
+            "ordem canonica da kill-chain Enterprise ATT&amp;CK - cada caixa "
+            "e uma tatica OBSERVADA neste run (nunca assumida), ligada so as "
+            "taticas vizinhas que tambem foram observadas. Reaproveita o "
+            "mesmo mapeamento deterministico e offline do card MITRE "
+            "ATT&amp;CK (Fase 31) - nenhuma reclassificacao, so uma "
+            "visualizacao nova do mesmo calculo.</p>")
+        for n in nodes:
+            techs = n.get("techniques") or []
+            rows = "".join(
+                f"<tr><td>{_esc(t.get('technique'))}</td>"
+                f"<td>{_esc(t.get('count'))}</td>"
+                f"<td>{_esc(', '.join(t.get('finding_ids') or []))}</td></tr>"
+                for t in techs)
+            parts.append(
+                f"<h3>{_esc(n.get('label'))}</h3>"
+                "<table><tr><th>Tecnica</th><th>Achados</th>"
+                "<th>IDs</th></tr>" + rows + "</table>")
+    parts.append("</div>")
+    parts.append(f"<p><a href='/run/{_esc(rid)}'>&larr; voltar ao run</a></p>")
+    return _page(f"Kill-chain {rid}", "".join(parts))
+
+
 def render_graph(view: Optional[dict]) -> str:
     """Pagina `/run/<id>/graph` - grafo de ativos derivado de `state.graph`."""
     if not view:
@@ -770,7 +874,9 @@ def render_run(summary: dict) -> str:
         if tactics:
             parts.append(
                 "<p class='muted'>kill-chain coberta: "
-                + " &rarr; ".join(_esc(t) for t in tactics) + "</p>")
+                + " &rarr; ".join(_esc(t) for t in tactics) + " - "
+                f"<a href='/run/{_esc(rid)}/killchain'>ver grafo da "
+                "kill-chain</a></p>")
         mtable = "".join(
             f"<tr><td>{_esc(r.get('id'))}</td><td>{_esc(r.get('title'))}</td>"
             f"<td><span class='pill'>{_esc(r.get('technique'))}</span></td>"
@@ -817,6 +923,7 @@ def render_run(summary: dict) -> str:
     parts.append("</div>")
 
     page_nav.append((f"/run/{rid}/graph", "Grafo de ativos"))
+    page_nav.append((f"/run/{rid}/killchain", "Grafo da kill-chain"))
     page_nav.append((f"/run/{rid}/feed", "Feed de raciocinio"))
     refresh = None if summary.get("done") else 5
     return _page(f"Run {rid}", "".join(parts), auto_refresh_s=refresh,
@@ -1321,6 +1428,16 @@ class ViewerHandler(BaseHTTPRequestHandler):
                            "text/plain; charset=utf-8")
                 return
             self._send(200, render_feed(rid_feed, self.runs_dir).encode("utf-8"))
+            return
+
+        m_kc = re.fullmatch(r"/run/([^/]+)/killchain", path)
+        if m_kc:
+            vkc = kill_chain_view(m_kc.group(1), self.runs_dir)
+            if vkc is None:
+                self._send(404, b"run nao encontrado",
+                           "text/plain; charset=utf-8")
+                return
+            self._send(200, render_kill_chain(vkc).encode("utf-8"))
             return
 
         m_api_t = re.fullmatch(r"/api/run/([^/]+)/timing", path)
