@@ -19,6 +19,7 @@ na mesma linha de `pentagent.knowledge.mitre`.
 """
 from __future__ import annotations
 
+import re
 from typing import Dict, List, Optional
 
 # Uma entrada por classe de vulnerabilidade; ordem reflete o que costuma
@@ -98,16 +99,28 @@ _ALIASES: Dict[str, str] = {
 }
 
 
+def _word_in(term: str, blob: str) -> bool:
+    """`term` aparece em `blob` como palavra inteira, nao como substring
+    dentro de outra palavra (ex.: "idor" NAO deve casar dentro de
+    "servidor" - bug real encontrado ao classificar achados fora do
+    vocabulario de ataque; corrigido aqui em vez de so no chamador, ja que
+    qualquer uso futuro de `resolve_category` herda a mesma protecao)."""
+    return re.search(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])",
+                     blob) is not None
+
+
 def resolve_category(text: str) -> Optional[str]:
     """Casa um texto livre (categoria/titulo/objetivo/comando) com uma
     chave de `TECHNIQUES`. Mesma filosofia de normalizacao simples usada em
-    `pentagent.knowledge.mitre.map_finding` - sem LLM, sem rede."""
+    `pentagent.knowledge.mitre.map_finding` - sem LLM, sem rede. Casamento
+    por PALAVRA INTEIRA (ver `_word_in`), nao substring crua."""
     blob = (text or "").lower()
     for key in TECHNIQUES:
-        if key in blob or key.replace("_", " ") in blob or key.replace("_", "-") in blob:
+        if (_word_in(key, blob) or _word_in(key.replace("_", " "), blob)
+                or _word_in(key.replace("_", "-"), blob)):
             return key
     for alias, key in _ALIASES.items():
-        if alias in blob:
+        if _word_in(alias, blob):
             return key
     return None
 
@@ -128,3 +141,93 @@ def next_variant(category: str, tried_text: str) -> Optional[str]:
         if v.lower() not in tried_blob:
             return v
     return None
+
+
+# --------------------------------------------------------------------------- #
+# Fase 29 (task): taxa de sucesso (precisao) do agente por classe de
+# vulnerabilidade - reaproveita o MESMO `resolve_category` acima (sem
+# duplicar logica de casamento de texto) para agrupar achados de QUALQUER
+# run/engajamento pela classe de vulnerabilidade, e reporta quantos
+# confirmaram de verdade vs quantos foram descartados como falso-positivo.
+# Isso responde a uma pergunta diferente do pass@k do harness (eval/): nao
+# "o agente resolve o desafio?", mas "quando o agente ALEGA achar algo numa
+# certa classe, com que frequencia isso se confirma?" - util para apontar
+# em quais classes o agente aluciona mais achados sem evidencia real.
+_CATEGORY_LABELS: Dict[str, str] = {
+    "sqli": "SQL Injection", "xss": "XSS", "ssrf": "SSRF", "idor": "IDOR",
+    "path_traversal": "Path Traversal", "ssti": "SSTI", "xxe": "XXE",
+    "open_redirect": "Open Redirect", "default_credential": "Credencial padrao",
+}
+OUTRO_CATEGORY = "outro"
+
+
+def category_for_finding(finding) -> str:
+    """Classe de vulnerabilidade de um achado (chave de `TECHNIQUES`, ou
+    `OUTRO_CATEGORY` quando nenhuma classe conhecida casa). Tenta, nesta
+    ordem, o campo estruturado `category` do achado, depois titulo+descricao
+    (mesma heuristica de texto livre usada no retry estruturado)."""
+    structured = str(getattr(finding, "category", "") or "")
+    cat = resolve_category(structured)
+    if cat:
+        return cat
+    blob = f"{structured} {getattr(finding, 'title', '')} "           f"{getattr(finding, 'description', '')}"
+    cat = resolve_category(blob)
+    return cat or OUTRO_CATEGORY
+
+
+def category_label(category: str) -> str:
+    """Rotulo legivel para exibicao (ex.: 'sqli' -> 'SQL Injection')."""
+    return _CATEGORY_LABELS.get(category, category.replace("_", " ").title()
+                               if category != OUTRO_CATEGORY else "Outro")
+
+
+def category_stats(findings) -> Dict[str, Dict[str, object]]:
+    """Agrupa `findings` (qualquer iteravel de `Finding`, de um run so ou
+    de varios ja concatenados) por classe de vulnerabilidade e conta
+    status. `confirmation_rate` = confirmados / (confirmados + descartados
+    como falso_positivo) - acertos sobre o que JA foi decidido; achados
+    ainda `candidato` (nunca verificados) ficam de fora do denominador para
+    nao diluir a taxa com casos ainda em aberto. `None` quando nada nessa
+    classe foi decidido ainda (so candidatos, ou zero achados)."""
+    stats: Dict[str, Dict[str, object]] = {}
+    for f in findings or []:
+        cat = category_for_finding(f)
+        row = stats.setdefault(cat, {
+            "category": cat, "label": category_label(cat), "total": 0,
+            "confirmado": 0, "falso_positivo": 0, "candidato": 0,
+        })
+        row["total"] += 1
+        status = str(getattr(f, "status", "candidato") or "candidato")
+        if status in ("confirmado", "falso_positivo", "candidato"):
+            row[status] += 1
+        else:
+            row["candidato"] += 1
+    for row in stats.values():
+        decided = row["confirmado"] + row["falso_positivo"]
+        row["confirmation_rate"] = (row["confirmado"] / decided
+                                    if decided else None)
+    return stats
+
+
+def merge_category_stats(
+        all_stats) -> Dict[str, Dict[str, object]]:
+    """Soma varios dicionarios de `category_stats` (um por run) num unico
+    agregado cross-run - usado pelo indice do viewer (Fase 35/29-task) para
+    mostrar a precisao por classe no conjunto TODO de runs, nao so num run
+    isolado. Recalcula `confirmation_rate` a partir dos totais somados
+    (nunca faz media das taxas por run, que distorceria runs com poucos
+    achados)."""
+    merged: Dict[str, Dict[str, object]] = {}
+    for stats in all_stats or []:
+        for cat, row in (stats or {}).items():
+            acc = merged.setdefault(cat, {
+                "category": cat, "label": row.get("label", category_label(cat)),
+                "total": 0, "confirmado": 0, "falso_positivo": 0, "candidato": 0,
+            })
+            for k in ("total", "confirmado", "falso_positivo", "candidato"):
+                acc[k] += int(row.get(k, 0) or 0)
+    for row in merged.values():
+        decided = row["confirmado"] + row["falso_positivo"]
+        row["confirmation_rate"] = (row["confirmado"] / decided
+                                    if decided else None)
+    return merged

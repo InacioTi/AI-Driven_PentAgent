@@ -57,6 +57,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from pentagent.reporting import hitl_bridge as _hitl
 from pentagent.knowledge import mitre as _mitre
+from pentagent.knowledge import techniques as _techniques
 from pentagent.reporting import timing as _timing
 from pentagent.safety import confidence as _confidence
 from pentagent.safety.redact import redact_obj
@@ -208,9 +209,14 @@ def run_summary(run_id: str, runs_dir=None) -> Optional[dict]:
                     "confidence": getattr(f, "confidence", 0.0),
                     "confidence_band": getattr(f, "confidence_band", ""),
                     "verified": bool(getattr(f, "evidence_verified", False)),
+                    "category": _techniques.category_for_finding(f),
                 }
                 for f in findings
             ],
+            # Fase 29 (task): precisao do agente por classe de vulnerabilidade
+            # (ver pentagent/knowledge/techniques.py:category_stats) -
+            # confirmados vs falso-positivo entre o que JA foi decidido.
+            "by_category": _techniques.category_stats(findings),
         },
         # Fase 31: mapeamento MITRE ATT&CK por achado (deterministico,
         # offline - ver pentagent/knowledge/mitre.py), reaproveitado do
@@ -423,6 +429,32 @@ def _bar(frac: float, width: int = 220) -> str:
         f'<rect width="{filled}" height="12" fill="#5cc8ff" rx="6"/></svg>')
 
 
+def _render_category_table(by_cat: Dict[str, dict]) -> str:
+    """Tabela 'classe de vulnerabilidade x precisao' (Fase 29 - task),
+    reaproveitada pelo card por-run e pelo agregado cross-run do indice.
+    Ordena por total de achados (classes com mais volume primeiro)."""
+    rows_data = sorted(by_cat.values(), key=lambda r: -int(r.get("total", 0)))
+    rows = []
+    for r in rows_data:
+        rate = r.get("confirmation_rate")
+        rate_cell = (_bar(rate, width=120) + f" {rate:.0%}"
+                    if rate is not None else "<span class='muted'>sem "
+                    "verificacao ainda</span>")
+        rows.append(
+            f"<tr><td>{_esc(r.get('label'))}</td>"
+            f"<td>{_esc(r.get('total', 0))}</td>"
+            f"<td>{_esc(r.get('confirmado', 0))}</td>"
+            f"<td>{_esc(r.get('falso_positivo', 0))}</td>"
+            f"<td>{_esc(r.get('candidato', 0))}</td>"
+            f"<td>{rate_cell}</td></tr>")
+    return ("<table><tr><th>Classe</th><th>Total</th><th>Confirmados</th>"
+            "<th>Falso-positivo</th><th>Candidatos</th><th>Taxa de "
+            "confirmacao</th></tr>"
+            + ("".join(rows) or "<tr><td colspan=6 class='muted'>sem "
+                                "achados classificados</td></tr>")
+            + "</table>")
+
+
 _GRAPH_KIND_COLOR = {
     "asset": "#5cc8ff", "port": "#8b98a5", "endpoint": "#f2b84b",
     "credential": "#ff6b6b", "vuln": "#e05fd0",
@@ -539,6 +571,7 @@ def render_index(runs_dir=None) -> str:
     total_findings = 0
     em_andamento = 0
     sev_totais: Dict[str, int] = {}
+    cat_stats_per_run = []
     groups: "dict[str, list]" = {}
     for rid in ids:
         s = run_summary(rid, runs_dir) or {}
@@ -548,6 +581,7 @@ def render_index(runs_dir=None) -> str:
             em_andamento += 1
         for k, v in (s.get("findings", {}).get("by_severity") or {}).items():
             sev_totais[k] = sev_totais.get(k, 0) + int(v or 0)
+        cat_stats_per_run.append(s.get("findings", {}).get("by_category") or {})
         summaries.append((rid, s, n))
         eng = (s.get("engagement") or "").strip() or "Avulsos"
         groups.setdefault(eng, []).append((rid, s, n))
@@ -583,6 +617,22 @@ def render_index(runs_dir=None) -> str:
             f"<div class='runlist'>{rows}</div>")
         page_nav.append((f"#{anchor}", f"{eng} ({len(groups[eng])})"))
 
+    # Fase 29 (task): precisao por classe de vulnerabilidade agregada entre
+    # TODOS os runs conhecidos - mostra em quais classes o agente mais
+    # confirma vs mais descarta como falso-positivo, numa unica visao
+    # cross-run (nao dava pra ver isso olhando um run por vez).
+    vulnclass_card = ""
+    merged_cat = _techniques.merge_category_stats(cat_stats_per_run)
+    if merged_cat:
+        page_nav.insert(0, ("#vulnclasse", "Precisao por classe"))
+        vulnclass_card = (
+            "<div class='card' id='vulnclasse'>"
+            "<h2>Precisao por classe de vulnerabilidade (todos os runs)</h2>"
+            + _render_category_table(merged_cat)
+            + "<p class='muted'>Taxa = confirmados / (confirmados + "
+              "falso-positivo), somado entre todos os runs listados abaixo."
+              "</p></div>")
+
     body = (
         "<div class='card'>"
         "<p class='muted'>Viewer local read-only. Nenhum dado e enviado "
@@ -590,6 +640,7 @@ def render_index(runs_dir=None) -> str:
         "<a class='btn' href='/launch'>+ novo run</a>"
         "</div>"
         + stats
+        + vulnclass_card
         + "".join(sections))
     if not ids:
         body += "<p class='muted'>Nenhum run encontrado nesta pasta.</p>"
@@ -687,6 +738,21 @@ def render_run(summary: dict) -> str:
                  + (rows or "<tr><td colspan=6 class='muted'>sem achados</td>"
                            "</tr>") + "</table>")
     parts.append("</div>")
+
+    # taxa de sucesso por classe de vulnerabilidade (Fase 29 - task) ------- #
+    by_cat = f.get("by_category") or {}
+    if by_cat:
+        page_nav.append(("#vulnclasse", "Precisao por classe"))
+        parts.append("<div class='card' id='vulnclasse'>")
+        parts.append("<h2>Precisao por classe de vulnerabilidade</h2>")
+        parts.append(_render_category_table(by_cat))
+        parts.append(
+            "<p class='muted'>Taxa = confirmados / (confirmados + "
+            "falso-positivo); achados ainda 'candidato' (nunca verificados) "
+            "ficam de fora do calculo. Classificacao deterministica e "
+            "offline (categoria estruturada, senao titulo/descricao - ver "
+            "pentagent/knowledge/techniques.py).</p>")
+        parts.append("</div>")
 
     # MITRE ATT&CK (Fase 31) ------------------------------------------------ #
     mrows = (summary.get("mitre") or {}).get("rows") or []
