@@ -391,7 +391,7 @@ _CSS = (
     "border:1px solid rgba(255,92,122,.5)}"
     ".sev-high{background:rgba(255,138,92,.15);color:var(--high);"
     "border:1px solid rgba(255,138,92,.5)}"
-    ".sev-medium,.sev-média{background:rgba(245,209,66,.15);color:var(--med);"
+    ".sev-medium,.sev-média,.sev-warning{background:rgba(245,209,66,.15);color:var(--med);"
     "border:1px solid rgba(245,209,66,.5)}"
     ".sev-low,.sev-baixa{background:rgba(92,200,255,.12);color:var(--low);"
     "border:1px solid rgba(92,200,255,.4)}"
@@ -680,6 +680,8 @@ def render_run(summary: dict) -> str:
         f"{_esc(g.get('endpoints', 0))} endpoint(s), "
         f"{_esc(g.get('credentials', 0))} credencial(is), "
         f"{_esc(g.get('vulns', 0))} vuln(s)</p>"
+        f"<p><a href='/run/{_esc(rid)}/feed'>feed de raciocinio ao vivo</a> - "
+        "acompanhe os eventos deste run em ordem cronologica</p>"
         "</div>")
 
     # HITL via viewer (Fase 23-B) -------------------------------------- #
@@ -815,6 +817,7 @@ def render_run(summary: dict) -> str:
     parts.append("</div>")
 
     page_nav.append((f"/run/{rid}/graph", "Grafo de ativos"))
+    page_nav.append((f"/run/{rid}/feed", "Feed de raciocinio"))
     refresh = None if summary.get("done") else 5
     return _page(f"Run {rid}", "".join(parts), auto_refresh_s=refresh,
                 page_nav=page_nav)
@@ -955,6 +958,52 @@ def render_inbox(runs_dir=None, *, status: str = "", severity: str = "",
                    "esse filtro</td></tr>")
         + "</table>")
     return _page("Inbox de achados", body)
+
+
+def render_feed(run_id: str, runs_dir=None, *, limit: int = 300) -> str:
+    """Pagina `/run/<id>/feed` - feed de raciocinio ao vivo (Fase 37 - task).
+
+    Traduz a trilha de auditoria (`audit.jsonl`, ja existente) do run num
+    feed cronologico legivel, mais recente primeiro, com auto-refresh
+    enquanto o run esta em andamento (mesmo padrao meta-refresh de
+    `render_run`, sem JS/websocket). Nenhum dado novo e inventado - so
+    apresentacao do que a trilha deterministica ja gravou."""
+    from pentagent.reporting import feed as _feed
+    rid = resolve_run_id(run_id, runs_dir)
+    if rid is None:
+        return _page("Nao encontrado", "<p>Run nao encontrado.</p>")
+    base = _runs_dir(runs_dir)
+    run_path = base / rid
+    state = _load_state(run_path)
+    is_done = bool(getattr(state, "done", False)) if state else False
+    raw_events = _read_events(run_path)
+    items = _feed.build_feed(raw_events, limit=limit)
+
+    rows = "".join(
+        f"<tr><td class='muted'>{_esc(it['ts'])}</td>"
+        f"<td><span class='pill'>{_esc(it['label'])}</span></td>"
+        f"<td class='sev sev-{_esc(it['severity'])}'>{_esc(it['detail'])}</td></tr>"
+        for it in items)
+    body = (
+        f"<div class='card'><h1>Feed de raciocinio - "
+        f"<code>{_esc(rid)}</code></h1>"
+        "<p class='muted'>Cada linha vem direto do <code>audit.jsonl</code> "
+        "deste run, traduzida pra um resumo legivel - mais recente "
+        "primeiro. Nenhum evento e reinterpretado ou inventado aqui; a "
+        "trilha deterministica continua sendo a fonte de verdade. "
+        f"{_esc(len(raw_events))} evento(s) no total"
+        + (f", mostrando os {_esc(len(items))} mais recentes"
+           if limit and len(raw_events) > limit else "")
+        + ".</p>"
+        f"<p><a href='/run/{_esc(rid)}'>&larr; voltar ao run</a></p></div>"
+        "<table><tr><th>Quando</th><th>Evento</th><th>Resumo</th></tr>"
+        + (rows or "<tr><td colspan=3 class='muted'>sem eventos ainda</td>"
+                   "</tr>")
+        + "</table>")
+    refresh = None if is_done else 5
+    return _page(f"Feed - {rid}", body, auto_refresh_s=refresh,
+                page_nav=[("#", "Feed de raciocinio"),
+                          (f"/run/{rid}", "Voltar ao run")])
 
 
 def slugify(text: str) -> str:
@@ -1262,6 +1311,16 @@ class ViewerHandler(BaseHTTPRequestHandler):
                            "text/plain; charset=utf-8")
                 return
             self._send(200, render_graph(v).encode("utf-8"))
+            return
+
+        m_feed = re.fullmatch(r"/run/([^/]+)/feed", path)
+        if m_feed:
+            rid_feed = resolve_run_id(m_feed.group(1), self.runs_dir)
+            if rid_feed is None:
+                self._send(404, b"run nao encontrado",
+                           "text/plain; charset=utf-8")
+                return
+            self._send(200, render_feed(rid_feed, self.runs_dir).encode("utf-8"))
             return
 
         m_api_t = re.fullmatch(r"/api/run/([^/]+)/timing", path)
