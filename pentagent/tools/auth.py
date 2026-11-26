@@ -32,8 +32,11 @@ from urllib.parse import urljoin
 import httpx
 
 from pentagent.tools.session import SESSION
+from pentagent.tools.useragent import user_agent
 
-_UA = {"User-Agent": "pentagent-auth_login/0.1"}
+
+def _ua_headers() -> Dict[str, str]:
+    return {"User-Agent": user_agent()}
 _INPUT_RE = re.compile(r"<input\b[^>]*>", re.IGNORECASE)
 _FORM_RE = re.compile(r"<form\b[^>]*>.*?</form>", re.IGNORECASE | re.DOTALL)
 
@@ -158,7 +161,7 @@ def auth_login_cli(args: str, timeout: float = 15.0) -> str:
 
     try:
         with httpx.Client(timeout=timeout, follow_redirects=True, verify=False,
-                          headers=_UA) as client:
+                          headers=_ua_headers()) as client:
             page = client.get(url)
             form = detect_login_form(page.text, url)
             uf = _first(opts, "user_field") or str(form["user_field"] or "username")

@@ -45,7 +45,7 @@ from botocore import UNSIGNED
 from botocore.client import Config
 from botocore.exceptions import ClientError, EndpointConnectionError
 
-_UA = "pentagent-cloud-probe/0.1"
+from pentagent.tools.useragent import apply_boto_user_agent, user_agent
 
 
 def _parse_flags(toks: List[str]) -> Dict[str, str]:
@@ -89,9 +89,10 @@ def cloud_s3_probe_cli(args: str, timeout: float = 15.0) -> str:
     try:
         client = boto3.client(
             "s3", region_name=region,
-            config=Config(signature_version=UNSIGNED, user_agent_extra=_UA,
+            config=Config(signature_version=UNSIGNED,
                            connect_timeout=timeout, read_timeout=timeout),
         )
+        apply_boto_user_agent(client, service="s3")
         resp = client.list_objects_v2(Bucket=bucket, MaxKeys=max_keys)
     except EndpointConnectionError as e:
         return f"[erro nativo] cloud_s3_probe: EndpointConnectionError: {e}"
@@ -191,7 +192,7 @@ def cloud_azure_blob_probe_cli(args: str, timeout: float = 15.0) -> str:
     url = (f"https://{account}.blob.core.windows.net/{container}"
            f"?restype=container&comp=list&maxresults={max_results}")
     try:
-        with httpx.Client(timeout=timeout, headers={"User-Agent": _UA}) as client:
+        with httpx.Client(timeout=timeout, headers={"User-Agent": user_agent()}) as client:
             resp = client.get(url)
     except httpx.HTTPError as e:
         return f"[erro nativo] cloud_azure_blob_probe: {type(e).__name__}: {e}"
@@ -275,7 +276,7 @@ def cloud_gcs_probe_cli(args: str, timeout: float = 15.0) -> str:
 
     url = f"https://storage.googleapis.com/{bucket}?max-keys={max_keys}"
     try:
-        with httpx.Client(timeout=timeout, headers={"User-Agent": _UA}) as client:
+        with httpx.Client(timeout=timeout, headers={"User-Agent": user_agent()}) as client:
             resp = client.get(url)
     except httpx.HTTPError as e:
         return f"[erro nativo] cloud_gcs_probe: {type(e).__name__}: {e}"

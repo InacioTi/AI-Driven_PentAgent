@@ -29,8 +29,12 @@ from pentagent.tools.spec import (
 # Build
 def test_build_nuclei_run_minimo():
     cmd = build_command("nuclei_run", {"url": "http://alvo"})
-    # rate_limit tem default=150 (nuclei -rl), entao mesmo o uso minimo o inclui
-    assert cmd == 'nuclei -u "http://alvo" -jsonl -silent -rl 150'
+    # rate_limit tem default=150 (nuclei -rl), entao mesmo o uso minimo o inclui.
+    # -H "User-Agent: ..." substitui o default "Go-http-client/1.1" do Go
+    # (task: evitar assinatura trivial de ferramenta) - ver
+    # pentagent/tools/useragent.py.
+    assert cmd.startswith('nuclei -u "http://alvo" -jsonl -silent -H "User-Agent: ')
+    assert cmd.endswith(' -rl 150')
 
 
 def test_build_nuclei_run_completo():
@@ -62,8 +66,10 @@ def test_build_nuclei_run_rejeita_rate_limit_acima_do_teto():
 def test_argv_nuclei_run():
     spec = get_spec("nuclei_run")
     argv = spec.argv({"url": "http://alvo", "tags": "cve", "rate_limit": 10})
-    assert argv == ["nuclei", "-u", "http://alvo", "-jsonl", "-silent",
-                    "-tags", "cve", "-rl", "10"]
+    # -H "User-Agent: ..." substitui o default "Go-http-client/1.1" do Go.
+    assert argv[:5] == ["nuclei", "-u", "http://alvo", "-jsonl", "-silent"]
+    assert argv[5] == "-H" and argv[6].startswith("User-Agent: ")
+    assert argv[7:] == ["-tags", "cve", "-rl", "10"]
 
 
 # --------------------------------------------------------------------------- #

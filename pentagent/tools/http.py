@@ -15,6 +15,7 @@ from urllib.parse import urlparse, urljoin
 import httpx
 
 from pentagent.tools.session import SESSION
+from pentagent.tools.useragent import user_agent
 from pentagent.safety.throttle import THROTTLE
 
 # Fase 13: teto de entradas vindas de uma wordlist externa (bounding)
@@ -49,7 +50,7 @@ def http_probe(urls: List[str], timeout: float = 10.0,
     results = []
     with httpx.Client(
         timeout=timeout, follow_redirects=False,
-        verify=False, headers={"User-Agent": "pentagent-lab-probe/0.1"},
+        verify=False, headers={"User-Agent": user_agent()},
     ) as client:
         for url in urls:
             url = url.strip()
@@ -114,9 +115,9 @@ def dirfuzz(base_url: str, timeout: float = 8.0, threads: int = 12,
     # Fase 6: reusa a sessao (cookies) da base, se houver autenticacao ativa
     sess_headers = SESSION.headers_for(base_url)
     if sess_headers:
-        auth_headers = {"User-Agent": "pentagent-lab-dirfuzz/0.1", **sess_headers}
+        auth_headers = {"User-Agent": user_agent(), **sess_headers}
     else:
-        auth_headers = {"User-Agent": "pentagent-lab-dirfuzz/0.1"}
+        auth_headers = {"User-Agent": user_agent()}
 
     def check(p: str):
         url = f"{base_url}/{p}"
@@ -166,7 +167,7 @@ def http_request(method: str, url: str, headers: Optional[dict] = None,
         return f"[erro] metodo nao suportado: {method}"
     if not url.startswith(("http://", "https://")):
         return f"[erro] URL sem esquema: {url}"
-    hdrs = {"User-Agent": "pentagent-http_request/0.1"}
+    hdrs = {"User-Agent": user_agent()}
     # Fase 6: injeta cookies/headers de sessao da origem (explicito prevalece)
     hdrs.update(SESSION.headers_for(url))
     if headers:
@@ -242,7 +243,7 @@ def header_probe(url: str, timeout: float = 10.0) -> str:
     url = (url or "").strip()
     if not url.startswith(("http://", "https://")):
         return f"[erro] URL sem esquema: {url}"
-    req_headers = {"User-Agent": "pentagent-header_probe/0.1",
+    req_headers = {"User-Agent": user_agent(),
                   **SESSION.headers_for(url)}
     try:
         with httpx.Client(timeout=timeout, follow_redirects=False, verify=False,
@@ -336,7 +337,7 @@ def form_probe(url: str, timeout: float = 10.0) -> str:
     url = (url or "").strip()
     if not url.startswith(("http://", "https://")):
         return f"[erro] URL sem esquema: {url}"
-    req_headers = {"User-Agent": "pentagent-form_probe/0.1",
+    req_headers = {"User-Agent": user_agent(),
                   **SESSION.headers_for(url)}
     try:
         with httpx.Client(timeout=timeout, follow_redirects=True, verify=False,

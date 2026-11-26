@@ -35,8 +35,7 @@ import httpx
 
 from pentagent.tools.auth import auth_login_cli
 from pentagent.tools.session import SESSION
-
-_UA = {"User-Agent": "pentagent-browser/0.1"}
+from pentagent.tools.useragent import user_agent
 
 # --------------------------------------------------------------------------- #
 # Descoberta de rotas de API em codigo JavaScript/HTML (heuristica de SPA)
@@ -134,7 +133,7 @@ def login_routes(routes: List[str]) -> List[str]:
 
 
 def _http_get(url: str, timeout: float, headers: Optional[dict] = None):
-    hdrs = {"User-Agent": _UA["User-Agent"], **SESSION.headers_for(url)}
+    hdrs = {"User-Agent": user_agent(), **SESSION.headers_for(url)}
     if headers:
         hdrs.update({str(k): str(v) for k, v in headers.items()})
     with httpx.Client(timeout=timeout, follow_redirects=True, verify=False,
@@ -259,7 +258,7 @@ def _api_login(url: str, user: str, password: str, route: str,
                 {"email": user, "password": password}]
     last: Dict[str, object] = {"status": None, "cookies": {}, "route": route}
     with httpx.Client(timeout=timeout, follow_redirects=True, verify=False,
-                      headers=_UA) as client:
+                      headers={"User-Agent": user_agent()}) as client:
         for body in payloads:
             r = client.post(route, json=body)
             last = {"status": r.status_code, "route": route,

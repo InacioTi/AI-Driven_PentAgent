@@ -67,7 +67,8 @@ from typing import Dict, List
 
 import httpx
 
-_UA = "pentagent-cloud_aad_tenant_probe/0.1"
+from pentagent.tools.useragent import user_agent
+
 _TENANT_GUID_RE = re.compile(
     r"/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
     r"[0-9a-fA-F]{12})/"
@@ -109,7 +110,7 @@ def cloud_aad_tenant_probe_cli(args: str, timeout: float = 15.0) -> str:
     federation_brand = ""
     cloud_instance = ""
     try:
-        with httpx.Client(timeout=timeout, headers={"User-Agent": _UA}) as client:
+        with httpx.Client(timeout=timeout, headers={"User-Agent": user_agent()}) as client:
             r1 = client.get(oidc_url)
             if r1.status_code == 200:
                 try:
@@ -203,7 +204,7 @@ def cloud_aad_user_probe_cli(args: str, timeout: float = 15.0) -> str:
     url = "https://login.microsoftonline.com/common/GetCredentialType"
     body = {"Username": email}
     try:
-        with httpx.Client(timeout=timeout, headers={"User-Agent": _UA,
+        with httpx.Client(timeout=timeout, headers={"User-Agent": user_agent(),
                                                      "Content-Type": "application/json"}) as client:
             r = client.post(url, json=body)
             if r.status_code != 200:

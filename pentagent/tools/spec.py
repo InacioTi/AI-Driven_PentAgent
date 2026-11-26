@@ -38,6 +38,7 @@ from pentagent.tools.ad_ldap import parse_ad_ldap_probe
 from pentagent.tools.iam_lint import parse_cloud_iam_policy_lint
 from pentagent.tools.recon import parse_bbot_run
 from pentagent.tools.fuzz import parse_inject_fuzz
+from pentagent.tools.useragent import user_agent
 
 
 class ToolValidationError(ValueError):
@@ -505,6 +506,9 @@ def _b_sqlmap_run(p: Dict[str, Any]) -> str:
     cmd = f"sqlmap -u {p['url']} --batch --level={level} --technique={technique}"
     if p.get("param"):
         cmd += f" -p {p['param']}"
+    # UA generico em vez do default "sqlmap/x.y (http://sqlmap.org)" -
+    # ver pentagent/tools/useragent.py (assinatura obvia = deteccao trivial).
+    cmd += f" --user-agent={_cli_quote(user_agent())}"
     return cmd
 
 
@@ -517,8 +521,13 @@ def _b_sqlmap_run(p: Dict[str, Any]) -> str:
 # release oficial) - o projeto NUNCA baixa/atualiza templates por conta
 # propria (sem flag de update automatico), evitando rede nao solicitada.
 def _b_nuclei_run(p: Dict[str, Any]) -> str:
-    """Monta 'nuclei -u <url> -jsonl -silent [-tags T] [-severity S] [-rl N]'."""
-    cmd = f"nuclei -u {_cli_quote(p['url'])} -jsonl -silent"
+    """Monta 'nuclei -u <url> -jsonl -silent -H "User-Agent: ..." [-tags T]
+    [-severity S] [-rl N]'."""
+    # UA generico em vez do default "Go-http-client/1.1" do Go - ver
+    # pentagent/tools/useragent.py (NAO muda o fingerprint TLS/JA4 do
+    # handshake, que vem da pilha crypto/tls embutida no binario).
+    cmd = (f"nuclei -u {_cli_quote(p['url'])} -jsonl -silent "
+          f"-H {_cli_quote('User-Agent: ' + user_agent())}")
     if p.get("tags"):
         cmd += f" -tags {p['tags']}"
     if p.get("severity"):
@@ -539,8 +548,10 @@ def _cli_quote(v: Any) -> str:
 
 
 def _b_dirsearch_run(p: Dict[str, Any]) -> str:
-    """Monta 'dirsearch -u <url> --format=plain --no-color -q [-w WL] [-e EXT] [-t N]'."""
-    cmd = f"dirsearch -u {_cli_quote(p['url'])} --format=plain --no-color -q"
+    """Monta 'dirsearch -u <url> --format=plain --no-color -q --user-agent=UA
+    [-w WL] [-e EXT] [-t N]'."""
+    cmd = (f"dirsearch -u {_cli_quote(p['url'])} --format=plain --no-color -q "
+          f"--user-agent={_cli_quote(user_agent())}")
     if p.get("wordlist"):
         cmd += f" -w {_cli_quote(resolve_wordlist(p['wordlist']))}"
     if p.get("extensions"):
@@ -551,8 +562,10 @@ def _b_dirsearch_run(p: Dict[str, Any]) -> str:
 
 
 def _b_feroxbuster_run(p: Dict[str, Any]) -> str:
-    """Monta 'feroxbuster -u <url> --no-state --quiet [-w WL] [-x EXT] [-t N]'."""
-    cmd = f"feroxbuster -u {_cli_quote(p['url'])} --no-state --quiet"
+    """Monta 'feroxbuster -u <url> --no-state --quiet -a UA [-w WL] [-x EXT]
+    [-t N]'."""
+    cmd = (f"feroxbuster -u {_cli_quote(p['url'])} --no-state --quiet "
+          f"-a {_cli_quote(user_agent())}")
     if p.get("wordlist"):
         cmd += f" -w {_cli_quote(resolve_wordlist(p['wordlist']))}"
     if p.get("extensions"):
@@ -881,11 +894,13 @@ def _argv_sqlmap_run(p: Dict[str, Any]) -> List[str]:
             f"--technique={p.get('technique', 'BEUST')}"]
     if p.get("param"):
         argv += ["-p", p["param"]]
+    argv += [f"--user-agent={user_agent()}"]
     return argv
 
 
 def _argv_nuclei_run(p: Dict[str, Any]) -> List[str]:
-    argv = ["nuclei", "-u", p["url"], "-jsonl", "-silent"]
+    argv = ["nuclei", "-u", p["url"], "-jsonl", "-silent",
+            "-H", "User-Agent: " + user_agent()]
     if p.get("tags"):
         argv += ["-tags", p["tags"]]
     if p.get("severity"):
@@ -896,7 +911,8 @@ def _argv_nuclei_run(p: Dict[str, Any]) -> List[str]:
 
 
 def _argv_dirsearch_run(p: Dict[str, Any]) -> List[str]:
-    argv = ["dirsearch", "-u", p["url"], "--format=plain", "--no-color", "-q"]
+    argv = ["dirsearch", "-u", p["url"], "--format=plain", "--no-color", "-q",
+            f"--user-agent={user_agent()}"]
     if p.get("wordlist"):
         argv += ["-w", resolve_wordlist(p["wordlist"])]
     if p.get("extensions"):
@@ -907,7 +923,8 @@ def _argv_dirsearch_run(p: Dict[str, Any]) -> List[str]:
 
 
 def _argv_feroxbuster_run(p: Dict[str, Any]) -> List[str]:
-    argv = ["feroxbuster", "-u", p["url"], "--no-state", "--quiet"]
+    argv = ["feroxbuster", "-u", p["url"], "--no-state", "--quiet",
+            "-a", user_agent()]
     if p.get("wordlist"):
         argv += ["-w", resolve_wordlist(p["wordlist"])]
     if p.get("extensions"):

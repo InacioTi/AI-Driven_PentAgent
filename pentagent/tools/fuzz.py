@@ -39,6 +39,7 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 import httpx
 
 from pentagent.tools.session import SESSION
+from pentagent.tools.useragent import user_agent
 from pentagent.safety.throttle import THROTTLE
 
 # --------------------------------------------------------------------------- #
@@ -119,7 +120,7 @@ def _load_custom_payloads(payload_file: str) -> List[str]:
 
 
 def _get(url: str, timeout: float) -> Tuple[int, str]:
-    headers = {"User-Agent": "pentagent-inject_fuzz/0.1", **SESSION.headers_for(url)}
+    headers = {"User-Agent": user_agent(), **SESSION.headers_for(url)}
     with httpx.Client(timeout=timeout, follow_redirects=True, verify=False,
                       headers=headers) as client:
         THROTTLE.wait(url)
