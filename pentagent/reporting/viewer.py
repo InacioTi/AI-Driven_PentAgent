@@ -173,6 +173,7 @@ def run_summary(run_id: str, runs_dir=None) -> Optional[dict]:
     summary = {
         "run_id": rid,
         "mode": getattr(state, "mode", "") if state else "",
+        "engagement": getattr(state, "engagement", "") if state else "",
         "created": getattr(state, "created", "") if state else "",
         "targets": list(getattr(state, "targets", []) or []) if state else [],
         "done": bool(getattr(state, "done", False)) if state else False,
@@ -485,12 +486,33 @@ def render_graph(view: Optional[dict]) -> str:
     return _page(f"Grafo {rid}", "".join(parts))
 
 
+def _runrow_html(rid: str, s: dict, n) -> str:
+    mode = s.get("mode", "")
+    created = s.get("created", "")
+    done = s.get("done")
+    badge = ("<span class='badge badge-done'>concluido</span>" if done
+             else "<span class='badge badge-live'><span class='dot'>"
+                  "</span>em andamento</span>")
+    sev_html = "".join(
+        f"<span class='sev sev-{_esc(str(k).lower())}'>{_esc(k)} {_esc(v)}</span>"
+        for k, v in (s.get("findings", {}).get("by_severity") or {}).items())
+    return (
+        "<div class='runrow'>"
+        f"<div><div class='id'><a href='/run/{_esc(rid)}'>{_esc(rid)}</a></div>"
+        f"<div class='muted'>modo={_esc(mode)} | criado={_esc(created)}</div>"
+        f"{('<div>' + sev_html + '</div>') if sev_html else ''}</div>"
+        f"<div>{badge} <span class='pill'>achados={_esc(n)}</span></div>"
+        "</div>")
+
+
 def render_index(runs_dir=None) -> str:
-    """Pagina `/` - indice de runs conhecidos."""
+    """Pagina `/` - indice de runs conhecidos, agrupados por engajamento
+    (Fase 30) - runs sem `--engagement` caem no grupo "Avulsos"."""
     ids = known_runs(runs_dir)
     summaries = []
     total_findings = 0
     em_andamento = 0
+    groups: "dict[str, list]" = {}
     for rid in ids:
         s = run_summary(rid, runs_dir) or {}
         n = s.get("findings", {}).get("total", 0)
@@ -498,6 +520,8 @@ def render_index(runs_dir=None) -> str:
         if not s.get("done"):
             em_andamento += 1
         summaries.append((rid, s, n))
+        eng = (s.get("engagement") or "").strip() or "Avulsos"
+        groups.setdefault(eng, []).append((rid, s, n))
 
     stats = (
         "<div class='stats'>"
@@ -509,24 +533,15 @@ def render_index(runs_dir=None) -> str:
         "<div class='l'>Achados totais</div></div>"
         "</div>")
 
-    rows = []
-    for rid, s, n in summaries:
-        mode = s.get("mode", "")
-        created = s.get("created", "")
-        done = s.get("done")
-        badge = ("<span class='badge badge-done'>concluido</span>" if done
-                 else "<span class='badge badge-live'><span class='dot'>"
-                      "</span>em andamento</span>")
-        sev_html = "".join(
-            f"<span class='sev sev-{_esc(str(k).lower())}'>{_esc(k)} {_esc(v)}</span>"
-            for k, v in (s.get("findings", {}).get("by_severity") or {}).items())
-        rows.append(
-            "<div class='runrow'>"
-            f"<div><div class='id'><a href='/run/{_esc(rid)}'>{_esc(rid)}</a></div>"
-            f"<div class='muted'>modo={_esc(mode)} | criado={_esc(created)}</div>"
-            f"{('<div>' + sev_html + '</div>') if sev_html else ''}</div>"
-            f"<div>{badge} <span class='pill'>achados={_esc(n)}</span></div>"
-            "</div>")
+    # "Avulsos" sempre por ultimo; os demais engajamentos em ordem alfabetica.
+    ordered = sorted(groups.keys(), key=lambda k: (k == "Avulsos", k.lower()))
+    sections = []
+    for eng in ordered:
+        rows = "".join(_runrow_html(rid, s, n) for rid, s, n in groups[eng])
+        sections.append(
+            f"<h2>{_esc(eng)} <span class='muted'>"
+            f"({len(groups[eng])})</span></h2>"
+            f"<div class='runlist'>{rows}</div>")
 
     body = (
         "<div class='card'>"
@@ -535,9 +550,8 @@ def render_index(runs_dir=None) -> str:
         "<a class='btn' href='/launch'>+ novo run</a>"
         "</div>"
         + stats
-        + "<h2>Runs</h2>"
-        + "<div class='runlist'>" + "".join(rows) + "</div>")
-    if not rows:
+        + "".join(sections))
+    if not ids:
         body += "<p class='muted'>Nenhum run encontrado nesta pasta.</p>"
     return _page("Runs", body)
 
