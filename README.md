@@ -400,7 +400,11 @@ python -m pentagent viewer --hitl-ui --port 8787   # read-only por padrão;
 # só não aparecia na navegação. Fase 55: /llm mostra, por papel do
 # agente (supervisor/executor/synth/verifier/reporter), qual
 # provider/modelo seria usado numa execução nova, de onde vem essa
-# escolha e se uma chave foi detectada - nunca a chave em si:
+# escolha e se uma chave foi detectada - nunca a chave em si. Fase
+# 56: /ativos agrega por host todos os runs/achados ja vistos
+# (reusando o mesmo agrupamento por host do /history, Fase 34) -
+# util pra ver de relance qual ativo concentra mais achados
+# confirmados entre campanhas diferentes:
 python -m pentagent viewer --launch-ui --username $PENTAGENT_VIEWER_USER \
     --password $PENTAGENT_VIEWER_PASSWORD --port 8787
 

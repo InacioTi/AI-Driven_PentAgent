@@ -103,6 +103,14 @@ Guardrails (todos verificados em tests/test_p2_viewer.py):
     (`pentagent/pricing.py`) - NUNCA a chave em si (mesma regra C1 de
     sempre).
 
+  * C12 - inventario de ativos/escopo (`/ativos`, Fase 56): so leitura,
+    mesma classe de seguranca de `/dashboard`/`/llm`/`/inbox` - agrega por
+    HOST (reusando `target_host()` ja existente desde a Fase 34/
+    `history.py`, mesmo criterio de agrupamento do `/history`, nunca uma
+    heuristica nova) quantos runs/achados cada ativo ja acumulou. Nenhum
+    dado novo e inventado, so contagem do que `state.targets`/achados ja
+    tinham.
+
 Custo: `cost.brl` fica `None` de proposito - o projeto nao tem tabela de
 CONVERSAO em BRL configurada, entao nao inventamos esse valor. Ja `cost.usd` e
 real (Fase 50): soma de `cost_usd` por chamada, ja medido/estimado e gravado
@@ -1502,6 +1510,7 @@ def _page(title: str, body: str, auto_refresh_s: Optional[int] = None,
         "<nav class='sidenav'>"
         "<div class='navgroup'><div class='navlabel'>Operacao</div>"
         "<a href='/'>Runs</a><a href='/inbox'>Achados</a>"
+        "<a href='/ativos'>Ativos</a>"
         "<a href='/dashboard'>Dashboard</a>"
         "<a href='/launch'>+ Novo run</a>"
         "<a href='/settings'>Configuracoes</a>"
@@ -1585,6 +1594,50 @@ def render_login_page(error: str = "", next_path: str = "/") -> str:
         "</label>"
         "<button type='submit' class='btn'>Entrar</button>"
         "</form></div></div></body></html>")
+
+
+def render_assets(runs_dir=None) -> str:
+    """Pagina `/ativos` (Fase 56) - inventario de ativos/escopo: um host
+    por linha, agregando TODOS os runs/achados conhecidos que ja o
+    tocaram (`pentagent.reporting.assets.collect_assets`, agrupamento por
+    `target_host()` da Fase 34 - mesmo criterio do `/history`). So
+    agregacao de leitura, nenhum dado novo e inventado."""
+    from pentagent.reporting import assets as _assets
+    items = _assets.collect_assets(runs_dir)
+
+    def _sev_pills(por_sev: dict) -> str:
+        out = []
+        for sev in ("Critical", "High", "Medium", "Low", "Info"):
+            n = por_sev.get(sev, 0)
+            if n:
+                out.append(f"<span class='sev sev-{sev.lower()}'>"
+                           f"{_esc(sev)} {_esc(n)}</span>")
+        return "".join(out) or "<span class='muted'>-</span>"
+
+    rows = "".join(
+        f"<tr><td><b>{_esc(it.host)}</b></td>"
+        f"<td>{_esc(len(it.runs))}</td>"
+        f"<td>{_esc(', '.join(it.engagements) or '-')}</td>"
+        f"<td>{_esc(it.total_findings)}</td>"
+        f"<td>{_esc(it.confirmados)}</td>"
+        f"<td>{_sev_pills(it.por_severidade)}</td>"
+        f"<td class='muted'>{_esc(it.last_seen or '-')}</td></tr>"
+        for it in items)
+    body = (
+        "<div class='card'><h1>Ativos/escopo</h1>"
+        "<p class='muted'>Um host por linha - agrega TODOS os runs e "
+        "achados conhecidos que ja tocaram esse ativo (mesmo agrupamento "
+        "por host do <a href='/history'>historico por alvo</a>, Fase "
+        "34). Util pra ver de relance qual ativo concentra mais achados "
+        "confirmados entre campanhas diferentes.</p></div>"
+        f"<p class='muted'>{_esc(len(items))} ativo(s) conhecido(s)</p>"
+        "<table><tr><th>Ativo</th><th>Runs</th><th>Engajamento(s)</th>"
+        "<th>Achados</th><th>Confirmados</th><th>Severidade</th>"
+        "<th>Visto por ultimo</th></tr>"
+        + (rows or "<tr><td colspan=7 class='muted'>nenhum ativo "
+                   "conhecido ainda</td></tr>")
+        + "</table>")
+    return _page("Ativos/escopo", body)
 
 
 def render_llm_config(runs_dir=None) -> str:
@@ -2258,6 +2311,12 @@ class ViewerHandler(BaseHTTPRequestHandler):
             # Fase 55: so leitura, mesma classe de seguranca de /dashboard
             # (C11) - sem opt-in extra, sem chamada de rede.
             self._send(200, render_llm_config(self.runs_dir).encode("utf-8"))
+            return
+
+        if path == "/ativos":
+            # Fase 56: so leitura, mesma classe de seguranca de /llm (C12)
+            # - sem opt-in extra, sem chamada de rede.
+            self._send(200, render_assets(self.runs_dir).encode("utf-8"))
             return
 
         if path == "/launch":
