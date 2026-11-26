@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import os
 import re
 import secrets
 import subprocess
@@ -1184,6 +1185,13 @@ def _json_bytes(obj) -> bytes:
 
 
 _PENTEST_TYPES = ("web", "api", "mobile", "ai", "infra", "binary")
+
+# Fase 47: providers conhecidos nativamente por
+# `pentagent.llm.DEFAULT_BASE_URLS` (+ "anthropic", resolvido a parte em
+# `LLMClient`). Um provider fora desta lista ainda funciona via
+# `--base-url` customizado digitado no formulario.
+_LLM_PROVIDERS = ("ollama", "openai", "openrouter", "groq", "lmstudio",
+                  "anthropic")
 _RUN_ID_SAFE_RE = re.compile(r"[^A-Za-z0-9._-]")
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 
@@ -1211,6 +1219,10 @@ def render_launch_form(error: str = "", token: str = "") -> str:
     err_html = f"<p class='err'>{_esc(error)}</p>" if error else ""
     opts = "".join(f"<option value='{_esc(t)}'>{_esc(t)}</option>"
                    for t in _PENTEST_TYPES)
+    prov_opts = "".join(
+        f"<option value='{_esc(p)}'{' selected' if p == 'ollama' else ''}>"
+        f"{_esc(p)}</option>"
+        for p in _LLM_PROVIDERS)
     action = "/api/launch"
     if token:
         from urllib.parse import quote
@@ -1233,6 +1245,21 @@ def render_launch_form(error: str = "", token: str = "") -> str:
         "<input type='text' name='scope' size='50'></label>"
         "<label>Engajamento (opcional)"
         "<input type='text' name='engagement' size='50'></label>"
+        "<label>Provider do modelo (Fase 47)"
+        f"<select name='provider'>{prov_opts}</select></label>"
+        "<label>Modelo (opcional - vazio usa o default do provider)"
+        "<input type='text' name='model' size='50' "
+        "placeholder='ex: deepseek/deepseek-v4.1-flash-1017'></label>"
+        "<label>Base URL customizada (opcional, so se nao usar os "
+        "presets acima)"
+        "<input type='text' name='base_url' size='50'></label>"
+        "<label>Chave de API (opcional)"
+        "<input type='password' name='api_key' size='50' "
+        "autocomplete='off'></label>"
+        "<p class='muted'>A chave e usada so para ESTE run (injetada "
+        "como variavel de ambiente do processo) - nunca e salva em "
+        "disco nem aparece em log. Deixe em branco para usar a "
+        "variavel de ambiente ja configurada no servidor do viewer.</p>"
         "<label>Max. passos"
         "<input type='number' name='max_steps' value='25' min='1' "
         "max='100'></label>"
@@ -1261,6 +1288,9 @@ def _build_launch_argv(form: Dict[str, List[str]], run_id: str) -> Tuple[Optiona
     ptype = (form.get("type") or [""])[0].strip()
     scope = (form.get("scope") or [""])[0].strip()
     engagement = (form.get("engagement") or [""])[0].strip()
+    provider = (form.get("provider") or [""])[0].strip()
+    model = (form.get("model") or [""])[0].strip()
+    base_url = (form.get("base_url") or [""])[0].strip()
     max_steps_raw = (form.get("max_steps") or ["25"])[0].strip()
     try:
         max_steps = int(max_steps_raw or "25")
@@ -1278,12 +1308,22 @@ def _build_launch_argv(form: Dict[str, List[str]], run_id: str) -> Tuple[Optiona
         argv.append(f"--scope={scope}")
     if engagement:
         argv.append(f"--engagement={engagement}")
+    if provider:
+        argv.append(f"--provider={provider}")
+    if model:
+        argv.append(f"--model={model}")
+    if base_url:
+        argv.append(f"--base-url={base_url}")
     argv.append(f"--max-steps={max_steps}")
     argv.append(f"--run-id={run_id}")
     # Nunca --yes: todo CAUTION continua exigindo aprovacao humana via
     # --hitl-ui, pela mesma pagina do run.
     argv.append("--mode=interactive")
     argv.append("--hitl-ui")
+    # Fase 47: a chave de API (se o operador digitou uma no formulario)
+    # NUNCA entra aqui - ela e injetada como variavel de ambiente do
+    # subprocesso em `launch_run`, nunca como argv (ficaria visivel em
+    # `ps aux`/logs de processo para qualquer outro usuario local).
     return argv, None
 
 
@@ -1292,11 +1332,27 @@ def launch_run(form: Dict[str, List[str]], runs_dir=None
     """Dispara `pentagent run` em background. Retorna ``(run_id, None)`` em
     sucesso ou ``(None, erro)``. Nunca usa shell=True (sem risco de
     injecao de shell); ver `_build_launch_argv` para a mitigacao de
-    injecao de argumento."""
+    injecao de argumento.
+
+    Fase 47: se o formulario trouxer uma chave de API (`api_key`), ela e
+    injetada no ambiente do SUBPROCESSO (nunca em argv - evitaria vazar
+    em `ps aux` - e nunca gravada em disco nem no log do run) na env var
+    "dona" do provider escolhido (`pentagent.llm.provider_env_var`). Sem
+    chave no formulario, o subprocesso simplesmente herda o ambiente do
+    proprio viewer (ex.: `OPENROUTER_API_KEY` ja exportada antes de subir
+    `pentagent viewer`), exatamente como ja funcionava antes desta fase.
+    """
     run_id = _RUN_ID_SAFE_RE.sub("-", (form.get("run_id") or [""])[0].strip()) or _new_run_id()
     argv, err = _build_launch_argv(form, run_id)
     if err:
         return None, err
+
+    env = dict(os.environ)
+    api_key = (form.get("api_key") or [""])[0].strip()
+    if api_key:
+        from pentagent.llm import provider_env_var
+        provider = (form.get("provider") or [""])[0].strip()
+        env[provider_env_var(provider)] = api_key
 
     base = _runs_dir(runs_dir)
     base.mkdir(parents=True, exist_ok=True)
@@ -1305,7 +1361,8 @@ def launch_run(form: Dict[str, List[str]], runs_dir=None
         with open(log_path, "wb") as log_f:
             subprocess.Popen(  # noqa: S603 - argv e lista, nunca shell=True
                 argv, cwd=str(_PROJECT_ROOT), stdin=subprocess.DEVNULL,
-                stdout=log_f, stderr=subprocess.STDOUT, close_fds=True)
+                stdout=log_f, stderr=subprocess.STDOUT, close_fds=True,
+                env=env)
     except OSError as e:
         return None, f"falha ao iniciar o processo: {e}"
     return run_id, None

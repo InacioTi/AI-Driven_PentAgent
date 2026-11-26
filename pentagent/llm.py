@@ -37,6 +37,23 @@ _PROVIDER_ENV_VARS = {
 }
 
 
+def provider_env_var(provider: str) -> str:
+    """Nome da env var "dona" da API key de um provider (Fase 47).
+
+    Usado pela UI web (`pentagent.reporting.viewer.launch_run`) para
+    injetar uma chave digitada no formulario como env var do SUBPROCESSO
+    `pentagent run` que ela lanca - nunca como argumento de linha de
+    comando (apareceria em `ps aux`/logs de processo para qualquer outro
+    usuario local) e nunca gravada em disco. Mesma logica de "env var
+    dona de cada provider" da Fase 27, exposta aqui como funcao publica
+    para nao duplicar o mapeamento.
+    """
+    provider = (provider or "").lower().strip()
+    if provider == "anthropic":
+        return "ANTHROPIC_API_KEY"
+    return _PROVIDER_ENV_VARS.get(provider, "OPENAI_API_KEY")
+
+
 class LLMError(Exception):
     """Erro de comunicacao com o provedor de modelo."""
 

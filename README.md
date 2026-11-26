@@ -364,7 +364,11 @@ python -m pentagent viewer --hitl-ui --port 8787   # read-only por padrão;
 # /api/launch) - exige --token SEMPRE, mesmo em loopback (diferente de
 # todas as outras rotas); liga --hitl-ui automaticamente e NUNCA aceita
 # auto-aprovação (--yes) vinda do formulário - todo CAUTION continua
-# exigindo aprovação humana pela mesma página:
+# exigindo aprovação humana pela mesma página. Fase 47: o formulário
+# também deixa escolher provider/modelo/base-url/chave de API direto
+# pela página - sem chave preenchida, o subprocesso herda o ambiente
+# do próprio viewer (ex.: OPENROUTER_API_KEY já exportada); com chave,
+# ela vai só para o env do subprocesso, nunca para argv nem disco:
 python -m pentagent viewer --launch-ui --token $PENTAGENT_VIEWER_TOKEN --port 8787
 
 # deriva o escopo apenas dos alvos afetados pelo diff (gate de CI)
