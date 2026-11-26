@@ -245,7 +245,8 @@ def cmd_run(args) -> int:
             f"--hitl-ui (mesma runs-dir) e abra /run/{orch.cfg.run_id} para "
             f"aprovar/negar os portoes[/dim]")
     state = orch.run()
-    out = generate_report(state, orch.run_dir, orch.audit)
+    out = generate_report(state, orch.run_dir, orch.audit,
+                          reporter_client=orch.clients.get("reporter"))
     console.print(f"\n[bold green]relatorio gerado:[/bold green] {out}")
     # Fase 14 / P3.5 + P3.6: entregaveis de maquina e assinatura do laudo.
     _deliv = _finalize_deliverables(
@@ -606,7 +607,8 @@ def cmd_demo(args) -> int:
         )
         orch = Orchestrator(cfg, llm=mock)
         state = orch.run()
-        out = generate_report(state, orch.run_dir, orch.audit)
+        out = generate_report(state, orch.run_dir, orch.audit,
+                              reporter_client=orch.clients.get("reporter"))
         console.print(f"\n[bold green]relatorio da demo:[/bold green] {out}")
         console.print(f"auditoria: {orch.run_dir / 'audit.jsonl'}")
         return 0

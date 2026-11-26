@@ -97,8 +97,63 @@ def usage_section(events) -> str:
     return "\n".join(md)
 
 
+# --------------------------------------------------------------------------- #
+# Fase 28 ("multi-agente especializado": recon/exploit/verify ja mapeavam
+# para fases do orquestrador + papel verifier; faltava o papel "report").
+#
+# O reporter e um LLM OPCIONAL que escreve uma narrativa executiva em
+# prosa - NUNCA decide nada, NUNCA introduz achado novo, NUNCA altera
+# severidade/status: so narra em 2-4 frases os FATOS JA APURADOS
+# deterministicamente (contagem por severidade, alvo, quais classes de
+# vulnerabilidade apareceram), que continuam exibidos integralmente logo
+# abaixo em formato de lista determinista, como sempre foi. Preserva o
+# invariante "a IA nunca e a autoridade": o resumo em bullets determinista
+# e a fonte de verdade; a narrativa e so um texto de acompanhamento,
+# marcado como gerado por IA, para o operador revisar antes de assinar.
+_REPORTER_SYSTEM = (
+    "Voce e o REPORTER de um teste de intrusao controlado. Recebe um "
+    "resumo FACTUAL ja apurado (contagens por severidade, alvo, classes "
+    "de vulnerabilidade) e deve escrever APENAS uma narrativa executiva "
+    "curta (2 a 4 frases, em portugues, tom profissional de consultoria) "
+    "resumindo o risco de negocio para quem nao e tecnico. "
+    "REGRAS: nao invente nenhum achado, numero ou classe de "
+    "vulnerabilidade alem dos fornecidos; nao de recomendacao tecnica "
+    "especifica (isso ja esta em outra secao do relatorio); nao assine "
+    "nem assuma autoridade para aprovar/reprovar nada. Responda SOMENTE "
+    "com o texto da narrativa, sem titulo, sem markdown, sem JSON."
+)
+
+
+def generate_executive_narrative(state: RunState, findings, client=None,
+                                 max_tokens: int = 300) -> str:
+    """Narrativa executiva em prosa (Fase 28, papel "reporter"), ou string
+    vazia se `client` for None ou a chamada falhar por qualquer motivo -
+    NUNCA bloqueia a geracao do relatorio (o resumo determinista em bullets
+    continua a fonte de verdade de qualquer forma)."""
+    if client is None:
+        return ""
+    counts = Counter(f.severity for f in findings)
+    cats = sorted({f.category for f in findings if f.category})
+    fatos = (
+        f"Alvo(s): {', '.join(state.targets) or 'nao informado'}. "
+        f"Total de achados: {len(findings)}. "
+        f"Por severidade: {', '.join(f'{counts.get(s, 0)} {s}' for s in SEV_ORDER if counts.get(s)) or 'nenhum'}. "
+        f"Classes de vulnerabilidade observadas: {', '.join(cats) or 'nenhuma'}. "
+        f"Status do engajamento: {state.stop_reason or 'conclusao'}."
+    )
+    try:
+        text = client.chat(_REPORTER_SYSTEM, fatos, max_tokens=max_tokens)
+        return (text or "").strip()
+    except Exception:
+        # Best-effort de proposito: qualquer falha (rede, chave ausente,
+        # rate limit, provider mock sem entrada pra este papel) so omite a
+        # narrativa - nunca derruba a geracao do relatorio por causa dela.
+        return ""
+
+
 def generate_report(state: RunState, run_dir: Path,
-                    audit: Optional[AuditLog] = None) -> Path:
+                    audit: Optional[AuditLog] = None,
+                    reporter_client=None) -> Path:
     md = []
     md.append("# Relatorio de Teste de Intrusao Orientado por IA")
     md.append("")
@@ -169,6 +224,18 @@ def generate_report(state: RunState, run_dir: Path,
                 status = f" ({f.status})" if f.status != "confirmado" else ""
                 md.append(f"- **[{sev}]** {f.title} - alvo `{f.target or 'N/A'}`{status}")
     md.append("")
+
+    # Fase 28: narrativa executiva opcional do papel "reporter" - so
+    # aparece se um cliente LLM foi passado E a chamada teve sucesso; a
+    # lista determinista acima e SEMPRE a fonte de verdade, independente
+    # disso.
+    if findings:
+        narrative = generate_executive_narrative(state, findings, reporter_client)
+        if narrative:
+            md.append("### Narrativa (gerada por IA - revisar antes de entregar)")
+            md.append("")
+            md.append(narrative)
+            md.append("")
 
     # ------------------------------------------------------------------ #
     # Fase 14 / P3.1: confianca DETERMINISTICA por achado. Distingue prova

@@ -1,10 +1,15 @@
 """
 pentagent.config - Roteamento de modelo por papel (Fase 1 do ROADMAP).
 
-Permite que cada papel do agente (supervisor, executor, synth, verifier) use
-um provedor/modelo diferente. Um supervisor de planejamento pode rodar em um
-modelo forte e caro, enquanto o executor (alto volume) roda em um modelo barato
-e rapido, e o sintetizador em um modelo especializado em extracao estruturada.
+Permite que cada papel do agente (supervisor, executor, synth, verifier,
+reporter) use um provedor/modelo diferente. Um supervisor de planejamento pode
+rodar em um modelo forte e caro, enquanto o executor (alto volume) roda em um
+modelo barato e rapido, o sintetizador em um modelo especializado em extracao
+estruturada, e o reporter (Fase 28 - "multi-agente especializado": recon/
+exploit/verify ja mapeiam para fases+verifier; "report" era o papel que
+faltava) em um modelo bom de prosa para a narrativa executiva do relatorio
+final - NUNCA decide nada nem altera achado algum, so escreve texto
+descritivo sobre fatos ja apurados deterministicamente.
 
 Fontes de configuracao, em ordem de precedencia (a primeira que existir vence):
 
@@ -28,7 +33,7 @@ from pentagent.llm import LLMClient
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # Papeis reconhecidos pelo agente.
-ROLES = ["supervisor", "executor", "synth", "verifier"]
+ROLES = ["supervisor", "executor", "synth", "verifier", "reporter"]
 
 DEFAULT_ROLES_PATH = PROJECT_ROOT / "config" / "roles.yaml"
 

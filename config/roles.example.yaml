@@ -9,7 +9,14 @@
 #   2. config/roles.yaml  (este formato)
 #   3. --provider/--model (default global do CLI)
 #
-# Papeis: supervisor | executor | synth | verifier.
+# Papeis: supervisor | executor | synth | verifier | reporter.
+#
+# "reporter" (Fase 28): escreve a narrativa executiva em prosa do relatorio
+# final (resumo executivo). NAO decide nada e NAO altera achado algum - so
+# narra em texto fatos ja apurados deterministicamente pelo resto do
+# pipeline. Opcional: sem este papel configurado (ou se a chamada falhar),
+# o relatorio sai normalmente, so sem a narrativa em prosa (fica so a
+# lista deterministica de achados, como sempre foi).
 
 supervisor:
   provider: anthropic
@@ -26,6 +33,10 @@ synth:
 verifier:
   provider: anthropic
   model: claude-sonnet-5.5      # validacao independente (Fase 2)
+
+reporter:
+  provider: anthropic
+  model: claude-sonnet-5.5      # boa prosa para a narrativa executiva
 
 # --- Perfis prontos (descomente o que usar) ---
 #

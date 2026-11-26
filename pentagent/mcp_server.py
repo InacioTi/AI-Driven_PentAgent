@@ -420,7 +420,8 @@ class McpServer:
     def _ensure_report(self, orch, state: RunState) -> Optional[Path]:
         try:
             from pentagent.reporting.report import generate_report
-            return generate_report(state, orch.run_dir, orch.audit)
+            return generate_report(state, orch.run_dir, orch.audit,
+                                   reporter_client=orch.clients.get("reporter"))
         except Exception:
             return None
 
