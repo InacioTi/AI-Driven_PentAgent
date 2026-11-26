@@ -363,6 +363,7 @@ _CSS = (
     ".pill{display:inline-block;padding:.15rem .55rem;border-radius:999px;"
     "background:var(--panel2);border:1px solid var(--border);font-size:.78rem;"
     "margin:0 .3rem .3rem 0}"
+    ".pill-active{background:var(--accent);color:#06131d;border-color:var(--accent);font-weight:600}"
     ".badge{display:inline-flex;align-items:center;gap:.35rem;"
     "padding:.2rem .6rem;border-radius:999px;font-size:.75rem;"
     "font-weight:600;letter-spacing:.02em;text-transform:uppercase}"
@@ -638,6 +639,7 @@ def render_index(runs_dir=None) -> str:
         "<p class='muted'>Viewer local read-only. Nenhum dado e enviado "
         "para fora desta maquina.</p>"
         "<a class='btn' href='/launch'>+ novo run</a> "
+        "<a class='btn btn-ghost' href='/inbox'>inbox de achados</a> "
         "<a class='btn btn-ghost' href='/history'>historico por alvo</a>"
         "</div>"
         + stats
@@ -896,6 +898,65 @@ def render_history(host: str, runs_dir=None) -> str:
     return _page(f"Historico - {host}", "".join(parts))
 
 
+def render_inbox(runs_dir=None, *, status: str = "", severity: str = "",
+                 engagement: str = "", category: str = "") -> str:
+    """Pagina `/inbox` - triagem central de achados de TODOS os runs
+    conhecidos numa lista plana (Fase 36 - task). Filtros opcionais via
+    querystring (`?status=candidato&severity=High`); sem filtro, mostra
+    tudo na ordem padrao de triagem (candidato > confirmado >
+    falso_positivo, por severidade, mais recente primeiro)."""
+    from pentagent.reporting import inbox as _inbox
+    all_items = _inbox.collect_inbox(runs_dir)
+    counts = _inbox.summarize(all_items)
+    items = _inbox.sort_for_triage(_inbox.filter_inbox(
+        all_items, status=status, severity=severity,
+        engagement=engagement, category=category))
+
+    def _filter_link(label: str, **kw) -> str:
+        params = {"status": status, "severity": severity,
+                 "engagement": engagement, "category": category}
+        params.update(kw)
+        qs = "&".join(f"{k}={_esc(v)}" for k, v in params.items() if v)
+        active = all((params.get(k) or "") == (v or "") for k, v in kw.items())
+        cls = "pill pill-active" if active and any(kw.values()) else "pill"
+        return f"<a class='{cls}' href='/inbox?{qs}'>{_esc(label)}</a>"
+
+    status_bar = (
+        _filter_link("todos", status="") + " " +
+        _filter_link(f"candidato ({counts.get('candidato', 0)})", status="candidato") + " " +
+        _filter_link(f"confirmado ({counts.get('confirmado', 0)})", status="confirmado") + " " +
+        _filter_link(f"falso_positivo ({counts.get('falso_positivo', 0)})", status="falso_positivo"))
+    sev_bar = " ".join(
+        _filter_link(sev, severity=sev) for sev in
+        ("Critical", "High", "Medium", "Low", "Info"))
+
+    rows = "".join(
+        f"<tr><td><span class='sev sev-{_esc(i.severity.lower())}'>"
+        f"{_esc(i.severity)}</span></td>"
+        f"<td>{_esc(i.status)}</td>"
+        f"<td>{_esc(i.title)}</td>"
+        f"<td>{_esc(i.category or '-')}</td>"
+        f"<td>{_esc(i.engagement or '-')}</td>"
+        f"<td><a href='/run/{_esc(i.run_id)}#achados'>{_esc(i.run_id)}</a></td>"
+        f"<td>{_esc(i.created or '-')}</td></tr>"
+        for i in items)
+    body = (
+        "<div class='card'><h1>Inbox de achados</h1>"
+        "<p class='muted'>Triagem central - todos os achados de todos os "
+        "runs conhecidos numa lista so, mais facil de revisar em lote do "
+        "que abrir run por run. Cada linha e so um link de volta pro run "
+        "de origem; nada e duplicado ou alterado aqui.</p>"
+        f"<p>{status_bar}</p><p>{sev_bar}</p></div>"
+        f"<p class='muted'>{_esc(len(items))} de {_esc(len(all_items))} "
+        "achado(s) (apos filtro)</p>"
+        "<table><tr><th>Sev</th><th>Status</th><th>Titulo</th>"
+        "<th>Classe</th><th>Engajamento</th><th>Run</th><th>Data</th></tr>"
+        + (rows or "<tr><td colspan=7 class='muted'>nenhum achado com "
+                   "esse filtro</td></tr>")
+        + "</table>")
+    return _page("Inbox de achados", body)
+
+
 def slugify(text: str) -> str:
     """Slug ASCII simples e deterministico (sem libs) para ids de ancora."""
     out = []
@@ -1148,6 +1209,16 @@ class ViewerHandler(BaseHTTPRequestHandler):
 
         if path == "/":
             self._send(200, render_index(self.runs_dir).encode("utf-8"))
+            return
+
+        if path == "/inbox":
+            self._send(200, render_inbox(
+                self.runs_dir,
+                status=(query.get("status") or [""])[0],
+                severity=(query.get("severity") or [""])[0],
+                engagement=(query.get("engagement") or [""])[0],
+                category=(query.get("category") or [""])[0],
+            ).encode("utf-8"))
             return
 
         if path == "/history":
