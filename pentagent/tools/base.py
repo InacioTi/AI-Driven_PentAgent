@@ -21,7 +21,7 @@ from typing import List, Optional, Tuple
 
 
 from pentagent.tools.http import (
-    http_probe, dirfuzz, http_request, header_probe, form_probe,
+    http_probe, dirfuzz, http_request, header_probe, form_probe, cors_probe,
 )
 from pentagent.tools.spec import (
     TOOL_SPECS, get_spec, catalog_text_typed, resolve_artifact,
@@ -48,7 +48,7 @@ from pentagent.tools.burp_mcp import burp_mcp_cli
 from pentagent.tools.iam_lint import cloud_iam_policy_lint_cli
 
 NATIVE_TOOLS = {"http_probe", "dirfuzz", "http_request", "header_probe",
-                "form_probe", "search_exploit",
+                "form_probe", "cors_probe", "search_exploit",
                 "auth_login", "browser", "browser_login", "bin_hash",
                 "burp_mcp", "cloud_s3_probe", "cloud_azure_blob_probe",
                 "cloud_gcs_probe", "cloud_aad_tenant_probe", "cloud_aad_user_probe",
@@ -137,6 +137,9 @@ def run_native(tool: str, args: str, timeout: float = 30) -> ExecResult:
                                timeout=timeout)
         elif tool == "form_probe":
             out = form_probe(args.strip().split()[0] if args.strip() else "",
+                             timeout=timeout)
+        elif tool == "cors_probe":
+            out = cors_probe(args.strip().split()[0] if args.strip() else "",
                              timeout=timeout)
         elif tool == "search_exploit":
             out = search_exploit_cli(args)

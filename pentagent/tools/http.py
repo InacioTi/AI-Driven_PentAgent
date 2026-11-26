@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import concurrent.futures as cf
 import re
+import secrets
 from html.parser import HTMLParser as _HTMLParser
 from typing import List, Optional
 from urllib.parse import urlparse, urljoin
@@ -378,4 +379,108 @@ def parse_form_probe(text: str) -> dict:
     out["hidden_fields"] = (text or "").count("possivel mass assignment")
     out["file_fields"] = (text or "").count("upload de arquivo")
     out["csrf_tokens"] = (text or "").count("possivel token anti-CSRF")
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Fase 46: probe dedicado de CORS (Cross-Origin Resource Sharing) mal
+# configurado. Puramente de leitura (GET), mesma filosofia do header_probe:
+# nao envia payload nenhum, so observa como o servidor reage a um cabecalho
+# Origin de teste - exatamente o que um navegador faria numa chamada
+# fetch()/XHR cross-origin real. Nao e um "exploit": e uma leitura de
+# politica que QUALQUER cliente HTTP pode fazer sem autenticacao previa.
+def cors_probe(url: str, timeout: float = 10.0) -> str:
+    """Testa a politica CORS do alvo com dois cabecalhos Origin de controle:
+
+    - um dominio arbitrario (nunca listado em nenhum allowlist real do
+      alvo, gerado com um sufixo aleatorio para garantir isso);
+    - o valor especial ``null`` (origem forjavel via iframe sandboxed,
+      redirecionamento de arquivo local, ou alguns contextos de worker).
+
+    Relata se o servidor REFLETE o Origin recebido em
+    ``Access-Control-Allow-Origin`` (em vez de validar contra uma lista
+    fixa de dominios confiaveis) e se ``Access-Control-Allow-Credentials``
+    esta simultaneamente ``true`` - essa combinacao especifica permite que
+    QUALQUER site na internet leia respostas autenticadas da vitima via
+    ``fetch(..., {credentials: "include"})``, um dos achados de CORS de
+    maior impacto pratico. Determinismo: mesma resposta sempre produz o
+    mesmo relatorio, sem inferencia do LLM sobre o cabecalho cru.
+    """
+    url = (url or "").strip()
+    if not url.startswith(("http://", "https://")):
+        return f"[erro] URL sem esquema: {url}"
+
+    test_origins = [
+        f"https://pentagent-cors-check-{secrets.token_hex(4)}.example",
+        "null",
+    ]
+    base_headers = SESSION.headers_for(url)
+    resultados = []
+    try:
+        with HttpClient(timeout=timeout, follow_redirects=False,
+                        verify=False) as client:
+            for origin in test_origins:
+                req_headers = dict(base_headers)
+                req_headers["Origin"] = origin
+                THROTTLE.wait(url)
+                r = client.get(url, headers=req_headers or None)
+                THROTTLE.observe(url, r.status_code)
+                resultados.append({
+                    "origin_enviado": origin,
+                    "status": r.status_code,
+                    "acao": r.headers.get("access-control-allow-origin"),
+                    "acac": (r.headers.get("access-control-allow-credentials")
+                            or "").strip().lower(),
+                })
+    except HttpClientError as e:
+        return f"[erro] {type(e).__name__}: {e}"
+
+    lines = [f"cors_probe: url={url}"]
+    achados = []
+    for res in resultados:
+        reflete = res["acao"] is not None and res["acao"] == res["origin_enviado"]
+        credenciais = res["acac"] == "true"
+        lines.append(
+            f"  origin_enviado={res['origin_enviado']!r} -> HTTP {res['status']} "
+            f"Access-Control-Allow-Origin={res['acao']!r} "
+            f"Access-Control-Allow-Credentials="
+            f"{res['acac'] or '(ausente)'}")
+        if reflete and credenciais:
+            achados.append(
+                f"REFLETE Origin arbitrario ({res['origin_enviado']!r}) E "
+                "Access-Control-Allow-Credentials: true - qualquer site pode "
+                "ler respostas autenticadas da vitima via fetch com "
+                "credentials (CORS misconfig de alto impacto)")
+        elif reflete:
+            achados.append(
+                f"REFLETE Origin arbitrario ({res['origin_enviado']!r}) sem "
+                "credentials - impacto menor (sem cookies/sessao), mas ainda "
+                "expoe a resposta a qualquer origem")
+
+    lines.append("")
+    if achados:
+        lines.append("achados:")
+        for a in achados:
+            lines.append(f"  [CORS] {a}")
+    else:
+        lines.append("nenhum indicio de CORS mal configurado (Origin nao refletido)")
+    lines.append(
+        "  nota: HEURISTICO - confirmar manualmente / via Verifier antes de "
+        "reportar como vulnerabilidade confirmada (ex.: o endpoint pode nao "
+        "expor dados sensiveis mesmo com a politica fraca).")
+    return "\n".join(lines)
+
+
+def parse_cors_probe(text: str) -> dict:
+    """Extrai {url, achados: [...], count, ok} do relatorio do cors_probe."""
+    out = {"url": "", "achados": [], "count": 0, "ok": False}
+    m = re.search(r"^cors_probe:\s*url=(\S+)", text or "", re.M)
+    if m:
+        out["url"] = m.group(1)
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if line.startswith("[CORS]"):
+            out["achados"].append(line[len("[CORS]"):].strip())
+    out["count"] = len(out["achados"])
+    out["ok"] = out["count"] > 0
     return out

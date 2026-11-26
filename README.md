@@ -508,9 +508,10 @@ mesclagem, garantindo unicidade mesmo com deduplicação entre lotes de síntese
 | `cloud_iam_policy_lint` | nativa (análise local, zero rede) | SAFE | análise **estática/heurística** de documento de política IAM AWS local (admin efetivo, privilege escalation, Principal público) |
 | `header_probe` | nativa (httpx, REST) | SAFE | análise determinística de cabeçalhos de segurança HTTP (HSTS/CSP/X-Frame-Options/etc) + flags de Set-Cookie |
 | `form_probe` | nativa (httpx + `html.parser`) | SAFE | extração de formulários HTML (action/method/campos) — mapeia CSRF/mass assignment/upload |
+| `cors_probe` | nativa (httpx, REST) | SAFE | testa a política CORS com um `Origin` arbitrário e `null` — detecta reflexo de Origin + `Access-Control-Allow-Credentials: true` (CORS misconfig de alto impacto), somente leitura |
 | `bbot_run` | nativa (shell: binário `bbot`) | CAUTION | recon multi-fonte (OSINT) via **bbot** — DNS passivo, certificados, subdomain enum, módulos de terceiros (Shodan/IntelX/Censys etc.) |
 | `nuclei_run` | shell (binário `nuclei`) | CAUTION | varredura de vulnerabilidades conhecidas via **templates da comunidade** (CVE/exposição/misconfig) — mercado/free (ProjectDiscovery) |
-| `inject_fuzz` | nativa (httpx) | CAUTION | fuzzer determinístico de parâmetros (SQLi/XSS/SSTI): corpus embutido + payload externo opcional (ex.: SecLists `Fuzzing/`), detecção por assinatura/reflexo |
+| `inject_fuzz` | nativa (httpx) | CAUTION | fuzzer determinístico de parâmetros (SQLi/NoSQLi/XSS/SSTI): corpus embutido + payload externo opcional (ex.: SecLists `Fuzzing/`), detecção por assinatura/reflexo |
 | `ad_ldap_probe` | nativa (ldap3) | SAFE | reconhecimento **anônimo** (bind sem credenciais) de AD on-premise via LDAP: RootDSE + teste de leitura anônima de objetos (ALERTA se permitida) |
 
 > `dirsearch`/`feroxbuster` exigem o binário no `PATH`; as wordlists externas são

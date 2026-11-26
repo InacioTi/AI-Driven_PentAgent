@@ -1,9 +1,10 @@
 """
-pentagent.tools.fuzz - Fuzzer de parametros para injecao (Fase 24-B).
+pentagent.tools.fuzz - Fuzzer de parametros para injecao (Fase 24-B;
+categoria NoSQLi adicionada na Fase 46).
 
 Ferramenta nativa "inject_fuzz":
 
-    inject_fuzz <url> [--param NOME] [--category sqli,xss,ssti]
+    inject_fuzz <url> [--param NOME] [--category sqli,xss,ssti,nosqli]
                 [--payload-file ARQUIVO] [--max-payloads N]
 
 Motivacao: o catalogo historico de ferramentas do Executor era forte em
@@ -12,8 +13,9 @@ mas dependia da "criatividade" do LLM a cada passo para montar payloads de
 injecao (SQLi/XSS/SSTI) via `http_request`/`cmd`. Esta ferramenta fecha
 parte desse gap com um fuzzer DETERMINISTICO: testa um corpus de payloads
 conhecidos contra um ou mais parametros de query string e aplica deteccao
-por ASSINATURA (erro de banco conhecido, reflexo sem escaping, avaliacao
-de template) - nunca o LLM "decidindo" se algo e vulneravel.
+por ASSINATURA (erro de banco relacional ou NoSQL conhecido, reflexo sem
+escaping, avaliacao de template) - nunca o LLM "decidindo" se algo e
+vulneravel.
 
 IMPORTANTE - isto e um SCANNER, nao um EXPLOIT CONFIRMADO: todo achado aqui
 e um INDICIO heuristico (mesma postura de cloud_iam_policy_lint/nuclei_run),
@@ -61,6 +63,26 @@ _SQLI_ERROR_SIGNATURES = [
 ]
 
 _SSTI_PAYLOADS = ["{{7*7}}", "${7*7}", "#{7*7}", "<%= 7*7 %>", "@(7*7)"]
+
+# NoSQLi (Fase 46): operadores de consulta Mongo/NoSQL injetados como VALOR
+# de um parametro existente - cobre o caso comum de apps que aceitam
+# sintaxe tipo-JSON ou bracket notation no mesmo campo que recebe um valor
+# escalar. So deteccao por assinatura (erro do driver/parser vazando no
+# corpo) - igual ao SQLi, nunca por timing (nao reprodutivel aqui).
+_NOSQLI_PAYLOADS = [
+    '{"$ne": null}',
+    '{"$gt": ""}',
+    "' || '1'=='1",
+    "[$ne]=1",
+    "'; return true; var x='",
+]
+
+_NOSQLI_ERROR_SIGNATURES = [
+    r"MongoError", r"MongoServerError", r"BSONError", r"CastError",
+    r"ValidationError:", r"MongooseError", r"E11000 duplicate key",
+    r"unknown operator", r"couchdb_error", r"SyntaxError: Unexpected token",
+    r"com\.mongodb\.MongoException",
+]
 
 
 def _xss_payloads(canary: str) -> List[str]:
@@ -134,6 +156,13 @@ def _check_sqli(body: str) -> Optional[str]:
     return None
 
 
+def _check_nosqli(body: str) -> Optional[str]:
+    for pat in _NOSQLI_ERROR_SIGNATURES:
+        if re.search(pat, body, re.I):
+            return f"assinatura de erro NoSQL no corpo ({pat})"
+    return None
+
+
 def _check_xss(body: str, payload: str) -> Optional[str]:
     if payload in body:
         return "payload refletido sem escaping (presente verbatim no corpo)"
@@ -156,7 +185,7 @@ def inject_fuzz_cli(args: str, timeout: float = 15.0) -> str:
     toks = shlex.split((args or "").strip())
     if not toks:
         return ("[erro] uso: inject_fuzz <url> [--param NOME] "
-                "[--category sqli,xss,ssti] [--payload-file ARQUIVO] "
+                "[--category sqli,xss,ssti,nosqli] [--payload-file ARQUIVO] "
                 "[--max-payloads N]")
     url = toks[0].strip().strip('"').strip("'")
     if not url.startswith(("http://", "https://")):
@@ -170,8 +199,9 @@ def inject_fuzz_cli(args: str, timeout: float = 15.0) -> str:
 
     categories = _split_csv(opts.get("category", "")) or ["sqli", "xss", "ssti"]
     for c in categories:
-        if c not in ("sqli", "xss", "ssti", "custom"):
-            return f"[erro] categoria desconhecida: {c} (use sqli,xss,ssti,custom)"
+        if c not in ("sqli", "xss", "ssti", "nosqli", "custom"):
+            return (f"[erro] categoria desconhecida: {c} "
+                    "(use sqli,xss,ssti,nosqli,custom)")
 
     max_payloads = 0
     if opts.get("max_payloads"):
@@ -188,6 +218,8 @@ def inject_fuzz_cli(args: str, timeout: float = 15.0) -> str:
         payload_sets += [("xss", p) for p in _xss_payloads(canary)]
     if "ssti" in categories:
         payload_sets += [("ssti", p) for p in _SSTI_PAYLOADS]
+    if "nosqli" in categories:
+        payload_sets += [("nosqli", p) for p in _NOSQLI_PAYLOADS]
     if "custom" in categories or opts.get("payload_file"):
         if not opts.get("payload_file"):
             return "[erro] categoria 'custom' exige --payload-file"
@@ -221,6 +253,8 @@ def inject_fuzz_cli(args: str, timeout: float = 15.0) -> str:
                     reason = _check_xss(body, payload)
                 if reason is None and category in ("ssti", "custom"):
                     reason = _check_ssti(body, payload)
+                if reason is None and category in ("nosqli", "custom"):
+                    reason = _check_nosqli(body)
                 if reason:
                     findings.append({"category": category, "param": param,
                                      "payload": payload, "reason": reason,
@@ -262,7 +296,7 @@ def parse_inject_fuzz(text: str) -> Dict[str, Any]:
         out["categories"] = [s.strip(" '\"") for s in m.group(3).strip("[]").split(",") if s.strip()]
         out["payloads_tested"] = int(m.group(4))
     for fm in re.finditer(
-            r"^\s*\[(SQLI|XSS|SSTI|CUSTOM)\]\[param=([^\]]+)\]\s+indicio:\s+"
+            r"^\s*\[(SQLI|XSS|SSTI|NOSQLI|CUSTOM)\]\[param=([^\]]+)\]\s+indicio:\s+"
             r"payload=(.+?)\s+status=(\S*)\s+motivo=\"(.+)\"\s*$", text or "", re.M):
         out["findings"].append({
             "category": fm.group(1).lower(), "param": fm.group(2),

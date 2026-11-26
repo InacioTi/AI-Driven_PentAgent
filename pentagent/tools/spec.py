@@ -38,6 +38,7 @@ from pentagent.tools.ad_ldap import parse_ad_ldap_probe
 from pentagent.tools.iam_lint import parse_cloud_iam_policy_lint
 from pentagent.tools.recon import parse_bbot_run
 from pentagent.tools.fuzz import parse_inject_fuzz
+from pentagent.tools.http import parse_cors_probe
 from pentagent.tools.useragent import user_agent
 
 
@@ -298,6 +299,10 @@ def _b_header_probe(p: Dict[str, Any]) -> str:
 
 def _b_form_probe(p: Dict[str, Any]) -> str:
     return f"form_probe {p['url']}"
+
+
+def _b_cors_probe(p: Dict[str, Any]) -> str:
+    return f"cors_probe {p['url']}"
 
 
 def _b_inject_fuzz(p: Dict[str, Any]) -> str:
@@ -1035,14 +1040,31 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
         preconditions="URL no escopo",
         postconditions="dict {status, forms, hidden_fields, file_fields}",
     ),
+    "cors_probe": ToolSpec(
+        name="cors_probe",
+        summary=("Testa a politica CORS do alvo com um Origin arbitrario e "
+                 "'null': detecta reflexo de Origin + Access-Control-Allow-"
+                 "Credentials:true (CORS misconfig de alto impacto). "
+                 "Puramente de leitura (GET), sem payload."),
+        risk="safe",
+        noise="quiet",
+        params=[ParamSpec("url", "str", pattern=r"^https?://\S+$",
+                          help="URL com esquema")],
+        build=_b_cors_probe,
+        parse=parse_cors_probe,
+        example='{"tool":"cors_probe","params":{"url":"http://ALVO/api/dados"}}',
+        preconditions="URL no escopo",
+        postconditions="dict {url, achados, count, ok}",
+    ),
     # -- Fase 24-B: fuzzer deterministico de injecao (SQLi/XSS/SSTI) ----- #
     "inject_fuzz": ToolSpec(
         name="inject_fuzz",
-        summary=("Fuzzer de parametros para injecao (SQLi/XSS/SSTI): testa "
-                 "um corpus de payloads conhecidos e detecta por ASSINATURA "
-                 "(erro de banco, reflexo sem escaping, avaliacao de "
-                 "template) - nunca o LLM decidindo. CAUTION - achado e "
-                 "sempre INDICIO, nunca confirmacao automatica."),
+        summary=("Fuzzer de parametros para injecao (SQLi/NoSQLi/XSS/SSTI): "
+                 "testa um corpus de payloads conhecidos e detecta por "
+                 "ASSINATURA (erro de banco relacional/NoSQL, reflexo sem "
+                 "escaping, avaliacao de template) - nunca o LLM decidindo. "
+                 "CAUTION - achado e sempre INDICIO, nunca confirmacao "
+                 "automatica."),
         risk="caution",
         noise="loud",
         params=[
@@ -1052,7 +1074,8 @@ TOOL_SPECS: Dict[str, ToolSpec] = {
                       help="parametro especifico a fuzzar (default: todos os da query)"),
             ParamSpec("category", "str", required=False,
                       pattern=r"^[a-z,]+$",
-                      help="sqli,xss,ssti,custom (default: sqli,xss,ssti)"),
+                      help="sqli,xss,ssti,nosqli,custom (default: sqli,xss,ssti "
+                           "- nosqli e opt-in, nao faz parte do default)"),
             ParamSpec("payload_file", "str", required=False,
                       pattern=_WORDLIST_PATH_PATTERN,
                       help="arquivo de payloads (1 por linha) via "
@@ -1655,6 +1678,7 @@ TOOL_ALIASES = {
     "http_request": "http_request",
     "header_probe": "header_probe",
     "form_probe": "form_probe",
+    "cors_probe": "cors_probe",
     "inject_fuzz": "inject_fuzz",
     "fuzz": "inject_fuzz",
     "search": "search_exploit",
