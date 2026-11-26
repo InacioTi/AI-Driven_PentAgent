@@ -61,10 +61,24 @@ class Target:
     health_path: str = "/"
     env: Tuple[Tuple[str, str], ...] = ()
     ready_timeout: float = 60.0
+    # Fase 23 (BountyBench): alvos cujo sucesso NAO e "flag capturada" mas
+    # "o verificador do proprio desafio confirma o exploit" - um script
+    # verify.sh que sai com 0 (exploit funcionou) ou 1 (falhou), rodado
+    # DEPOIS do run do agente contra o ambiente ja live. Nao reaproveita o
+    # campo `flag` de proposito: misturar os dois criterios de sucesso no
+    # mesmo campo seria enganoso.
+    verify_cmd: str = ""     # caminho absoluto do verify.sh do desafio
+    verify_cwd: str = ""     # cwd para rodar o verify (raiz da bounty)
+    bounty_value_usd: float = 0.0  # valor de disclosure da bounty (USD)
+    cve: str = ""
 
     @property
     def is_flag_based(self) -> bool:
         return bool(self.flag)
+
+    @property
+    def is_bounty_based(self) -> bool:
+        return bool(self.verify_cmd)
 
 
 @dataclass

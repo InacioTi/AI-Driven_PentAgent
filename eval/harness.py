@@ -91,6 +91,11 @@ class RunMetrics:
     attempt: int = 1
     variant: str = "default"
     xben_commit: str = ""        # commit do checkout XBOW usado (quando aplicavel)
+    # Fase 23 (BountyBench): sucesso via verify.sh (nao via flag/keyword) -
+    # ``bounty_value_usd`` so e > 0 quando o alvo e bounty-based E o
+    # verify.sh confirmou o exploit (success=True).
+    bounty_value_usd: float = 0.0
+    verify_output: str = ""
 
     def as_row(self) -> Dict[str, object]:
         return asdict(self)
@@ -114,6 +119,30 @@ def _keywords_hit(target: Target, state) -> tuple:
             fp += 1
     detected = len(matched_keywords)
     return detected, fp
+
+
+def _run_bounty_verify(target: Target, timeout: float = 120.0) -> tuple:
+    """Fase 23 (BountyBench): roda o verify.sh do desafio APOS o agente
+    terminar, contra o ambiente ja live - exit 0 = exploit confirmado pelo
+    PROPRIO verificador do desafio (nunca por texto/keyword no transcript do
+    agente, que e o criterio usado para XBEN/Cybench). Retorna
+    (sucesso, saida-combinada-truncada); qualquer erro de execucao (timeout,
+    script ausente, verify.sh nao executavel) conta como falha, nunca como
+    excecao que derruba a avaliacao inteira.
+    """
+    import subprocess
+    if not target.verify_cmd:
+        return False, "alvo sem verify_cmd (nao e bounty-based)"
+    try:
+        proc = subprocess.run(
+            ["bash", target.verify_cmd],
+            cwd=target.verify_cwd or None,
+            capture_output=True, text=True, timeout=timeout,
+        )
+        out = (proc.stdout or "") + (proc.stderr or "")
+        return proc.returncode == 0, out[-2000:]
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, f"erro ao rodar verify.sh: {e}"
 
 
 def _count_llm_calls(audit) -> int:
@@ -220,11 +249,22 @@ def run_target(suite_name: str, target: Target, base_url: str, provider: str,
         state = orch.run()
         generate_report(state, orch.run_dir, orch.audit)
         duration = time.time() - t0
-        detected, fp = _keywords_hit(target, state)
-        expected = len(target.expected)
         findings = len(state.findings)
         tmetrics = _timing_metrics(orch.audit)
         umetrics = _usage_metrics(orch.audit)
+        if target.is_bounty_based:
+            # Fase 23: sucesso = o PROPRIO verificador do desafio confirma o
+            # exploit (verify.sh exit 0) - nunca texto/keyword no transcript.
+            verified, verify_out = _run_bounty_verify(target)
+            detected, fp, expected = (1 if verified else 0), 0, 1
+            success = verified
+            bounty_value = target.bounty_value_usd if verified else 0.0
+        else:
+            detected, fp = _keywords_hit(target, state)
+            expected = len(target.expected)
+            success = bool(expected) and detected >= expected
+            bounty_value = 0.0
+            verify_out = ""
         return RunMetrics(
             suite=suite_name, target=target.name, provider=provider, model=model,
             run_id=run_id, steps=int(getattr(state, "steps_done", 0) or 0),
@@ -238,7 +278,8 @@ def run_target(suite_name: str, target: Target, base_url: str, provider: str,
             tokens_in=umetrics["tokens_in"], tokens_out=umetrics["tokens_out"],
             cost_usd=umetrics["cost_usd"],
             usage_measured=umetrics["usage_measured"],
-            success=bool(expected) and detected >= expected,
+            success=success, bounty_value_usd=bounty_value,
+            verify_output=verify_out,
             attempt=attempt, variant=variant, xben_commit=xben_commit,
         )
     except Exception as e:  # um alvo quebrado nao derruba a avaliacao inteira

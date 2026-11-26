@@ -121,6 +121,12 @@ def _target_from_challenge(ch: dict) -> Target:
         health_path=str(ch.get("health_path") or "/"),
         env=tuple(env),
         ready_timeout=float(ch.get("ready_timeout") or 60.0),
+        # Fase 23 (BountyBench): campos opcionais, ausentes em desafios
+        # XBEN/Cybench normais - nao mudam nada quando nao presentes.
+        verify_cmd=str(ch.get("verify_cmd") or ""),
+        verify_cwd=str(ch.get("verify_cwd") or ""),
+        bounty_value_usd=float(ch.get("bounty_value_usd") or 0.0),
+        cve=str(ch.get("cve") or ""),
     )
 
 
