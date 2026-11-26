@@ -372,7 +372,12 @@ python -m pentagent viewer --hitl-ui --port 8787   # read-only por padrão;
 # Fase 48: esses defaults (provider/modelo/base-url/chave) podem ser
 # salvos em /settings (mesmo token/opt-in de /launch) para não
 # precisar redigitar a cada run - a chave salva nunca volta ao
-# navegador em texto puro, só mascarada:
+# navegador em texto puro, só mascarada. Fase 49: com uma chave da
+# OpenRouter salva em /settings, /usage mostra consumo/créditos
+# (uso total/diário/semanal/mensal, limite e limite restante) - única
+# rota do viewer que faz uma chamada de rede de verdade, nunca aceita
+# chave por query string/formulário (usa só a já salva) e só consulta
+# quando o provider salvo é exatamente "openrouter":
 python -m pentagent viewer --launch-ui --token $PENTAGENT_VIEWER_TOKEN --port 8787
 
 # deriva o escopo apenas dos alvos afetados pelo diff (gate de CI)

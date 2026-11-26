@@ -49,6 +49,18 @@ Guardrails (todos verificados em tests/test_p2_viewer.py):
     so mostra uma versao mascarada (`_mask_secret`, so os ultimos 4
     caracteres) pra o operador confirmar QUAL chave esta salva.
 
+  * C7 - consumo da OpenRouter (`/usage`, Fase 49, mesmo opt-in de C5/C6):
+    PRIMEIRA rota do viewer que faz uma chamada de rede de verdade - toda
+    outra rota so le arquivos locais (`runs/`, `.viewer_settings.json`).
+    `fetch_openrouter_usage` consulta `GET https://openrouter.ai/api/v1/
+    key` com a chave ja salva em `/settings` (nunca pede uma chave nova
+    nem aceita uma via query string - um segredo em URL fica em logs de
+    proxy/historico do navegador). So tenta quando o provider salvo e
+    EXATAMENTE "openrouter" - nunca adivinha um endpoint de outro
+    provider. Qualquer falha (rede fora do ar, timeout, 401, JSON
+    inesperado) vira uma mensagem de erro - nunca uma excecao que
+    derrubaria o viewer, e nunca inclui a chave crua na mensagem.
+
 Custo: o projeto nao tem tabela de precos configurada, entao NAO inventamos um
 valor em BRL - `cost.brl` fica `None` com o motivo explicito (`basis`), e apenas
 `llm_calls` (contagem real do audit.jsonl) e reportado.
@@ -74,6 +86,7 @@ from pentagent.knowledge import techniques as _techniques
 from pentagent.reporting import timing as _timing
 from pentagent.safety import confidence as _confidence
 from pentagent.safety.redact import redact_obj
+from pentagent.tools.httpclient import HttpClient, HttpClientError
 
 _HTML_ESCAPE = {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
@@ -1164,7 +1177,8 @@ def _page(title: str, body: str, auto_refresh_s: Optional[int] = None,
         "<nav class='sidenav'>"
         "<div class='navgroup'><div class='navlabel'>Operacao</div>"
         "<a href='/'>Runs</a><a href='/launch'>+ Novo run</a>"
-        "<a href='/settings'>Configuracoes</a></div>"
+        "<a href='/settings'>Configuracoes</a>"
+        "<a href='/usage'>Consumo</a></div>"
         + (f"<div class='navgroup'><div class='navlabel'>Nesta pagina</div>"
            f"{page_links}</div>" if page_links else "")
         + "</nav>"
@@ -1566,6 +1580,109 @@ def render_settings_form(saved: Optional[dict] = None, error: str = "",
     return _page("Configuracoes", body)
 
 
+_OPENROUTER_KEY_URL = "https://openrouter.ai/api/v1/key"
+
+
+def fetch_openrouter_usage(api_key: str, timeout: float = 10.0) -> dict:
+    """Consulta `GET https://openrouter.ai/api/v1/key` (Fase 49) com a
+    chave informada. Nunca lanca - rede fora do ar, timeout, chave
+    invalida ou resposta inesperada viram um dict de erro estruturado,
+    pra pagina mostrar uma mensagem util em vez de derrubar o viewer.
+    Usa a mesma factory `HttpClient` do resto do projeto (Fase 45) so
+    por consistencia de codigo - nao ha nada a disfarcar numa chamada
+    administrativa e autenticada como esta."""
+    api_key = (api_key or "").strip()
+    if not api_key:
+        return {"ok": False, "error": "nenhuma chave informada"}
+    try:
+        with HttpClient(timeout=timeout) as client:
+            r = client.get(_OPENROUTER_KEY_URL,
+                           headers={"Authorization": f"Bearer {api_key}"})
+    except HttpClientError as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+    if r.status_code == 401:
+        return {"ok": False, "error": "chave invalida ou expirada (HTTP 401)"}
+    if r.status_code != 200:
+        return {"ok": False,
+                "error": f"resposta inesperada da OpenRouter (HTTP {r.status_code})"}
+    try:
+        payload = r.json()
+    except ValueError:
+        return {"ok": False, "error": "resposta da OpenRouter nao e JSON valido"}
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, dict):
+        return {"ok": False, "error": "resposta da OpenRouter em formato inesperado"}
+    return {"ok": True, "data": data}
+
+
+def render_usage_page(saved: Optional[dict] = None, result: Optional[dict] = None) -> str:
+    """Pagina `/usage` (Fase 49) - consumo/creditos da OpenRouter para a
+    chave salva em `/settings`. So funciona quando o provider salvo e
+    EXATAMENTE "openrouter" (unico provider com um endpoint de auth/key
+    padronizado que o projeto conhece hoje) - outro provider mostra uma
+    orientacao em vez de tentar adivinhar um endpoint que pode nem
+    existir."""
+    saved = saved or {}
+    provider = saved.get("provider") or ""
+    api_key = saved.get("api_key") or ""
+
+    if not api_key:
+        body = (
+            "<h1>Consumo (OpenRouter)</h1>"
+            "<div class='card'><p class='muted'>Nenhuma chave salva "
+            "ainda. Salve uma chave da OpenRouter em "
+            "<a href='/settings'>Configuracoes</a> para ver o consumo "
+            "aqui.</p></div>")
+        return _page("Consumo", body)
+
+    if provider != "openrouter":
+        body = (
+            "<h1>Consumo (OpenRouter)</h1>"
+            f"<div class='card'><p class='muted'>A chave salva e para o "
+            f"provider <code>{_esc(provider)}</code> - este painel hoje "
+            "so sabe consultar consumo da OpenRouter. Salve uma chave "
+            "da OpenRouter em <a href='/settings'>Configuracoes</a> "
+            "para ver o consumo aqui.</p></div>")
+        return _page("Consumo", body)
+
+    result = result or {}
+    if not result.get("ok"):
+        erro = _esc(result.get("error") or "erro desconhecido")
+        body = (
+            "<h1>Consumo (OpenRouter)</h1>"
+            f"<div class='card'><p class='err'>Nao foi possivel "
+            f"consultar o consumo: {erro}</p></div>")
+        return _page("Consumo", body)
+
+    d = result["data"]
+
+    def _usd(v):
+        return "-" if v is None else f"US$ {float(v):,.4f}"
+
+    limite = d.get("limit")
+    restante = d.get("limit_remaining")
+    linhas = [
+        ("Uso total", _usd(d.get("usage"))),
+        ("Uso hoje", _usd(d.get("usage_daily"))),
+        ("Uso essa semana", _usd(d.get("usage_weekly"))),
+        ("Uso esse mes", _usd(d.get("usage_monthly"))),
+        ("Limite da chave",
+         _usd(limite) if limite is not None else "sem limite definido"),
+        ("Limite restante", _usd(restante) if restante is not None else "-"),
+        ("Tier gratuito", "sim" if d.get("is_free_tier") else "nao"),
+    ]
+    rows_html = "".join(
+        f"<tr><td>{_esc(k)}</td><td>{_esc(v)}</td></tr>" for k, v in linhas)
+    label = _esc(d.get("label") or "")
+    body = (
+        "<h1>Consumo (OpenRouter)</h1>"
+        f"<div class='card'><p class='muted'>Chave: <code>{label}</code> "
+        "(ja mascarada pela propria OpenRouter)</p>"
+        f"<table><tr><th>Metrica</th><th>Valor</th></tr>{rows_html}</table>"
+        "</div>")
+    return _page("Consumo", body)
+
+
 class ViewerHandler(BaseHTTPRequestHandler):
     """Handler read-only por padrao. `runs_dir`/`token`/`hitl_enabled` sao
     atributos de classe. `hitl_enabled` (Fase 23-B, default False) e a UNICA
@@ -1675,6 +1792,22 @@ class ViewerHandler(BaseHTTPRequestHandler):
                       if (query.get("saved") or [""])[0] == "1" else "")
             self._send(200, render_settings_form(
                 saved, notice=notice, token=given_token).encode("utf-8"))
+            return
+
+        if path == "/usage":
+            # Fase 49: mesmo opt-in de /launch e /settings (C5/C6/C7) - so
+            # faz sentido mostrar consumo de uma chave que o operador ja
+            # escolheu confiar ao viewer via Configuracoes.
+            if not self.launch_enabled:
+                self._send(403, b"consumo via viewer desabilitado neste "
+                           b"viewer (suba com --launch-ui e --token)",
+                           "text/plain; charset=utf-8")
+                return
+            saved = load_settings(self.runs_dir)
+            result = None
+            if saved.get("api_key") and (saved.get("provider") or "") == "openrouter":
+                result = fetch_openrouter_usage(saved["api_key"])
+            self._send(200, render_usage_page(saved, result).encode("utf-8"))
             return
 
         m_run = re.fullmatch(r"/run/([^/]+)", path)
