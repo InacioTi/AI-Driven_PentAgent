@@ -73,6 +73,7 @@ from pentagent.tools.spec import (
 from pentagent.tools.session import SESSION, load_session_cookies
 from pentagent.safety.throttle import THROTTLE
 from pentagent.knowledge import mitre
+from pentagent.knowledge import techniques as technique_library
 from pentagent.engagements.profiles import Engagement, load_type
 from pentagent.engagements.scope_file import resolve_box_mode
 
@@ -984,11 +985,16 @@ class Orchestrator:
 
         Mantem um contador por ``(fase, prefixo do objetivo)``: na 1a falha
         pede so para tentar outra estrategia (comportamento pre-existente);
-        na 2a, exige uma VARIANTE CONCRETA diferente (nao so reformular o
-        texto); na 3a+, instrui a ABANDONAR a tecnica/alvo atual (categoria
-        de vulnerabilidade diferente, ou ``done``) e registra a escalada em
-        auditoria - evita o agente martelar o mesmo payload indefinidamente
-        ate o orcamento de passos acabar.
+        na 2a, consulta a biblioteca de tecnicas (Fase 27,
+        ``pentagent.knowledge.techniques`` - deterministica e offline) por
+        uma variante CONCRETA ainda nao tentada para a classe de
+        vulnerabilidade reconhecida no objetivo/historico recente, e so cai
+        de volta no pedido generico de "tente uma variante diferente" quando
+        a categoria nao e reconhecida ou todas as variantes conhecidas ja
+        foram tentadas; na 3a+, instrui a ABANDONAR a tecnica/alvo atual
+        (categoria de vulnerabilidade diferente, ou ``done``) e registra a
+        escalada em auditoria - evita o agente martelar o mesmo payload
+        indefinidamente ate o orcamento de passos acabar.
         """
         retry_key = f"{phase}:{objective[:40]}"
         last = self.state.history[-1] if self.state.history else None
@@ -996,6 +1002,11 @@ class Orchestrator:
                 and last.get("objective", "").startswith(objective[:40]):
             streak = self._failure_streak.get(retry_key, 0) + 1
             self._failure_streak[retry_key] = streak
+            tried_blob = " ".join(
+                f"{h.get('objective', '')} {h.get('command', '')}"
+                for h in self.state.history[-6:])
+            category = technique_library.resolve_category(
+                objective + " " + tried_blob)
             if streak >= 3:
                 objective += (
                     " (NOTA DO CONTROLLER: 3+ falhas seguidas nesta mesma "
@@ -1003,12 +1014,20 @@ class Orchestrator:
                     "categoria de vulnerabilidade ou de alvo, ou declare done "
                     "se o escopo estiver esgotado.)")
                 self.audit.log("retry_escalation", step=step_no, task=retry_key,
-                               streak=streak)
+                               streak=streak, categoria=category or "")
             elif streak == 2:
-                objective += (
-                    " (NOTA: 2 falhas seguidas; tente uma VARIANTE CONCRETA "
-                    "diferente do payload/comando anterior, nao apenas "
-                    "reformule o texto.)")
+                suggestion = (technique_library.next_variant(category, tried_blob)
+                             if category else None)
+                if suggestion:
+                    objective += (
+                        f" (NOTA: 2 falhas seguidas; tente especificamente "
+                        f"esta variante de {category} ainda nao usada: "
+                        f"{suggestion})")
+                else:
+                    objective += (
+                        " (NOTA: 2 falhas seguidas; tente uma VARIANTE "
+                        "CONCRETA diferente do payload/comando anterior, "
+                        "nao apenas reformule o texto.)")
             else:
                 objective += (
                     " (NOTA: abordagem anterior falhou; proponha outra "
