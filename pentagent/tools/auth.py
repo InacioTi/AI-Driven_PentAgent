@@ -29,14 +29,8 @@ import shlex
 from typing import Dict, List, Optional
 from urllib.parse import urljoin
 
-import httpx
-
 from pentagent.tools.session import SESSION
-from pentagent.tools.useragent import user_agent
-
-
-def _ua_headers() -> Dict[str, str]:
-    return {"User-Agent": user_agent()}
+from pentagent.tools.httpclient import HttpClient, HttpClientError
 _INPUT_RE = re.compile(r"<input\b[^>]*>", re.IGNORECASE)
 _FORM_RE = re.compile(r"<form\b[^>]*>.*?</form>", re.IGNORECASE | re.DOTALL)
 
@@ -103,7 +97,10 @@ def _has_password_field(html: str) -> bool:
     return any(i["type"] == "password" for i in _inputs(html or ""))
 
 
-def _looks_authenticated(resp: httpx.Response, cookies: dict) -> bool:
+def _looks_authenticated(resp, cookies: dict) -> bool:
+    # `resp` e a resposta do HttpClient (pentagent.tools.httpclient) -
+    # curl_cffi.requests.Response ou httpx.Response dependendo do
+    # backend disponivel; ambos expoem .status_code/.text (duck typing).
     if resp.status_code >= 400:
         return False
     body = (resp.text or "").lower()
@@ -160,8 +157,7 @@ def auth_login_cli(args: str, timeout: float = 15.0) -> str:
         return "[erro] informe --user e --pass (credenciais do alvo autorizado)"
 
     try:
-        with httpx.Client(timeout=timeout, follow_redirects=True, verify=False,
-                          headers=_ua_headers()) as client:
+        with HttpClient(timeout=timeout, follow_redirects=True, verify=False) as client:
             page = client.get(url)
             form = detect_login_form(page.text, url)
             uf = _first(opts, "user_field") or str(form["user_field"] or "username")
@@ -180,7 +176,7 @@ def auth_login_cli(args: str, timeout: float = 15.0) -> str:
                 rc = client.get(check_url)
                 check_status = rc.status_code
                 ok = ok and rc.status_code < 400 and not _has_password_field(rc.text)
-    except httpx.HTTPError as e:
+    except HttpClientError as e:
         return f"[erro nativo] auth_login: {type(e).__name__}: {e}"
 
     if cookies:

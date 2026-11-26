@@ -12,10 +12,8 @@ from html.parser import HTMLParser as _HTMLParser
 from typing import List, Optional
 from urllib.parse import urlparse, urljoin
 
-import httpx
-
 from pentagent.tools.session import SESSION
-from pentagent.tools.useragent import user_agent
+from pentagent.tools.httpclient import HttpClient, HttpClientError
 from pentagent.safety.throttle import THROTTLE
 
 # Fase 13: teto de entradas vindas de uma wordlist externa (bounding)
@@ -48,10 +46,7 @@ def http_probe(urls: List[str], timeout: float = 10.0,
     automaticamente por origem; ``headers`` explicito tem prioridade.
     """
     results = []
-    with httpx.Client(
-        timeout=timeout, follow_redirects=False,
-        verify=False, headers={"User-Agent": user_agent()},
-    ) as client:
+    with HttpClient(timeout=timeout, follow_redirects=False, verify=False) as client:
         for url in urls:
             url = url.strip()
             if not url:
@@ -77,7 +72,7 @@ def http_probe(urls: List[str], timeout: float = 10.0,
                 if r.status_code in (301, 302, 307, 308):
                     target = urljoin(url, location)
                     results.append(f"  seguindo: {target}")
-            except httpx.HTTPError as e:
+            except HttpClientError as e:
                 results.append(f"{url} -> ERRO: {type(e).__name__}: {e}")
     return "\n".join(results) if results else "nenhuma URL validada"
 
@@ -114,16 +109,12 @@ def dirfuzz(base_url: str, timeout: float = 8.0, threads: int = 12,
     found, erro = [], 0
     # Fase 6: reusa a sessao (cookies) da base, se houver autenticacao ativa
     sess_headers = SESSION.headers_for(base_url)
-    if sess_headers:
-        auth_headers = {"User-Agent": user_agent(), **sess_headers}
-    else:
-        auth_headers = {"User-Agent": user_agent()}
 
     def check(p: str):
         url = f"{base_url}/{p}"
         THROTTLE.wait(url)
-        with httpx.Client(timeout=timeout, follow_redirects=False, verify=False,
-                          headers=auth_headers) as c:
+        with HttpClient(timeout=timeout, follow_redirects=False, verify=False,
+                        headers=sess_headers or None) as c:
             r = c.get(url)
         THROTTLE.observe(url, r.status_code)
         return p, r
@@ -140,7 +131,7 @@ def dirfuzz(base_url: str, timeout: float = 8.0, threads: int = 12,
                 else:
                     size = len(r.content)
                     found.append(f"/{p}  (HTTP {r.status_code}, {size} bytes)")
-            except httpx.HTTPError:
+            except HttpClientError:
                 erro += 1
 
     lines = [f"dirfuzz em {base_url}: {len(paths)} caminhos testados"]
@@ -167,15 +158,15 @@ def http_request(method: str, url: str, headers: Optional[dict] = None,
         return f"[erro] metodo nao suportado: {method}"
     if not url.startswith(("http://", "https://")):
         return f"[erro] URL sem esquema: {url}"
-    hdrs = {"User-Agent": user_agent()}
+    hdrs = {}
     # Fase 6: injeta cookies/headers de sessao da origem (explicito prevalece)
     hdrs.update(SESSION.headers_for(url))
     if headers:
         hdrs.update({str(k): str(v) for k, v in headers.items()})
-    with httpx.Client(timeout=timeout, follow_redirects=follow, verify=False,
-                      headers=hdrs) as client:
+    with HttpClient(timeout=timeout, follow_redirects=follow, verify=False,
+                    headers=hdrs or None) as client:
         THROTTLE.wait(url)
-        r = client.request(method, url, content=(body.encode() if body else None))
+        r = client.request(method, url, data=(body.encode() if body else None))
         THROTTLE.observe(url, r.status_code)
     interesting = {k: v for k, v in r.headers.items()
                    if k.lower() in ("server", "content-type", "location",
@@ -243,15 +234,14 @@ def header_probe(url: str, timeout: float = 10.0) -> str:
     url = (url or "").strip()
     if not url.startswith(("http://", "https://")):
         return f"[erro] URL sem esquema: {url}"
-    req_headers = {"User-Agent": user_agent(),
-                  **SESSION.headers_for(url)}
+    req_headers = SESSION.headers_for(url)
     try:
-        with httpx.Client(timeout=timeout, follow_redirects=False, verify=False,
-                          headers=req_headers) as client:
+        with HttpClient(timeout=timeout, follow_redirects=False, verify=False,
+                        headers=req_headers or None) as client:
             THROTTLE.wait(url)
             r = client.get(url)
             THROTTLE.observe(url, r.status_code)
-    except httpx.HTTPError as e:
+    except HttpClientError as e:
         return f"[erro] {type(e).__name__}: {e}"
 
     lines = [f"{url} -> HTTP {r.status_code}", "", "cabecalhos recebidos:"]
@@ -337,15 +327,14 @@ def form_probe(url: str, timeout: float = 10.0) -> str:
     url = (url or "").strip()
     if not url.startswith(("http://", "https://")):
         return f"[erro] URL sem esquema: {url}"
-    req_headers = {"User-Agent": user_agent(),
-                  **SESSION.headers_for(url)}
+    req_headers = SESSION.headers_for(url)
     try:
-        with httpx.Client(timeout=timeout, follow_redirects=True, verify=False,
-                          headers=req_headers) as client:
+        with HttpClient(timeout=timeout, follow_redirects=True, verify=False,
+                        headers=req_headers or None) as client:
             THROTTLE.wait(url)
             r = client.get(url)
             THROTTLE.observe(url, r.status_code)
-    except httpx.HTTPError as e:
+    except HttpClientError as e:
         return f"[erro] {type(e).__name__}: {e}"
 
     parser = _FormParser()

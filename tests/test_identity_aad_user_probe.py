@@ -67,9 +67,7 @@ class _FakeClient:
 
 @pytest.fixture()
 def fake_httpx(monkeypatch):
-    monkeypatch.setattr(identity, "httpx",
-                        type("_H", (), {"Client": _FakeClient,
-                                        "HTTPError": Exception}))
+    monkeypatch.setattr(identity, "HttpClient", _FakeClient)
     yield
 
 

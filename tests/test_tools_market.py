@@ -317,14 +317,14 @@ class _FakeClient:
 
 def test_dirfuzz_nativo_soma_wordlist_externa(monkeypatch, wordlist_dir):
     _d, wl = wordlist_dir
-    monkeypatch.setattr(http_mod.httpx, "Client", _FakeClient)
+    monkeypatch.setattr(http_mod, "HttpClient", _FakeClient)
     out = http_mod.dirfuzz("http://127.0.0.1:8008", wordlist=str(wl))
     assert "/achou.txt" in out
     assert "caminhos testados" in out
 
 
 def test_dirfuzz_wordlist_invalida_retorna_erro(monkeypatch):
-    monkeypatch.setattr(http_mod.httpx, "Client", _FakeClient)
+    monkeypatch.setattr(http_mod, "HttpClient", _FakeClient)
     out = http_mod.dirfuzz("http://127.0.0.1:8008",
                            wordlist="nao_existe_789.txt")
     assert out.startswith("[erro] wordlist:")

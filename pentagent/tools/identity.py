@@ -65,9 +65,7 @@ import re
 import shlex
 from typing import Dict, List
 
-import httpx
-
-from pentagent.tools.useragent import user_agent
+from pentagent.tools.httpclient import HttpClient, HttpClientError
 
 _TENANT_GUID_RE = re.compile(
     r"/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
@@ -110,7 +108,7 @@ def cloud_aad_tenant_probe_cli(args: str, timeout: float = 15.0) -> str:
     federation_brand = ""
     cloud_instance = ""
     try:
-        with httpx.Client(timeout=timeout, headers={"User-Agent": user_agent()}) as client:
+        with HttpClient(timeout=timeout) as client:
             r1 = client.get(oidc_url)
             if r1.status_code == 200:
                 try:
@@ -131,7 +129,7 @@ def cloud_aad_tenant_probe_cli(args: str, timeout: float = 15.0) -> str:
                 namespace_type = str(data2.get("NameSpaceType", "") or "")
                 federation_brand = str(data2.get("FederationBrandName", "") or "")
                 cloud_instance = str(data2.get("CloudInstanceName", "") or "")
-    except httpx.HTTPError as e:
+    except HttpClientError as e:
         return f"[erro nativo] cloud_aad_tenant_probe: {type(e).__name__}: {e}"
 
     lines = [
@@ -204,8 +202,8 @@ def cloud_aad_user_probe_cli(args: str, timeout: float = 15.0) -> str:
     url = "https://login.microsoftonline.com/common/GetCredentialType"
     body = {"Username": email}
     try:
-        with httpx.Client(timeout=timeout, headers={"User-Agent": user_agent(),
-                                                     "Content-Type": "application/json"}) as client:
+        with HttpClient(timeout=timeout,
+                        headers={"Content-Type": "application/json"}) as client:
             r = client.post(url, json=body)
             if r.status_code != 200:
                 return f"[erro] GetCredentialType HTTP {r.status_code}"
@@ -213,7 +211,7 @@ def cloud_aad_user_probe_cli(args: str, timeout: float = 15.0) -> str:
                 data = r.json()
             except ValueError:
                 return "[erro] resposta nao-JSON do GetCredentialType"
-    except httpx.HTTPError as e:
+    except HttpClientError as e:
         return f"[erro nativo] cloud_aad_user_probe: {type(e).__name__}: {e}"
 
     if_exists = data.get("IfExistsResult")

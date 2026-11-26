@@ -31,11 +31,9 @@ import shlex
 from typing import Dict, List, Optional
 from urllib.parse import urljoin, urlparse
 
-import httpx
-
 from pentagent.tools.auth import auth_login_cli
 from pentagent.tools.session import SESSION
-from pentagent.tools.useragent import user_agent
+from pentagent.tools.httpclient import HttpClient, HttpClientError
 
 # --------------------------------------------------------------------------- #
 # Descoberta de rotas de API em codigo JavaScript/HTML (heuristica de SPA)
@@ -133,11 +131,11 @@ def login_routes(routes: List[str]) -> List[str]:
 
 
 def _http_get(url: str, timeout: float, headers: Optional[dict] = None):
-    hdrs = {"User-Agent": user_agent(), **SESSION.headers_for(url)}
+    hdrs = dict(SESSION.headers_for(url))
     if headers:
         hdrs.update({str(k): str(v) for k, v in headers.items()})
-    with httpx.Client(timeout=timeout, follow_redirects=True, verify=False,
-                      headers=hdrs) as c:
+    with HttpClient(timeout=timeout, follow_redirects=True, verify=False,
+                    headers=hdrs or None) as c:
         return c.get(url)
 
 
@@ -232,7 +230,7 @@ def browser_cli(args: str, timeout: float = 20.0) -> str:
             wait_ms = int(toks[i + 1])
     try:
         data = render(url, wait_ms=wait_ms, timeout=timeout)
-    except httpx.HTTPError as e:
+    except HttpClientError as e:
         return f"[erro nativo] browser: {type(e).__name__}: {e}"
 
     routes = list(data.get("routes") or [])
@@ -257,8 +255,7 @@ def _api_login(url: str, user: str, password: str, route: str,
                 {"user": user, "pass": password},
                 {"email": user, "password": password}]
     last: Dict[str, object] = {"status": None, "cookies": {}, "route": route}
-    with httpx.Client(timeout=timeout, follow_redirects=True, verify=False,
-                      headers={"User-Agent": user_agent()}) as client:
+    with HttpClient(timeout=timeout, follow_redirects=True, verify=False) as client:
         for body in payloads:
             r = client.post(route, json=body)
             last = {"status": r.status_code, "route": route,
@@ -339,7 +336,7 @@ def browser_login_cli(args: str, timeout: float = 20.0) -> str:
             # 2) tentativa por API de login detectada no JS da SPA
             try:
                 page = static_render(url, timeout)
-            except httpx.HTTPError as e:
+            except HttpClientError as e:
                 return f"[erro nativo] browser_login: {type(e).__name__}: {e}"
             routes = list(page.get("routes") or [])
             status = int(page.get("status") or 0) or status
@@ -360,7 +357,7 @@ def browser_login_cli(args: str, timeout: float = 20.0) -> str:
             r = _http_get(opts["check"], timeout, headers={
                 "Cookie": "; ".join(f"{k}={v}" for k, v in cookies.items())})
             check_status = r.status_code
-        except httpx.HTTPError:
+        except HttpClientError:
             check_status = None
 
     if cookies:

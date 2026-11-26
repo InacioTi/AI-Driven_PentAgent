@@ -9,12 +9,26 @@ mercado chamadas via shell usavam o default de cada uma ("sqlmap/1.x
 - um IOC trivial que qualquer regra de assinatura basica bloqueia/alerta no
 primeiro request, antes mesmo do teste comecar. `pentagent/tools/useragent.py`
 centraliza um UA generico (navegador comum) configuravel via
-`PENTAGENT_USER_AGENT`, usado consistentemente em todas as ferramentas.
+`PENTAGENT_USER_AGENT`.
 
-Limitacao DELIBERADAMENTE documentada e nao escondida: trocar o cabecalho
-User-Agent nao muda a impressao digital TLS (JA3/JA4) do handshake - isso
-exigiria trocar a pilha TLS usada por cada ferramenta (fora de escopo deste
-modulo, que so cobre HTTP).
+Desde a Fase 41, as ferramentas nativas Python nao usam mais httpx
+diretamente: passaram a usar `pentagent.tools.httpclient.HttpClient`, que
+(quando curl_cffi esta instalado) faz impersonation completa de TLS+HTTP de
+um navegador real (ex.: "chrome131"), deixando o proprio perfil de
+impersonation decidir o User-Agent (e o resto do cabecalho consistente com
+ele) - a MENOS que o operador force um valor via `PENTAGENT_USER_AGENT`,
+caso em que esse valor sempre prevalece, em qualquer backend. Por isso os
+testes abaixo nao comparam mais o UA capturado a `user_agent()` em todos os
+casos (isso dependeria do backend disponivel no ambiente) - verificam, sim,
+que (a) nunca vaza a assinatura literal da ferramenta/biblioteca e (b)
+sempre parece um navegador real. O comportamento fino de qual backend
+decide o UA, e a precedencia do override do operador, e coberto em
+`tests/test_p41_tls_impersonation.py`.
+
+Limitacao DELIBERADAMENTE documentada e nao escondida: sem curl_cffi
+instalado (fallback httpx puro), o fingerprint TLS (JA3/JA4) continua sendo
+o de uma biblioteca Python, nao o de um navegador - so o cabecalho HTTP fica
+realista nesse caso.
 
 Tudo mockado/offline - nenhum teste aqui faz rede real.
 """
@@ -26,11 +40,21 @@ import threading
 
 import pytest
 
-import httpx
-
 from pentagent.tools import auth, browser, cloud, fuzz, http as http_tool, identity
+from pentagent.tools.httpclient import HttpClientError
 from pentagent.tools.spec import build_command, get_spec
 from pentagent.tools.useragent import _DEFAULT_UA, apply_boto_user_agent, user_agent
+
+
+def _parece_navegador_real(ua):
+    """UA plausivel de navegador: tem 'Mozilla' e 'Chrome' ou 'Safari', e
+    nao vaza nenhuma assinatura de biblioteca/ferramenta."""
+    if not ua:
+        return False
+    baixo = ua.lower()
+    if "pentagent" in baixo or "python" in baixo or "go-http-client" in baixo:
+        return False
+    return "mozilla" in baixo and ("chrome" in baixo or "safari" in baixo)
 
 
 # --------------------------------------------------------------------------- #
@@ -85,60 +109,71 @@ def local_server():
 def test_http_probe_usa_user_agent_realista(local_server):
     http_tool.http_probe([local_server])
     ua = _CaptureHandler.captured_ua["value"]
+    assert _parece_navegador_real(ua)
+
+
+def test_http_probe_respeita_override_do_operador(local_server, monkeypatch):
+    monkeypatch.setenv("PENTAGENT_USER_AGENT", "UA-Customizado-Operador/1.0")
+    http_tool.http_probe([local_server])
+    ua = _CaptureHandler.captured_ua["value"]
     assert ua == user_agent()
-    assert "pentagent" not in ua.lower()
 
 
 def test_http_request_usa_user_agent_realista(local_server):
     http_tool.http_request("GET", local_server)
     ua = _CaptureHandler.captured_ua["value"]
-    assert ua == user_agent()
+    assert _parece_navegador_real(ua)
 
 
 def test_header_probe_usa_user_agent_realista(local_server):
     http_tool.header_probe(local_server)
     ua = _CaptureHandler.captured_ua["value"]
-    assert ua == user_agent()
+    assert _parece_navegador_real(ua)
 
 
 def test_form_probe_usa_user_agent_realista(local_server):
     http_tool.form_probe(local_server)
     ua = _CaptureHandler.captured_ua["value"]
-    assert ua == user_agent()
+    assert _parece_navegador_real(ua)
 
 
 def test_auth_login_usa_user_agent_realista(local_server):
     auth.auth_login_cli(f"{local_server} --user a --pass b")
     ua = _CaptureHandler.captured_ua["value"]
-    assert ua == user_agent()
+    assert _parece_navegador_real(ua)
 
 
 def test_inject_fuzz_usa_user_agent_realista(local_server):
     status, _ = fuzz._get(local_server, timeout=5.0)
     assert status == 200
     ua = _CaptureHandler.captured_ua["value"]
-    assert ua == user_agent()
+    assert _parece_navegador_real(ua)
 
 
 def test_browser_http_get_usa_user_agent_realista(local_server):
     browser._http_get(local_server, timeout=5.0)
     ua = _CaptureHandler.captured_ua["value"]
-    assert ua == user_agent()
+    assert _parece_navegador_real(ua)
 
 
 # --------------------------------------------------------------------------- #
-# identity.py / cloud.py (httpx) - URLs remotas fixas; verificado via spy
-# no httpx.Client, mesmo padrao ja usado por tests/test_identity_aad_user_probe.py
-class _SpyClient:
-    """Captura os headers passados e aborta ANTES de qualquer rede real -
-    httpx.ConnectError e o mesmo tipo que uma falha de rede legitima
-    produziria, entao o `except httpx.HTTPError` ja existente em cada
+# identity.py / cloud.py - URLs remotas fixas; desde a Fase 41 passam pelo
+# `HttpClient` central (nao mais httpx.Client direto), entao o spy agora
+# substitui `identity.HttpClient` / `cloud.HttpClient` e captura os kwargs
+# de headers que CADA FERRAMENTA monta - a decisao de qual User-Agent vai
+# no fio e responsabilidade exclusiva de httpclient.py (ver
+# tests/test_p41_tls_impersonation.py), entao essas ferramentas nao devem
+# mais injetar um "User-Agent" proprio no dict de headers.
+class _SpyHttpClient:
+    """Substitui a factory `HttpClient` e aborta ANTES de qualquer rede
+    real - HttpClientError e o mesmo tipo que uma falha de rede legitima
+    produziria, entao o `except HttpClientError` ja existente em cada
     ferramenta absorve o abortamento sem precisar de um caminho especial
     so para teste."""
     captured_headers = {}
 
     def __init__(self, *_a, headers=None, **_k):
-        _SpyClient.captured_headers = dict(headers or {})
+        _SpyHttpClient.captured_headers = dict(headers or {})
 
     def __enter__(self):
         return self
@@ -147,34 +182,35 @@ class _SpyClient:
         return False
 
     def get(self, *_a, **_k):
-        raise httpx.ConnectError("rede real bloqueada neste teste (so captura headers)")
+        raise HttpClientError("rede real bloqueada neste teste (so captura headers)")
 
     def post(self, *_a, **_k):
-        raise httpx.ConnectError("rede real bloqueada neste teste (so captura headers)")
+        raise HttpClientError("rede real bloqueada neste teste (so captura headers)")
 
 
-def test_cloud_aad_tenant_probe_usa_user_agent_realista(monkeypatch):
-    monkeypatch.setattr(identity.httpx, "Client", _SpyClient)
+def test_cloud_aad_tenant_probe_nao_forca_user_agent_proprio(monkeypatch):
+    monkeypatch.setattr(identity, "HttpClient", _SpyHttpClient)
     identity.cloud_aad_tenant_probe_cli("exemplo.com")
-    assert _SpyClient.captured_headers.get("User-Agent") == user_agent()
+    assert "User-Agent" not in _SpyHttpClient.captured_headers
 
 
-def test_cloud_aad_user_probe_usa_user_agent_realista(monkeypatch):
-    monkeypatch.setattr(identity.httpx, "Client", _SpyClient)
+def test_cloud_aad_user_probe_nao_forca_user_agent_proprio(monkeypatch):
+    monkeypatch.setattr(identity, "HttpClient", _SpyHttpClient)
     identity.cloud_aad_user_probe_cli("user@exemplo.com")
-    assert _SpyClient.captured_headers.get("User-Agent") == user_agent()
+    assert "User-Agent" not in _SpyHttpClient.captured_headers
+    assert _SpyHttpClient.captured_headers.get("Content-Type") == "application/json"
 
 
-def test_cloud_azure_blob_probe_usa_user_agent_realista(monkeypatch):
-    monkeypatch.setattr(cloud.httpx, "Client", _SpyClient)
+def test_cloud_azure_blob_probe_nao_forca_user_agent_proprio(monkeypatch):
+    monkeypatch.setattr(cloud, "HttpClient", _SpyHttpClient)
     cloud.cloud_azure_blob_probe_cli("conta/container")
-    assert _SpyClient.captured_headers.get("User-Agent") == user_agent()
+    assert "User-Agent" not in _SpyHttpClient.captured_headers
 
 
-def test_cloud_gcs_probe_usa_user_agent_realista(monkeypatch):
-    monkeypatch.setattr(cloud.httpx, "Client", _SpyClient)
+def test_cloud_gcs_probe_nao_forca_user_agent_proprio(monkeypatch):
+    monkeypatch.setattr(cloud, "HttpClient", _SpyHttpClient)
     cloud.cloud_gcs_probe_cli("bucket-exemplo")
-    assert _SpyClient.captured_headers.get("User-Agent") == user_agent()
+    assert "User-Agent" not in _SpyHttpClient.captured_headers
 
 
 # --------------------------------------------------------------------------- #

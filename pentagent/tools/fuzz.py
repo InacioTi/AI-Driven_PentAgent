@@ -36,10 +36,8 @@ import shlex
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
-import httpx
-
 from pentagent.tools.session import SESSION
-from pentagent.tools.useragent import user_agent
+from pentagent.tools.httpclient import HttpClient, HttpClientError
 from pentagent.safety.throttle import THROTTLE
 
 # --------------------------------------------------------------------------- #
@@ -120,9 +118,9 @@ def _load_custom_payloads(payload_file: str) -> List[str]:
 
 
 def _get(url: str, timeout: float) -> Tuple[int, str]:
-    headers = {"User-Agent": user_agent(), **SESSION.headers_for(url)}
-    with httpx.Client(timeout=timeout, follow_redirects=True, verify=False,
-                      headers=headers) as client:
+    headers = SESSION.headers_for(url)
+    with HttpClient(timeout=timeout, follow_redirects=True, verify=False,
+                    headers=headers or None) as client:
         THROTTLE.wait(url)
         r = client.get(url)
         THROTTLE.observe(url, r.status_code)
@@ -211,7 +209,7 @@ def inject_fuzz_cli(args: str, timeout: float = 15.0) -> str:
                 test_url = _url_with_param(url, param, payload)
                 try:
                     status, body = _get(test_url, timeout)
-                except httpx.HTTPError as e:
+                except HttpClientError as e:
                     findings.append({"category": "erro", "param": param,
                                      "payload": payload,
                                      "reason": f"{type(e).__name__}: {e}"})
@@ -227,7 +225,7 @@ def inject_fuzz_cli(args: str, timeout: float = 15.0) -> str:
                     findings.append({"category": category, "param": param,
                                      "payload": payload, "reason": reason,
                                      "status": str(status)})
-    except httpx.HTTPError as e:
+    except HttpClientError as e:
         return f"[erro] {type(e).__name__}: {e}"
 
     lines = [f"inject_fuzz: url={url} params={params} categorias={categories} "

@@ -40,12 +40,12 @@ import xml.etree.ElementTree as ET
 from typing import Dict, List
 
 import boto3
-import httpx
 from botocore import UNSIGNED
 from botocore.client import Config
 from botocore.exceptions import ClientError, EndpointConnectionError
 
-from pentagent.tools.useragent import apply_boto_user_agent, user_agent
+from pentagent.tools.useragent import apply_boto_user_agent
+from pentagent.tools.httpclient import HttpClient, HttpClientError
 
 
 def _parse_flags(toks: List[str]) -> Dict[str, str]:
@@ -192,9 +192,9 @@ def cloud_azure_blob_probe_cli(args: str, timeout: float = 15.0) -> str:
     url = (f"https://{account}.blob.core.windows.net/{container}"
            f"?restype=container&comp=list&maxresults={max_results}")
     try:
-        with httpx.Client(timeout=timeout, headers={"User-Agent": user_agent()}) as client:
+        with HttpClient(timeout=timeout) as client:
             resp = client.get(url)
-    except httpx.HTTPError as e:
+    except HttpClientError as e:
         return f"[erro nativo] cloud_azure_blob_probe: {type(e).__name__}: {e}"
 
     if resp.status_code != 200:
@@ -276,9 +276,9 @@ def cloud_gcs_probe_cli(args: str, timeout: float = 15.0) -> str:
 
     url = f"https://storage.googleapis.com/{bucket}?max-keys={max_keys}"
     try:
-        with httpx.Client(timeout=timeout, headers={"User-Agent": user_agent()}) as client:
+        with HttpClient(timeout=timeout) as client:
             resp = client.get(url)
-    except httpx.HTTPError as e:
+    except HttpClientError as e:
         return f"[erro nativo] cloud_gcs_probe: {type(e).__name__}: {e}"
 
     if resp.status_code != 200:

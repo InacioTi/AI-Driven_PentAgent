@@ -2,6 +2,12 @@
 # Versoes fixadas (==) para builds reproduziveis; o CI (GitHub Actions) valida
 # a suite completa nestas versoes em Python 3.10, 3.11, 3.12 e 3.13.
 httpx==0.28.1
+# Impersonation de TLS real (JA3/JA4 de Chrome) para as ferramentas
+# nativas HTTP (task - evitar deteccao trivial por EDR/XDR/WAF). Se a
+# instalacao falhar numa plataforma sem wheel pre-compilada, o codigo
+# degrada sozinho para httpx puro (ver pentagent/tools/httpclient.py) -
+# nunca trava a ferramenta, so perde a camada extra de disfarce de TLS.
+curl_cffi==0.17.0
 rich==15.0.0
 # Leitura de escopo/tipos em YAML (JSON tambem funciona sem PyYAML).
 PyYAML==6.0.3

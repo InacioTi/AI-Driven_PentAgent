@@ -68,7 +68,7 @@ class _FakeClient:
 
 @pytest.fixture(autouse=True)
 def _fake_httpx(monkeypatch):
-    monkeypatch.setattr(fuzz_mod.httpx, "Client", _FakeClient)
+    monkeypatch.setattr(fuzz_mod, "HttpClient", _FakeClient)
 
 
 # --------------------------------------------------------------------------- #
@@ -106,7 +106,7 @@ def test_inject_fuzz_nota_heuristica_sempre_presente():
 def test_inject_fuzz_sem_parametro_falha_sem_request(monkeypatch):
     def _boom(*_a, **_k):
         raise AssertionError("nao deveria fazer nenhuma requisicao")
-    monkeypatch.setattr(fuzz_mod.httpx, "Client", _boom)
+    monkeypatch.setattr(fuzz_mod, "HttpClient", _boom)
     out = inject_fuzz_cli("http://alvo/sem-query")
     assert out.startswith("[erro] nenhum parametro")
 

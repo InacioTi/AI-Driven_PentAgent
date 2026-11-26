@@ -261,9 +261,7 @@ class _FakeHttpClient:
 
 @pytest.fixture()
 def fake_httpx(monkeypatch):
-    monkeypatch.setattr(cloud, "httpx",
-                        type("_H", (), {"Client": _FakeHttpClient,
-                                        "HTTPError": Exception}))
+    monkeypatch.setattr(cloud, "HttpClient", _FakeHttpClient)
     yield
 
 
