@@ -377,7 +377,12 @@ python -m pentagent viewer --hitl-ui --port 8787   # read-only por padrão;
 # (uso total/diário/semanal/mensal, limite e limite restante) - única
 # rota do viewer que faz uma chamada de rede de verdade, nunca aceita
 # chave por query string/formulário (usa só a já salva) e só consulta
-# quando o provider salvo é exatamente "openrouter":
+# quando o provider salvo é exatamente "openrouter". Fase 50: /dashboard
+# agrega sucesso/custo ENTRE todos os runs - "sucesso" = run concluído
+# com achado já confirmado; custo em USD é o mesmo já medido/estimado
+# por chamada (Fase 15), agora também quebrado por provider/modelo -
+# útil pra comparar custo x eficácia entre modelos. Leitura pura, sem
+# exigir --launch-ui/token (mesma classe de / /inbox /history):
 python -m pentagent viewer --launch-ui --token $PENTAGENT_VIEWER_TOKEN --port 8787
 
 # deriva o escopo apenas dos alvos afetados pelo diff (gate de CI)

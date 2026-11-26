@@ -61,9 +61,17 @@ Guardrails (todos verificados em tests/test_p2_viewer.py):
     inesperado) vira uma mensagem de erro - nunca uma excecao que
     derrubaria o viewer, e nunca inclui a chave crua na mensagem.
 
-Custo: o projeto nao tem tabela de precos configurada, entao NAO inventamos um
-valor em BRL - `cost.brl` fica `None` com o motivo explicito (`basis`), e apenas
-`llm_calls` (contagem real do audit.jsonl) e reportado.
+  * C8 - dashboard agregado (`/dashboard`, Fase 50): so leitura, mesma
+    classe de seguranca de `/`, `/inbox` e `/history` (sem opt-in extra,
+    sem chamada de rede) - so soma o que `run_summary` ja calcula por run
+    (achados confirmados, custo USD ja medido na trilha de auditoria).
+    Nenhum valor novo e estimado aqui, so agregado entre runs.
+
+Custo: `cost.brl` fica `None` de proposito - o projeto nao tem tabela de
+CONVERSAO em BRL configurada, entao nao inventamos esse valor. Ja `cost.usd` e
+real (Fase 50): soma de `cost_usd` por chamada, ja medido/estimado e gravado
+no audit.jsonl pela Fase 15 (tokens x tabela deterministica em
+`pentagent/pricing.py`) - esta pagina so agrega o que ja existia.
 """
 from __future__ import annotations
 
@@ -86,6 +94,8 @@ from pentagent.knowledge import techniques as _techniques
 from pentagent.reporting import timing as _timing
 from pentagent.safety import confidence as _confidence
 from pentagent.safety.redact import redact_obj
+from collections import Counter
+
 from pentagent.tools.httpclient import HttpClient, HttpClientError
 
 _HTML_ESCAPE = {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}
@@ -192,6 +202,28 @@ def run_summary(run_id: str, runs_dir=None) -> Optional[dict]:
 
     llm_calls = sum(1 for e in events if e.get("event") == "llm_call")
 
+    # Fase 50: agrega o que a Fase 15 ja grava por chamada (tokens/custo
+    # medidos ou estimados, nunca inventados aqui) - antes descartado por
+    # esta pagina, que so contava `llm_calls`.
+    def _num(v, cast):
+        try:
+            return cast(v)
+        except (TypeError, ValueError):
+            return cast(0)
+
+    _llm_events = [e for e in events if e.get("event") == "llm_call"]
+    _tokens_in = sum(_num(e.get("tokens_in", 0), int) for e in _llm_events)
+    _tokens_out = sum(_num(e.get("tokens_out", 0), int) for e in _llm_events)
+    _cost_usd = sum(_num(e.get("cost_usd", 0.0), float) for e in _llm_events)
+    _usage_srcs = Counter((e.get("usage_source") or "") for e in _llm_events)
+    _usage_source = _usage_srcs.most_common(1)[0][0] if _usage_srcs else ""
+    _providers = Counter(e.get("provider") for e in _llm_events if e.get("provider"))
+    _models = Counter(e.get("model") for e in _llm_events if e.get("model"))
+    _provider_dom = (_providers.most_common(1)[0][0] if _providers
+                     else (getattr(state, "provider", "") if state else ""))
+    _model_dom = (_models.most_common(1)[0][0] if _models
+                 else (getattr(state, "model", "") if state else ""))
+
     graph = getattr(state, "graph", None) if state else None
     gdict = graph.to_dict() if graph is not None else {
         "assets": {}, "endpoints": {}, "credentials": [], "vulns": [],
@@ -252,11 +284,22 @@ def run_summary(run_id: str, runs_dir=None) -> Optional[dict]:
             "rows": _mitre.table_rows(findings),
             "coverage": _mitre.coverage(findings),
         },
-        # Custo: sem tabela de precos configurada -> nao inventamos BRL.
+        # Custo: sem tabela de CONVERSAO em BRL configurada -> nao inventamos
+        # BRL (`brl` continua None de proposito). O custo em USD (`usd`) e
+        # REAL, nao uma estimativa desta pagina: vem de tokens medidos pelo
+        # provedor (ou aproximados por caracteres, ver `usage_source`) vezes
+        # a tabela deterministica em `pentagent/pricing.py` (Fase 15), ja
+        # gravado por chamada no audit.jsonl - aqui so somamos.
         "cost": {
             "brl": None,
             "llm_calls": llm_calls,
             "basis": "sem tabela de preco configurada (apenas contagem de chamadas)",
+            "usd": round(_cost_usd, 6),
+            "tokens_in": _tokens_in,
+            "tokens_out": _tokens_out,
+            "usage_source": _usage_source,
+            "provider": _provider_dom,
+            "model": _model_dom,
         },
         "timing": {
             "total_s": t["total_s"],
@@ -692,6 +735,192 @@ def _runrow_html(rid: str, s: dict, n) -> str:
         f"{('<div>' + sev_html + '</div>') if sev_html else ''}</div>"
         f"<div>{badge} <span class='pill'>achados={_esc(n)}</span></div>"
         "</div>")
+
+
+def aggregate_runs(runs_dir=None) -> dict:
+    """Agrega sucesso/custo entre TODOS os runs conhecidos (Fase 50) -
+    visao cross-run complementar ao detalhe por-run de `/run/<id>`, pensada
+    pra comparar providers/modelos (ex.: um modelo barato da OpenRouter vs
+    o baseline) sem abrir run por run.
+
+    "Sucesso" aqui = run CONCLUIDO com pelo menos um achado ja
+    **confirmado** (nunca um achado so candidato/nao verificado) - a mesma
+    nocao de `status == "confirmado"` ja usada em
+    `pentagent.knowledge.techniques.category_stats`. Runs em andamento nao
+    contam nem como sucesso nem como fracasso (ainda sem veredito) - so
+    entram na contagem total e no custo acumulado "em andamento".
+
+    100% deterministico: so soma o que `run_summary` ja calcula por run
+    (achados, `cost.usd` ja medido na trilha de auditoria pela Fase 15) -
+    nenhum valor novo e estimado aqui.
+    """
+    ids = known_runs(runs_dir)
+    rows: List[dict] = []
+    cost_sucesso = 0.0
+    cost_falha = 0.0       # concluido, sem achado confirmado
+    cost_andamento = 0.0   # ainda sem veredito
+    tokens_in = 0
+    tokens_out = 0
+    concluidos = 0
+    sucesso = 0
+    por_modelo: Dict[str, dict] = {}
+
+    for rid in ids:
+        s = run_summary(rid, runs_dir) or {}
+        cost = s.get("cost", {}) or {}
+        cost_usd = float(cost.get("usd", 0.0) or 0.0)
+        tokens_in += int(cost.get("tokens_in", 0) or 0)
+        tokens_out += int(cost.get("tokens_out", 0) or 0)
+        is_done = bool(s.get("done"))
+        confirmados = sum(
+            1 for it in (s.get("findings", {}).get("items") or [])
+            if it.get("status") == "confirmado")
+        is_success = is_done and confirmados > 0
+
+        if not is_done:
+            cost_andamento += cost_usd
+        elif is_success:
+            concluidos += 1
+            sucesso += 1
+            cost_sucesso += cost_usd
+        else:
+            concluidos += 1
+            cost_falha += cost_usd
+
+        chave = f"{cost.get('provider') or '(desconhecido)'}/{cost.get('model') or '(desconhecido)'}"
+        pm = por_modelo.setdefault(chave, {
+            "runs": 0, "concluidos": 0, "sucesso": 0, "cost_usd": 0.0,
+        })
+        pm["runs"] += 1
+        pm["cost_usd"] += cost_usd
+        if is_done:
+            pm["concluidos"] += 1
+            if is_success:
+                pm["sucesso"] += 1
+
+        rows.append({
+            "run_id": rid,
+            "engagement": s.get("engagement") or "",
+            "done": is_done,
+            "sucesso": is_success,
+            "confirmados": confirmados,
+            "findings_total": s.get("findings", {}).get("total", 0),
+            "cost_usd": cost_usd,
+            "llm_calls": cost.get("llm_calls", 0),
+            "provider": cost.get("provider") or "",
+            "model": cost.get("model") or "",
+            "created": s.get("created") or "",
+        })
+
+    total_cost = cost_sucesso + cost_falha + cost_andamento
+    return {
+        "total_runs": len(ids),
+        "concluidos": concluidos,
+        "em_andamento": len(ids) - concluidos,
+        "sucesso": sucesso,
+        "sem_sucesso": concluidos - sucesso,
+        "taxa_sucesso": round(sucesso / concluidos, 4) if concluidos else None,
+        "cost_usd_total": round(total_cost, 6),
+        "cost_usd_sucesso": round(cost_sucesso, 6),
+        "cost_usd_falha": round(cost_falha, 6),
+        "cost_usd_andamento": round(cost_andamento, 6),
+        "cost_usd_medio": round(total_cost / len(ids), 6) if ids else 0.0,
+        "cost_per_success": round(cost_sucesso / sucesso, 6) if sucesso else None,
+        "tokens_in": tokens_in,
+        "tokens_out": tokens_out,
+        "por_modelo": por_modelo,
+        "rows": rows,
+    }
+
+
+def render_dashboard(runs_dir=None) -> str:
+    """Pagina `/dashboard` (Fase 50) - visao agregada de sucesso/custo
+    entre todos os runs conhecidos. Ver `aggregate_runs` para a definicao
+    exata de "sucesso" e a origem (ja medida, nunca inventada aqui) do
+    custo em USD."""
+    agg = aggregate_runs(runs_dir)
+
+    def _usd(v):
+        return "-" if v is None else f"US$ {float(v):,.4f}"
+
+    def _pct(v):
+        return "-" if v is None else f"{v:.0%}"
+
+    stats = (
+        "<div class='stats'>"
+        f"<div class='stat'><div class='n'>{agg['total_runs']}</div>"
+        "<div class='l'>Runs</div></div>"
+        f"<div class='stat'><div class='n'>{agg['sucesso']}</div>"
+        "<div class='l'>Com sucesso</div></div>"
+        f"<div class='stat'><div class='n'>{agg['em_andamento']}</div>"
+        "<div class='l'>Em andamento</div></div>"
+        f"<div class='stat'><div class='n'>{_usd(agg['cost_usd_total'])}</div>"
+        "<div class='l'>Custo total (USD)</div></div>"
+        "</div>")
+
+    resumo = (
+        "<div class='card'>"
+        "<p class='muted'>\"Sucesso\" aqui = run concluido com pelo menos "
+        "um achado ja <b>confirmado</b> (nao conta candidato/nao "
+        "verificado). O custo em USD vem direto da trilha de auditoria de "
+        "cada run (tokens medidos/estimados x tabela de precos de "
+        "<code>pentagent/pricing.py</code>) - nenhum valor novo e "
+        "calculado nesta pagina, so agregado entre runs.</p>"
+        f"<p>Taxa de sucesso (entre runs concluidos): "
+        f"<b>{_pct(agg['taxa_sucesso'])}</b> "
+        f"({agg['sucesso']}/{agg['concluidos']})</p>"
+        f"<p>Custo medio por run: <b>{_usd(agg['cost_usd_medio'])}</b> | "
+        f"Custo por sucesso: <b>{_usd(agg['cost_per_success'])}</b></p>"
+        f"<p>Custo por desfecho: sucesso {_usd(agg['cost_usd_sucesso'])} | "
+        f"sem sucesso {_usd(agg['cost_usd_falha'])} | "
+        f"em andamento {_usd(agg['cost_usd_andamento'])}</p>"
+        f"<p>Tokens somados: {_esc(agg['tokens_in'])} entrada / "
+        f"{_esc(agg['tokens_out'])} saida</p>"
+        "</div>")
+
+    pm_rows = sorted(agg["por_modelo"].items(), key=lambda kv: -kv[1]["cost_usd"])
+    pm_html = "".join(
+        f"<tr><td>{_esc(k)}</td><td>{_esc(v['runs'])}</td>"
+        f"<td>{_esc(v['sucesso'])}/{_esc(v['concluidos'])}</td>"
+        f"<td>{_usd(v['cost_usd'])}</td></tr>"
+        for k, v in pm_rows)
+    pm_card = (
+        "<div class='card' id='por-modelo'><h2>Por provider/modelo</h2>"
+        "<table><tr><th>Provider/modelo</th><th>Runs</th>"
+        "<th>Sucesso/concluidos</th><th>Custo (USD)</th></tr>"
+        + (pm_html or "<tr><td colspan=4 class='muted'>sem runs ainda</td></tr>")
+        + "</table></div>")
+
+    def _run_row(r):
+        if r["sucesso"]:
+            badge = "<span class='badge badge-done'>sucesso</span>"
+        elif r["done"]:
+            badge = "<span class='badge badge-done'>concluido</span>"
+        else:
+            badge = ("<span class='badge badge-live'><span class='dot'>"
+                     "</span>em andamento</span>")
+        modelo = f"{r['provider'] or '-'}/{r['model'] or '-'}"
+        return (
+            f"<tr><td><a href='/run/{_esc(r['run_id'])}'>{_esc(r['run_id'])}"
+            f"</a></td><td>{_esc(r['engagement'] or '-')}</td>"
+            f"<td>{badge}</td>"
+            f"<td>{_esc(r['confirmados'])}/{_esc(r['findings_total'])}</td>"
+            f"<td>{_usd(r['cost_usd'])}</td>"
+            f"<td>{_esc(modelo)}</td></tr>")
+
+    runs_html = "".join(_run_row(r) for r in agg["rows"])
+    runs_card = (
+        "<div class='card' id='runs'><h2>Runs</h2>"
+        "<table><tr><th>Run</th><th>Engajamento</th><th>Status</th>"
+        "<th>Confirmados/total</th><th>Custo (USD)</th>"
+        "<th>Provider/modelo</th></tr>"
+        + (runs_html or "<tr><td colspan=6 class='muted'>nenhum run "
+                        "encontrado</td></tr>")
+        + "</table></div>")
+
+    page_nav = [("#por-modelo", "Por provider/modelo"), ("#runs", "Runs")]
+    body = stats + resumo + pm_card + runs_card
+    return _page("Dashboard", body, page_nav=page_nav)
 
 
 def render_index(runs_dir=None) -> str:
@@ -1176,7 +1405,8 @@ def _page(title: str, body: str, auto_refresh_s: Optional[int] = None,
         "<span class='sub'>PentAgent Viewer</span></div>"
         "<nav class='sidenav'>"
         "<div class='navgroup'><div class='navlabel'>Operacao</div>"
-        "<a href='/'>Runs</a><a href='/launch'>+ Novo run</a>"
+        "<a href='/'>Runs</a><a href='/dashboard'>Dashboard</a>"
+        "<a href='/launch'>+ Novo run</a>"
         "<a href='/settings'>Configuracoes</a>"
         "<a href='/usage'>Consumo</a></div>"
         + (f"<div class='navgroup'><div class='navlabel'>Nesta pagina</div>"
@@ -1757,6 +1987,12 @@ class ViewerHandler(BaseHTTPRequestHandler):
         if m_hist:
             host = unquote(m_hist.group(1))
             self._send(200, render_history(host, self.runs_dir).encode("utf-8"))
+            return
+
+        if path == "/dashboard":
+            # Fase 50: so leitura, mesma classe de seguranca de / /inbox
+            # /history (C8) - sem opt-in extra, sem chamada de rede.
+            self._send(200, render_dashboard(self.runs_dir).encode("utf-8"))
             return
 
         if path == "/launch":
