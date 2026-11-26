@@ -37,6 +37,18 @@ Guardrails (todos verificados em tests/test_p2_viewer.py):
     run` lancado e o MESMO de sempre - o viewer so monta o argv e chama
     `subprocess.Popen`, nunca pula a validacao.
 
+  * C6 - configuracao persistida (`/settings`, Fase 48, mesmo opt-in de
+    C5 - exige `--launch-ui` + `--token`): grava defaults de provider/
+    modelo/base-url/chave de API num arquivo JSON dentro do runs-dir
+    (`.viewer_settings.json`, permissao 0600 desde a criacao, NUNCA
+    versionado - ver `.gitignore`). So pre-preenche o formulario de
+    lancar run (`render_launch_form`) e serve de fallback quando o
+    formulario e enviado sem esses campos (`launch_run`) - nunca e lido
+    pelo Guard/Scope nem influencia qualquer decisao de autorizacao. A
+    chave salva NUNCA e devolvida ao navegador em texto puro - a pagina
+    so mostra uma versao mascarada (`_mask_secret`, so os ultimos 4
+    caracteres) pra o operador confirmar QUAL chave esta salva.
+
 Custo: o projeto nao tem tabela de precos configurada, entao NAO inventamos um
 valor em BRL - `cost.brl` fica `None` com o motivo explicito (`basis`), e apenas
 `llm_calls` (contagem real do audit.jsonl) e reportado.
@@ -1151,7 +1163,8 @@ def _page(title: str, body: str, auto_refresh_s: Optional[int] = None,
         "<span class='sub'>PentAgent Viewer</span></div>"
         "<nav class='sidenav'>"
         "<div class='navgroup'><div class='navlabel'>Operacao</div>"
-        "<a href='/'>Runs</a><a href='/launch'>+ Novo run</a></div>"
+        "<a href='/'>Runs</a><a href='/launch'>+ Novo run</a>"
+        "<a href='/settings'>Configuracoes</a></div>"
         + (f"<div class='navgroup'><div class='navlabel'>Nesta pagina</div>"
            f"{page_links}</div>" if page_links else "")
         + "</nav>"
@@ -1202,7 +1215,8 @@ def _new_run_id() -> str:
     return f"web-{ts}-{secrets.token_hex(3)}"
 
 
-def render_launch_form(error: str = "", token: str = "") -> str:
+def render_launch_form(error: str = "", token: str = "",
+                       defaults: Optional[dict] = None) -> str:
     """Pagina `/launch` - formulario para iniciar um novo run (Fase 25).
 
     Deliberadamente NAO tem campo de auto-aprovacao (`--yes`): todo run
@@ -1215,12 +1229,21 @@ def render_launch_form(error: str = "", token: str = "") -> str:
     POST tambem seja autorizado. Nunca colocado num campo de formulario
     comum (apareceria no corpo da requisicao em vez da URL, e um iframe/
     screenshot do formulario preenchido vazaria o token sem necessidade).
+
+    `defaults` (Fase 48): configuracao persistida em `/settings`
+    (`load_settings`) - pre-preenche provider/modelo/base-url pra nao
+    precisar redigitar a cada run. A chave de API NUNCA e pre-preenchida
+    aqui (mesmo que uma esteja salva) - o campo so aceita uma chave NOVA
+    pra este run; a chave salva so e usada como fallback silencioso em
+    `launch_run` quando o campo fica em branco.
     """
+    defaults = defaults or {}
     err_html = f"<p class='err'>{_esc(error)}</p>" if error else ""
     opts = "".join(f"<option value='{_esc(t)}'>{_esc(t)}</option>"
                    for t in _PENTEST_TYPES)
+    provider_atual = defaults.get("provider") or "ollama"
     prov_opts = "".join(
-        f"<option value='{_esc(p)}'{' selected' if p == 'ollama' else ''}>"
+        f"<option value='{_esc(p)}'{' selected' if p == provider_atual else ''}>"
         f"{_esc(p)}</option>"
         for p in _LLM_PROVIDERS)
     action = "/api/launch"
@@ -1249,17 +1272,21 @@ def render_launch_form(error: str = "", token: str = "") -> str:
         f"<select name='provider'>{prov_opts}</select></label>"
         "<label>Modelo (opcional - vazio usa o default do provider)"
         "<input type='text' name='model' size='50' "
+        f"value='{_esc(defaults.get('model') or '')}' "
         "placeholder='ex: deepseek/deepseek-v4.1-flash-1017'></label>"
         "<label>Base URL customizada (opcional, so se nao usar os "
         "presets acima)"
-        "<input type='text' name='base_url' size='50'></label>"
-        "<label>Chave de API (opcional)"
+        "<input type='text' name='base_url' size='50' "
+        f"value='{_esc(defaults.get('base_url') or '')}'></label>"
+        "<label>Chave de API (opcional, so para ESTE run)"
         "<input type='password' name='api_key' size='50' "
         "autocomplete='off'></label>"
-        "<p class='muted'>A chave e usada so para ESTE run (injetada "
-        "como variavel de ambiente do processo) - nunca e salva em "
-        "disco nem aparece em log. Deixe em branco para usar a "
-        "variavel de ambiente ja configurada no servidor do viewer.</p>"
+        "<p class='muted'>A chave digitada aqui e usada so para ESTE "
+        "run (injetada como variavel de ambiente do processo) - nunca "
+        "e salva em disco nem aparece em log. Deixe em branco para "
+        "usar a chave salva em <a href='/settings'>Configuracoes</a> "
+        "ou a variavel de ambiente ja configurada no servidor do "
+        "viewer.</p>"
         "<label>Max. passos"
         "<input type='number' name='max_steps' value='25' min='1' "
         "max='100'></label>"
@@ -1341,17 +1368,33 @@ def launch_run(form: Dict[str, List[str]], runs_dir=None
     chave no formulario, o subprocesso simplesmente herda o ambiente do
     proprio viewer (ex.: `OPENROUTER_API_KEY` ja exportada antes de subir
     `pentagent viewer`), exatamente como ja funcionava antes desta fase.
+
+    Fase 48: campo vazio no formulario (provider/model/base_url/api_key)
+    cai no default persistido em `/settings` (`load_settings`) antes de
+    cair no ambiente do servidor - sem nada salvo em `/settings`,
+    comportamento identico ao da Fase 47.
     """
     run_id = _RUN_ID_SAFE_RE.sub("-", (form.get("run_id") or [""])[0].strip()) or _new_run_id()
-    argv, err = _build_launch_argv(form, run_id)
+
+    # Fase 48: campo deixado em branco no formulario de lancar run cai
+    # no default persistido em `/settings` (provider/model/base_url) -
+    # formulario SEM nada salvo em `/settings` se comporta exatamente
+    # como antes desta fase (saved == {}).
+    saved = load_settings(runs_dir)
+    merged_form = dict(form)
+    for campo in ("provider", "model", "base_url"):
+        if not (form.get(campo) or [""])[0].strip() and saved.get(campo):
+            merged_form[campo] = [saved[campo]]
+
+    argv, err = _build_launch_argv(merged_form, run_id)
     if err:
         return None, err
 
     env = dict(os.environ)
-    api_key = (form.get("api_key") or [""])[0].strip()
+    api_key = (form.get("api_key") or [""])[0].strip() or saved.get("api_key") or ""
     if api_key:
         from pentagent.llm import provider_env_var
-        provider = (form.get("provider") or [""])[0].strip()
+        provider = (merged_form.get("provider") or [""])[0].strip()
         env[provider_env_var(provider)] = api_key
 
     base = _runs_dir(runs_dir)
@@ -1366,6 +1409,161 @@ def launch_run(form: Dict[str, List[str]], runs_dir=None
     except OSError as e:
         return None, f"falha ao iniciar o processo: {e}"
     return run_id, None
+
+
+_SETTINGS_FILENAME = ".viewer_settings.json"
+
+
+def _settings_path(runs_dir=None) -> Path:
+    """Caminho do arquivo de configuracao persistida do viewer (Fase 48).
+
+    Fica dentro do proprio runs-dir - nao e versionado (ver `.gitignore`),
+    permissao 0600 desde a criacao (`save_settings`). Guarda so os
+    DEFAULTS de provider/modelo/base-url/chave pra pre-preencher o
+    formulario `/launch` - nunca e lido pelo Guard/Scope nem influencia
+    qualquer decisao de autorizacao.
+    """
+    return _runs_dir(runs_dir) / _SETTINGS_FILENAME
+
+
+def load_settings(runs_dir=None) -> dict:
+    """Le a configuracao persistida. Nunca lanca - arquivo ausente,
+    corrompido ou ilegivel vira `{}` (defaults vazios, viewer se comporta
+    exatamente como antes da Fase 48)."""
+    path = _settings_path(runs_dir)
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        "provider": str(data.get("provider") or ""),
+        "model": str(data.get("model") or ""),
+        "base_url": str(data.get("base_url") or ""),
+        "api_key": str(data.get("api_key") or ""),
+    }
+
+
+def save_settings(data: dict, runs_dir=None) -> None:
+    """Grava a configuracao persistida com permissao 0600 (so o dono do
+    processo le) desde a criacao - reforcada com `os.chmod` logo depois,
+    mesmo que o arquivo ja existisse com outra permissao (ex.: editado a
+    mao). `data` so deve conter as 4 chaves conhecidas; qualquer outra e
+    ignorada - nunca grava algo que o operador nao pediu."""
+    path = _settings_path(runs_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "provider": str(data.get("provider") or ""),
+        "model": str(data.get("model") or ""),
+        "base_url": str(data.get("base_url") or ""),
+        "api_key": str(data.get("api_key") or ""),
+    }
+    raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, raw)
+    finally:
+        os.close(fd)
+    os.chmod(str(path), 0o600)
+
+
+def _mask_secret(value: str) -> str:
+    """Mascara um segredo pra exibicao - NUNCA o valor cru de volta pro
+    navegador. Mostra so os ultimos 4 caracteres, o suficiente pro
+    operador reconhecer qual chave esta salva sem expor o segredo
+    inteiro numa tela que pode aparecer em captura/compartilhamento."""
+    value = value or ""
+    if len(value) <= 4:
+        return "*" * len(value)
+    return "*" * (len(value) - 4) + value[-4:]
+
+
+def apply_settings_form(form: Dict[str, List[str]], runs_dir=None) -> dict:
+    """Monta o dict final a gravar a partir do POST de `/settings`.
+
+    Chave vazia no formulario NAO apaga a chave ja salva - evita que o
+    operador perca a chave so por reenviar o formulario pra trocar o
+    modelo default, por exemplo. So o checkbox explicito
+    `clear_api_key=1` remove a chave salva sem definir uma nova.
+    """
+    current = load_settings(runs_dir)
+    provider = (form.get("provider") or [""])[0].strip()
+    model = (form.get("model") or [""])[0].strip()
+    base_url = (form.get("base_url") or [""])[0].strip()
+    new_key = (form.get("api_key") or [""])[0].strip()
+    clear_key = (form.get("clear_api_key") or [""])[0].strip() == "1"
+
+    if clear_key:
+        api_key = ""
+    elif new_key:
+        api_key = new_key
+    else:
+        api_key = current.get("api_key") or ""
+
+    return {
+        "provider": provider,
+        "model": model,
+        "base_url": base_url,
+        "api_key": api_key,
+    }
+
+
+def render_settings_form(saved: Optional[dict] = None, error: str = "",
+                         notice: str = "", token: str = "") -> str:
+    """Pagina `/settings` (Fase 48) - define os DEFAULTS de provider/
+    modelo/base-url/chave que pre-preenchem o formulario `/launch`, pra
+    nao precisar redigitar a cada run. Mesma logica de token da pagina
+    de lancar run (embutido na URL de acao, nunca num campo de
+    formulario comum - ver docstring de `render_launch_form`)."""
+    saved = saved or {}
+    err_html = f"<p class='err'>{_esc(error)}</p>" if error else ""
+    notice_html = f"<p class='muted'>{_esc(notice)}</p>" if notice else ""
+    provider_atual = saved.get("provider") or "ollama"
+    prov_opts = "".join(
+        f"<option value='{_esc(p)}'{' selected' if p == provider_atual else ''}>"
+        f"{_esc(p)}</option>"
+        for p in _LLM_PROVIDERS)
+    action = "/api/settings"
+    if token:
+        from urllib.parse import quote
+        action = f"/api/settings?token={quote(token)}"
+    chave_atual = saved.get("api_key") or ""
+    chave_status = (
+        f"<p class='muted'>Chave atual salva: <code>{_esc(_mask_secret(chave_atual))}</code>. "
+        "Deixe o campo abaixo em branco para manter essa chave.</p>"
+        if chave_atual else
+        "<p class='muted'>Nenhuma chave salva ainda.</p>")
+    body = (
+        "<h1>Configuracoes</h1>"
+        f"{err_html}{notice_html}"
+        "<div class='card'>"
+        "<p class='muted'>Defaults usados para pre-preencher o "
+        "formulario '+ Novo run' - nao mudam nenhum run ja em "
+        "andamento. Gravado em disco com permissao restrita (so o "
+        "operador deste servidor le) - NUNCA versionado, NUNCA enviado "
+        "a lugar nenhum alem do proprio provider escolhido quando um "
+        "run e lancado.</p>"
+        f"<form method='post' action='{_esc(action)}'>"
+        "<label>Provider padrao"
+        f"<select name='provider'>{prov_opts}</select></label>"
+        "<label>Modelo padrao (opcional)"
+        "<input type='text' name='model' size='50' "
+        f"value='{_esc(saved.get('model') or '')}'></label>"
+        "<label>Base URL customizada padrao (opcional)"
+        "<input type='text' name='base_url' size='50' "
+        f"value='{_esc(saved.get('base_url') or '')}'></label>"
+        f"{chave_status}"
+        "<label>Chave de API (deixe em branco para manter a atual)"
+        "<input type='password' name='api_key' size='50' "
+        "autocomplete='off'></label>"
+        "<label><input type='checkbox' name='clear_api_key' value='1'> "
+        "Remover a chave salva (sem definir uma nova)</label>"
+        "<button class='btn' type='submit'>Salvar</button>"
+        "</form>"
+        "</div>")
+    return _page("Configuracoes", body)
 
 
 class ViewerHandler(BaseHTTPRequestHandler):
@@ -1454,7 +1652,29 @@ class ViewerHandler(BaseHTTPRequestHandler):
             if not given_token:
                 vals = query.get("token") or []
                 given_token = vals[0] if vals else ""
-            self._send(200, render_launch_form(token=given_token).encode("utf-8"))
+            defaults = load_settings(self.runs_dir)
+            self._send(200, render_launch_form(
+                token=given_token, defaults=defaults).encode("utf-8"))
+            return
+
+        if path == "/settings":
+            # Fase 48: mesmo opt-in de /launch (C5/C6) - nao faz sentido
+            # configurar defaults pra uma funcionalidade que esta
+            # desligada neste viewer.
+            if not self.launch_enabled:
+                self._send(403, b"configuracoes via viewer desabilitadas "
+                           b"neste viewer (suba com --launch-ui e --token)",
+                           "text/plain; charset=utf-8")
+                return
+            given_token = self.headers.get("X-Pentagent-Token") or ""
+            if not given_token:
+                vals = query.get("token") or []
+                given_token = vals[0] if vals else ""
+            saved = load_settings(self.runs_dir)
+            notice = ("Configuracoes salvas."
+                      if (query.get("saved") or [""])[0] == "1" else "")
+            self._send(200, render_settings_form(
+                saved, notice=notice, token=given_token).encode("utf-8"))
             return
 
         m_run = re.fullmatch(r"/run/([^/]+)", path)
@@ -1552,9 +1772,38 @@ class ViewerHandler(BaseHTTPRequestHandler):
             form = parse_qs(raw.decode("utf-8", "replace"))
             run_id, err = launch_run(form, self.runs_dir)
             if err:
-                self._send(400, render_launch_form(error=err).encode("utf-8"))
+                defaults = load_settings(self.runs_dir)
+                self._send(400, render_launch_form(
+                    error=err, defaults=defaults).encode("utf-8"))
                 return
             self._redirect(f"/run/{run_id}")
+            return
+
+        if path == "/api/settings":
+            # Fase 48: mesmo opt-in/token de /api/launch - grava os
+            # defaults persistidos, nunca inicia run nenhum.
+            if not self._authorized(query):
+                self._send(401, b"unauthorized", "text/plain; charset=utf-8")
+                return
+            if not self.launch_enabled:
+                self._send(403, b"configuracoes via viewer desabilitadas "
+                           b"neste viewer (suba com --launch-ui e --token)",
+                           "text/plain; charset=utf-8")
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            raw = self.rfile.read(length) if length > 0 else b""
+            form = parse_qs(raw.decode("utf-8", "replace"))
+            settings = apply_settings_form(form, self.runs_dir)
+            save_settings(settings, self.runs_dir)
+            given_token = (query.get("token") or [""])[0]
+            loc = "/settings?saved=1"
+            if given_token:
+                from urllib.parse import quote
+                loc += f"&token={quote(given_token)}"
+            self._redirect(loc)
             return
 
         m = re.fullmatch(r"/api/run/([^/]+)/approve", path)

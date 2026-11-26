@@ -368,7 +368,11 @@ python -m pentagent viewer --hitl-ui --port 8787   # read-only por padrão;
 # também deixa escolher provider/modelo/base-url/chave de API direto
 # pela página - sem chave preenchida, o subprocesso herda o ambiente
 # do próprio viewer (ex.: OPENROUTER_API_KEY já exportada); com chave,
-# ela vai só para o env do subprocesso, nunca para argv nem disco:
+# ela vai só para o env do subprocesso, nunca para argv nem disco.
+# Fase 48: esses defaults (provider/modelo/base-url/chave) podem ser
+# salvos em /settings (mesmo token/opt-in de /launch) para não
+# precisar redigitar a cada run - a chave salva nunca volta ao
+# navegador em texto puro, só mascarada:
 python -m pentagent viewer --launch-ui --token $PENTAGENT_VIEWER_TOKEN --port 8787
 
 # deriva o escopo apenas dos alvos afetados pelo diff (gate de CI)
