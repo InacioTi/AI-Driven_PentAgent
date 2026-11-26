@@ -386,7 +386,10 @@ python -m pentagent viewer --hitl-ui --port 8787   # read-only por padrão;
 # depois de acertar o token uma vez (?token= ou header), o viewer grava
 # um cookie de sessão (HttpOnly, SameSite=Lax) - dá pra navegar pelos
 # links da sidebar e usar os formulários sem repetir ?token= em toda
-# URL:
+# URL. Fase 52: tema claro por padrão (inspirado no visual do ARTEX -
+# cards brancos, badges sólidos, tabelas com hover), escuro automático
+# via prefers-color-scheme do navegador - sem JS, sem toggle manual,
+# mesma arquitetura HTML+CSS puro de sempre:
 python -m pentagent viewer --launch-ui --token $PENTAGENT_VIEWER_TOKEN --port 8787
 
 # deriva o escopo apenas dos alvos afetados pelo diff (gate de CI)
