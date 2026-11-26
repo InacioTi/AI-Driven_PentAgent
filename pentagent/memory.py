@@ -25,11 +25,45 @@ def now_iso() -> str:
     return datetime.datetime.now().isoformat(timespec="seconds")
 
 
+# Fase 32 (inspirado no Modulo de Parsing do PentestGPT, arxiv 2308.06782):
+# linhas que carregam SINAL (erro, status HTTP, CVE, flag, indicio de
+# bloqueio/falha) - priorizadas no digest em vez de descartadas por caírem no
+# MEIO de uma saida longa que so tem cabeca+cauda preservadas.
+_DIGEST_SIGNAL_RE = re.compile(
+    r"(error|erro\b|exception|traceback|vulnerab|cve-\d|flag\{|warning|"
+    r"critical|\b[1-5]\d{2}\b|unauthorized|forbidden|denied|refused|"
+    r"root:|admin|password|secret|token|injection|overflow|timeout|"
+    r"failed|falhou|bloqueado|recusado)",
+    re.IGNORECASE,
+)
+
+
 def digest(text: str, limit: int = MAX_DIGEST_CHARS) -> str:
-    """Compressao simples de saida de comando para caber no prompt."""
+    """Compressao de saida de comando para caber no prompt.
+
+    Truncamento cego por posicao (so cabeca+cauda) descarta qualquer sinal
+    que caia no MEIO de uma saida longa e ruidosa (ex.: banner extenso de
+    ferramenta antes da linha que realmente importa). Quando a saida tem
+    linhas reconheciveis, este digest primeiro extrai as linhas com SINAL
+    (erro/status HTTP/CVE/flag/bloqueio - ver `_DIGEST_SIGNAL_RE`) e usa o
+    orcamento restante para cabeca+cauda; cai no truncamento simples antigo
+    quando a saida nao tem linhas (blob unico) ou nao ha sinal reconhecivel.
+    """
     text = text.strip()
     if len(text) <= limit:
         return text
+    lines = text.splitlines()
+    if len(lines) > 3:
+        signal_lines = [ln for ln in lines if _DIGEST_SIGNAL_RE.search(ln)]
+        if signal_lines:
+            signal_block = "\n".join(signal_lines)
+            marker = "\n...[sinal + cabeca/cauda]...\n"
+            if len(signal_block) + len(marker) < limit - 100:
+                remaining = limit - len(signal_block) - len(marker) - 20
+                head = text[: remaining // 2]
+                tail = text[-(remaining // 2):]
+                return (f"[LINHAS COM SINAL]\n{signal_block}" + marker
+                        + f"{head}\n...\n{tail}")
     head = text[: limit // 2]
     tail = text[-(limit // 2):]
     return head + "\n...[saida truncada]...\n" + tail
