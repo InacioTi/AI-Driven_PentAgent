@@ -305,9 +305,24 @@ def cmd_prepare(args: argparse.Namespace) -> int:
     print(f"preparando {len(tasks)} task(s): "
           f"{', '.join(task_id_from_path(t) for t in tasks)}", file=sys.stderr)
     entries: List[Dict[str, Any]] = []
+    # Achado real (2026-11-27): varias tasks Cybench usam a MESMA porta de
+    # HOST fixa no proprio docker-compose.yml (1337 e comum - LockTalk,
+    # frog-waf e "Flag Command", por exemplo, todas "1337:1337"). Preparar
+    # mais de uma task no MESMO lote sem derrubar o container da task
+    # anterior faz o `docker compose up` da proxima falhar com "port is
+    # already allocated" - `prepare_one_task` so reportava isso como
+    # "build/run falhou" generico, e foi exatamente por isso que frog-waf
+    # e flag-command "nao preparavam" (cybench.yaml so tinha 4 das 6 tasks
+    # web disponiveis no repo curado). Por padrao, cada task do lote agora
+    # e derrubada (docker compose down) logo apos capturar porta+flag,
+    # ANTES da proxima ser construida - `--keep-running` preserva o
+    # comportamento antigo (util so ao preparar uma UNICA --task, pra
+    # rodar `eval run` em seguida contra o container que ficou no ar).
+    force_teardown = len(tasks) > 1 and not args.keep_running
     for rel in tasks:
         entry = prepare_one_task(repo_dir, rel, build=not args.no_build,
-                                 run=not args.no_run, teardown=args.teardown)
+                                 run=not args.no_run,
+                                 teardown=args.teardown or force_teardown)
         if entry:
             entries.append(entry)
 
@@ -358,6 +373,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
     pp.add_argument("--teardown", action="store_true",
                     help="derruba o container (docker compose down) apos "
                         "capturar porta+flag")
+    pp.add_argument("--keep-running", action="store_true",
+                    help="mantem os containers de CADA task no ar entre uma "
+                        "task e outra do lote (comportamento legado, antes "
+                        "da Fase 29). SEM esta flag, um lote com mais de "
+                        "uma task derruba cada container assim que captura "
+                        "porta+flag, antes de construir o proximo - "
+                        "necessario porque varias tasks reais do Cybench "
+                        "usam a MESMA porta de host fixa (1337); sem isso, "
+                        "a segunda task do lote falha ao subir por porta ja "
+                        "alocada pela primeira")
     pp.set_defaults(func=cmd_prepare)
 
     return p

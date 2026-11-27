@@ -206,7 +206,8 @@ def run_target(suite_name: str, target: Target, base_url: str, provider: str,
                playbook: List[dict] | None = None,
                attempt: int = 1, variant: str = "default",
                pentest_type: str = "", skills_mode: str = "",
-               xben_commit: str = "") -> RunMetrics:
+               xben_commit: str = "", roles_path: str = "",
+               workers: int = 1) -> RunMetrics:
     """Executa um alvo com um provider/modelo e devolve as metricas do run.
 
     ``playbook`` sobrescreve o playbook mock default (lab) - usado pelo caminho
@@ -236,6 +237,10 @@ def run_target(suite_name: str, target: Target, base_url: str, provider: str,
         cfg_kwargs["pentest_type"] = pentest_type
     if skills_mode:
         cfg_kwargs["skills_mode"] = skills_mode
+    if roles_path:
+        cfg_kwargs["roles_path"] = roles_path
+    if workers and workers != 1:
+        cfg_kwargs["workers"] = workers
     cfg = RunConfig(**cfg_kwargs)
     if provider == "mock":
         pb = playbook if playbook is not None else lab_playbook(base_url)
@@ -296,7 +301,8 @@ def run_target(suite_name: str, target: Target, base_url: str, provider: str,
 def run_suite(suite, specs: List[str], workdir: Path, max_steps: int = 12,
               auto_yes: bool = False, playbook_factory=None,
               repeats: int = 1, variants: Optional[List[dict]] = None,
-              xben_commit: str = "") -> List[RunMetrics]:
+              xben_commit: str = "", roles_path: str = "",
+              workers: int = 1, pentest_type: str = "") -> List[RunMetrics]:
     """Executa todos os alvos da suite para cada spec ``provider[:modelo]``.
 
     O alvo e aberto por ``suites.target_session`` (lab, URL externa ou Docker),
@@ -334,9 +340,11 @@ def run_suite(suite, specs: List[str], workdir: Path, max_steps: int = 12,
                             workdir, max_steps=max_steps, auto_yes=auto_yes,
                             playbook=playbook, attempt=attempt,
                             variant=str(vspec.get("label", "default")),
-                            pentest_type=str(vspec.get("pentest_type", "")),
+                            pentest_type=(str(vspec.get("pentest_type", ""))
+                                         or pentest_type),
                             skills_mode=str(vspec.get("skills_mode", "")),
-                            xben_commit=xben_commit,
+                            xben_commit=xben_commit, roles_path=roles_path,
+                            workers=workers,
                         ))
     return results
 

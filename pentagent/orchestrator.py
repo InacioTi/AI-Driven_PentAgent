@@ -198,6 +198,16 @@ class RunConfig:
     # portao HITL por item nao combina com reivindicacao concorrente de
     # itens - cai de volta pro loop sequencial, com aviso no console).
     workers: int = 1
+    # Achado real da auditoria de arquitetura (2026-11-27): o roteamento
+    # hibrido por papel (pentagent.config.build_clients) ja existe desde a
+    # Fase 1, mas o Orchestrator sempre chamava build_clients() com o
+    # roles_path PADRAO (config/roles.yaml fixo no repo) - nao havia como
+    # um caller (como o harness de avaliacao) apontar para um arquivo de
+    # roteamento DIFERENTE por run, sem afetar todo run futuro que usa o
+    # config/roles.yaml do repo (inclusive engajamentos reais). Vazio
+    # (default) preserva o comportamento anterior byte-a-byte (usa
+    # config/roles.yaml do repo, se existir).
+    roles_path: str = ""
 
 
 class Orchestrator:
@@ -336,6 +346,7 @@ class Orchestrator:
                 default_provider=cfg.provider, default_model=cfg.model,
                 base_url=cfg.base_url, api_key=cfg.api_key,
                 temperature=cfg.temperature,
+                roles_path=Path(cfg.roles_path) if cfg.roles_path else None,
             )
         # self.llm mantido como apelido do supervisor (compatibilidade).
         self.llm = self.clients["supervisor"]

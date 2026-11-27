@@ -240,11 +240,20 @@ def cmd_run(args) -> int:
             print(f"[aviso] versionamento XBEN: {info['note']} "
                   f"({args.xben_commit_dir})", file=sys.stderr)
 
+    repeats = max(1, int(getattr(args, "repeats", 1) or 1))
+    if repeats > 1:
+        print(f"[info] --repeats {repeats}: cada alvo/modelo/variante roda "
+              f"{repeats}x (custo e tempo escalam ~{repeats}x; necessario "
+              f"para medir pass@k/reliable-solve-rate em vez de um unico "
+              f"resultado possivelmente ruidoso)", file=sys.stderr)
     results = harness.run_suite(
         suite, specs, out_dir, max_steps=args.max_steps, auto_yes=args.yes,
         playbook_factory=_playbook_factory(args),
-        repeats=max(1, int(getattr(args, "repeats", 1) or 1)),
-        variants=variants, xben_commit=xben_commit)
+        repeats=repeats,
+        variants=variants, xben_commit=xben_commit,
+        roles_path=getattr(args, "roles", "") or "",
+        workers=max(1, int(getattr(args, "workers", 1) or 1)),
+        pentest_type=getattr(args, "pentest_type", "") or "")
     aggs = harness.aggregate(results)
     md_path, csv_path, json_path = _write_artifacts(
         suite, results, aggs, specs, out_dir)
@@ -308,10 +317,41 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--max-steps", type=int, default=12)
     rp.add_argument("--yes", action="store_true",
                     help="auto-aprova comandos CAUTION no run de avaliacao")
-    rp.add_argument("--repeats", type=int, default=1,
-                    help="Fase 23-D: tentativas por alvo/modelo/variante "
-                         "(pass@1/pass@k/reliable-solve-rate); default 1 "
-                         "preserva o comportamento anterior")
+    rp.add_argument("--repeats", type=int, default=3,
+                    help="Fase 23-D/29: tentativas por alvo/modelo/variante "
+                         "(pass@1/pass@k/reliable-solve-rate); default 3 "
+                         "(auditoria 2026-11-27: com 1 tentativa, pass@1 == "
+                         "reliable == pass@k e nenhuma mudanca de "
+                         "arquitetura/modelo pode ser distinguida de ruido "
+                         "estatistico) - use --repeats 1 para o "
+                         "comportamento legado (mais rapido/barato)")
+    rp.add_argument("--roles", default="",
+                    help="Fase 29: caminho de um config/roles.yaml "
+                         "alternativo para roteamento hibrido por papel "
+                         "neste run especifico (Fase 1 ja suporta isso no "
+                         "Orchestrator; antes desta flag so era possivel "
+                         "via o config/roles.yaml fixo do repo, afetando "
+                         "TODO run, inclusive engajamentos reais). Vazio "
+                         "(default) usa config/roles.yaml do repo se "
+                         "existir, senao --provider/--model para tudo")
+    rp.add_argument("--workers", type=int, default=1,
+                    help="Fase 23/29: workers concorrentes por fase "
+                         "(Orchestrator ja suporta; so tem efeito real com "
+                         "--pentest-type definido, que povoa o checklist "
+                         "que o fan-out reivindica - sem isso o run cai no "
+                         "loop sequencial de sempre, sem erro, so sem "
+                         "ganho). 1 (default) preserva o comportamento "
+                         "sequencial legado")
+    rp.add_argument("--pentest-type", default="",
+                    help="Fase 10/29: tipo de pentest (web|api|mobile|ai|"
+                         "infra) a aplicar a TODO alvo deste run - carrega "
+                         "o checklist/engajamento do tipo, pre-requisito "
+                         "para --workers>1 ter efeito real. Vazio (default) "
+                         "preserva o comportamento 'baseline pelado' "
+                         "anterior (sem engajamento/checklist). Quando "
+                         "--compare-harness tambem e usado, a variante "
+                         "'harness' continua tendo prioridade sobre este "
+                         "valor (preserva o residual baseline-vs-harness)")
     rp.add_argument("--compare-harness", action="store_true",
                     help="Fase 23-D: roda cada alvo 2x por modelo - uma vez "
                          "'baseline' (RunConfig pelado, igual ao default "
