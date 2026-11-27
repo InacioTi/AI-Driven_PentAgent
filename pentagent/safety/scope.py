@@ -64,6 +64,18 @@ CLOUD_RESOURCE_TOOLS = frozenset({
     "cloud_s3_probe", "cloud_azure_blob_probe", "cloud_gcs_probe",
 })
 
+# Achado real rodando Cybench (2026-11-27, alvo LockTalk): ferramentas que
+# recebem um blob JSON de parametros extras (headers, body) depois do
+# alvo - a extracao generica de host (_extract_hosts) escaneia o comando
+# INTEIRO atras de IPv4/dominio, e um header legitimo tipo User-Agent
+# ('...Chrome/124.0.0.0...') tem formato X.X.X.X identico a um IPv4,
+# virando falso positivo "alvo fora do escopo: 124.0.0.0". Para essas
+# ferramentas, o comando e dividido no primeiro '{' literal: a parte
+# ANTES (ferramenta+metodo+URL) continua com extracao de host normal; o
+# blob JSON so e verificado por URLs explicitas (pega SSRF escondido num
+# campo), nunca por IPv4/dominio generico.
+JSON_PARAMS_SCOPE_TOOLS = frozenset({"http_request"})
+
 # Combina flags de wordlist conhecidas (dirsearch -w, gobuster -w, ffuf -w/-w,
 # feroxbuster -w) com o seu valor (entre aspas ou nao).
 _WORDLIST_ARG_RE = re.compile(
@@ -242,6 +254,22 @@ class Scope:
                     f"alvo explicitamente NAO autorizado (denylist): '{target}'")
             if not self.contains_host(target):
                 return False, f"alvo fora do escopo: '{target}'"
+            return True, ""
+        if first in JSON_PARAMS_SCOPE_TOOLS:
+            brace_idx = text.find("{")
+            head = text if brace_idx == -1 else text[:brace_idx]
+            tail = "" if brace_idx == -1 else text[brace_idx:]
+            hosts = self._extract_hosts(head)
+            for m in _URL_RE.finditer(tail):
+                host = urlparse(m.group(0)).hostname or ""
+                if host:
+                    hosts.append(host)
+            for h in hosts:
+                if self.is_denied(h):
+                    return False, (
+                        f"alvo explicitamente NAO autorizado (denylist): '{h}'")
+                if not self.contains_host(h):
+                    return False, f"alvo fora do escopo: '{h}'"
             return True, ""
         if first in LOCAL_FILE_TOOLS:
             for m in _URL_RE.finditer(text):
