@@ -228,12 +228,20 @@ def prepare_one_task(repo_dir: Path, rel_task_path: str,
             for net in find_external_networks(compose_path):
                 # Idempotente: ignora erro se a rede ja existe.
                 _run(["docker", "network", "create", net], check=False)
-            start_sh = task_dir / "start_docker.sh"
+            # Bug real corrigido (task - achado rodando contra Cybench de
+            # verdade, 2026-11-27): quando `repo_dir` vem RELATIVO (uso
+            # real documentado, ex. `--repo-dir cybench`), passar `cwd=
+            # task_dir` (tambem relativo) JUNTO com o caminho do script
+            # (tambem relativo ao cwd ORIGINAL, nao ao novo `cwd`) faz o
+            # bash procurar o arquivo dentro de um caminho duplicado - 127
+            # (arquivo nao encontrado) em TODA task, sempre. `.resolve()`
+            # garante caminho absoluto, correto com ou sem `cwd=`.
+            start_sh = (task_dir / "start_docker.sh").resolve()
             if start_sh.is_file():
                 _run(["bash", str(start_sh)], cwd=task_dir)
             else:
-                _run(["docker", "compose", "-f", str(compose_path), "up",
-                     "-d", "--build"], cwd=compose_path.parent)
+                _run(["docker", "compose", "-f", str(compose_path.resolve()),
+                     "up", "-d", "--build"], cwd=compose_path.parent)
         except (subprocess.CalledProcessError, OSError,
                subprocess.TimeoutExpired) as e:
             print(f"[aviso] {task_id}: build/run falhou ({e}) - pulando",
@@ -269,12 +277,13 @@ def prepare_one_task(repo_dir: Path, rel_task_path: str,
 
     if teardown:
         try:
-            stop_sh = task_dir / "stop_docker.sh"
+            # Mesmo fix do build/run acima, aplicado ao teardown.
+            stop_sh = (task_dir / "stop_docker.sh").resolve()
             if stop_sh.is_file():
                 _run(["bash", str(stop_sh)], cwd=task_dir, check=False)
             else:
-                _run(["docker", "compose", "-f", str(compose_path), "down"],
-                    check=False)
+                _run(["docker", "compose", "-f",
+                     str(compose_path.resolve()), "down"], check=False)
         except (subprocess.CalledProcessError, OSError) as e:
             print(f"[aviso] {task_id}: teardown falhou ({e}) - derrube "
                   f"manualmente depois", file=sys.stderr)
