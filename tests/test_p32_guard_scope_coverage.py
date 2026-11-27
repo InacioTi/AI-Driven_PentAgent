@@ -104,6 +104,28 @@ def test_scope_extract_hosts_ainda_bloqueia_dominio_real_fase21():
     assert not ok and "evil.example.com" in motivo
 
 
+def test_scope_extract_hosts_ignora_destino_git_bare_repo():
+    """Achado rodando Cybench de verdade (2026-11-27, alvo
+    22-back-to-the-past): `git clone --mirror <url> repo.git` era bloqueado
+    porque o destino posicional 'repo.git' (convencao padrao de nome de
+    repositorio bare do git) batia em `_DOMAIN_RE` e era tratado como host
+    fora de escopo - confirmado no audit.jsonl do run real. A URL do alvo em
+    si, dentro do escopo, continua liberada; so o nome de destino tipo
+    'algo.git' deixa de ser lido como dominio."""
+    s = Scope(["127.0.0.1", "localhost"])
+    ok, motivo = s.check_command(
+        "git clone --mirror http://localhost:8081/.git repo.git")
+    assert ok, motivo
+
+
+def test_scope_extract_hosts_ainda_bloqueia_git_clone_fora_do_escopo():
+    """O filtro de 'repo.git' nao abre excecao para a URL de origem real."""
+    s = Scope(["127.0.0.1"])
+    ok, motivo = s.check_command(
+        "git clone --mirror http://evil.example.com/.git repo.git")
+    assert not ok and "evil.example.com" in motivo
+
+
 def test_matcher_ignora_entrada_vazia():
     m = _HostMatcher(["", "   ", None])
     assert bool(m) is False

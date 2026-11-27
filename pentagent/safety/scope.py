@@ -86,9 +86,14 @@ _DOMAIN_RE = re.compile(
 # ao invocar ferramentas AD/Impacket legitimas via 'cmd'. Essas extensoes
 # sao de SCRIPT/BINARIO, nao de dominio real, e sao filtradas da extracao
 # generica de hosts (o alvo de rede em si, se presente no comando, ainda
-# e extraido e verificado normalmente).
+# e extraido e verificado normalmente). 'git' entrou aqui pelo mesmo
+# motivo (achado rodando Cybench de verdade, 2026-11-27): o destino
+# posicional de `git clone --mirror <url> repo.git` usa a convencao
+# padrao de nome de repositorio BARE do git ('repo.git'), que bate em
+# `_DOMAIN_RE` e era bloqueado como se fosse host fora de escopo - a URL
+# real do alvo, se presente, continua extraida e verificada normalmente.
 _SCRIPT_EXTENSIONS = frozenset({
-    "py", "sh", "ps1", "rb", "pl", "bat", "exe", "jar",
+    "py", "sh", "ps1", "rb", "pl", "bat", "exe", "jar", "git",
 })
 
 
