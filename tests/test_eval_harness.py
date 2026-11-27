@@ -57,6 +57,10 @@ def test_run_target_mock_cobertura_maxima(tmp_path):
     assert m.fp == 0
     assert m.fp_rate == 0.0
     assert m.llm_calls > 0
+    # Achado da auditoria (2026-11-27): sinal de CAPACIDADE (achado passou
+    # pela verificacao independente), separado de sucesso/conversao.
+    assert m.confirmed_findings == 4
+    assert m.has_confirmed is True
     assert (tmp_path / "runs" / m.run_id / "report.md").exists()
 
 

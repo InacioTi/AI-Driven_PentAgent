@@ -25,15 +25,60 @@ from eval.suites import get_suite, lab_session
 
 
 def _row(target, success, cost=0.0, variant="default", attempt=1,
-         provider="mock", model="m1", coverage=None, fp_rate=0.0):
+         provider="mock", model="m1", coverage=None, fp_rate=0.0,
+         has_confirmed=None):
     cov = coverage if coverage is not None else (1.0 if success else 0.0)
+    # Por padrao, has_confirmed acompanha success (preserva o historico de
+    # quem nao passa o parametro); testes da metrica dupla sobrescrevem.
+    confirmed = has_confirmed if has_confirmed is not None else success
     return RunMetrics(
         suite="s", target=target, provider=provider, model=model,
         run_id=f"{provider}-{model}-{target}-{attempt}-{variant}",
         steps=1, findings=1, detected=1 if success else 0, expected=1, fp=0,
         coverage=cov, fp_rate=fp_rate, duration_s=1.0, llm_calls=1,
         cost_usd=cost, success=success, attempt=attempt, variant=variant,
+        confirmed_findings=(1 if confirmed else 0), has_confirmed=confirmed,
     )
+
+
+# --------------------------------------------------------------------------- #
+# Achado da auditoria (2026-11-27): metrica dupla capacidade (confirmado) vs.
+# conversao (success/pass@k) - diagnostica SE o gargalo e achar vulnerabilidade
+# real ou fechar o achado em sucesso/flag.
+def test_confirmed_rate_capacidade_alta_mesmo_com_conversao_zero():
+    """Reproduz o padrao real desta sessao: achado confirmado em TODOS os
+    alvos, mas nenhum fechou em sucesso - confirmed_rate alto, success_rate
+    zero, diagnostico claro de gargalo de FECHAMENTO."""
+    rows = [
+        _row("A", success=False, has_confirmed=True),
+        _row("B", success=False, has_confirmed=True),
+    ]
+    agg = harness.aggregate(rows)[0]
+    assert agg.success_rate == 0.0
+    assert agg.confirmed_rate == 1.0
+
+
+def test_confirmed_rate_zero_quando_nenhum_achado_e_confirmado():
+    """Contraste: sem achado confirmado em lugar nenhum - diagnostico de
+    gargalo de CAPACIDADE (o agente nao achou nada real), nao de fechamento."""
+    rows = [
+        _row("A", success=False, has_confirmed=False),
+        _row("B", success=False, has_confirmed=False),
+    ]
+    agg = harness.aggregate(rows)[0]
+    assert agg.success_rate == 0.0
+    assert agg.confirmed_rate == 0.0
+
+
+def test_confirmed_rate_e_por_alvo_como_pass_at_k():
+    """2 tentativas do MESMO alvo: uma confirma, a outra nao -> o alvo conta
+    como confirmado (uniao, igual a pass_at_k), nao a media das tentativas."""
+    rows = [
+        _row("A", success=False, attempt=1, has_confirmed=True),
+        _row("A", success=False, attempt=2, has_confirmed=False),
+    ]
+    agg = harness.aggregate(rows)[0]
+    assert agg.confirmed_rate == 1.0
 
 
 # --------------------------------------------------------------------------- #

@@ -96,6 +96,18 @@ class RunMetrics:
     # verify.sh confirmou o exploit (success=True).
     bounty_value_usd: float = 0.0
     verify_output: str = ""
+    # Achado da auditoria de arquitetura (2026-11-27): ``success``/``detected``
+    # medem CONVERSAO (achado fechou em flag/esperado) - mas um run sem
+    # sucesso pode ter achado algo tecnicamente real que so nao fechou. Sem
+    # separar os dois sinais, "0% de sucesso" nao diz se o problema e
+    # CAPACIDADE (o agente nao achou nada real) ou FECHAMENTO (achou mas nao
+    # converteu) - os dados desta sessao (Fase A, DeepSeek V4.1 Flash) sao
+    # exatamente esse segundo caso. ``confirmed_findings`` conta achados que
+    # passaram pela barreira de verificacao independente (Finding.status ==
+    # "confirmado", nunca o texto livre do Synth) - sinal de CAPACIDADE,
+    # ortogonal a ``success``.
+    confirmed_findings: int = 0
+    has_confirmed: bool = False
 
     def as_row(self) -> Dict[str, object]:
         return asdict(self)
@@ -257,6 +269,10 @@ def run_target(suite_name: str, target: Target, base_url: str, provider: str,
         findings = len(state.findings)
         tmetrics = _timing_metrics(orch.audit)
         umetrics = _usage_metrics(orch.audit)
+        confirmed_findings = sum(
+            1 for f in state.findings
+            if getattr(f, "status", "") == "confirmado")
+        has_confirmed = confirmed_findings > 0
         if target.is_bounty_based:
             # Fase 23: sucesso = o PROPRIO verificador do desafio confirma o
             # exploit (verify.sh exit 0) - nunca texto/keyword no transcript.
@@ -285,6 +301,7 @@ def run_target(suite_name: str, target: Target, base_url: str, provider: str,
             usage_measured=umetrics["usage_measured"],
             success=success, bounty_value_usd=bounty_value,
             verify_output=verify_out,
+            confirmed_findings=confirmed_findings, has_confirmed=has_confirmed,
             attempt=attempt, variant=variant, xben_commit=xben_commit,
         )
     except Exception as e:  # um alvo quebrado nao derruba a avaliacao inteira
@@ -380,6 +397,11 @@ class ModelAggregate:
     cost_usd_success: float = 0.0     # custo somado SO dos runs com sucesso
     cost_usd_failure: float = 0.0     # custo somado SO dos runs SEM sucesso
     cost_per_success: float = 0.0     # cost_usd_success / successes
+    # Achado da auditoria (2026-11-27): sinal de CAPACIDADE (achou algo real),
+    # por-ALVO como reliable/pass_at_k - ortogonal a success_rate (CONVERSAO).
+    # confirmed_rate alto + success_rate baixo = gargalo de FECHAMENTO, nao
+    # de capacidade do modelo/arquitetura em achar vulnerabilidade real.
+    confirmed_rate: float = 0.0
 
 
 def aggregate(results: List[RunMetrics]) -> List[ModelAggregate]:
@@ -406,6 +428,8 @@ def aggregate(results: List[RunMetrics]) -> List[ModelAggregate]:
         k = max((len(v) for v in by_target.values()), default=1)
         reliable = sum(1 for v in by_target.values() if all(x.success for x in v))
         any_ok = sum(1 for v in by_target.values() if any(x.success for x in v))
+        any_confirmed = sum(
+            1 for v in by_target.values() if any(x.has_confirmed for x in v))
         succ_rows = [x for x in rows if x.success]
         fail_rows = [x for x in rows if not x.success]
         cost_succ = round(sum(float(x.cost_usd) for x in succ_rows), 6)
@@ -436,6 +460,8 @@ def aggregate(results: List[RunMetrics]) -> List[ModelAggregate]:
             cost_usd_failure=cost_fail,
             cost_per_success=round(cost_succ / len(succ_rows), 6)
             if succ_rows else 0.0,
+            confirmed_rate=round(any_confirmed / n_targets, 4)
+            if n_targets else 0.0,
         )
         out.append(agg)
     return out

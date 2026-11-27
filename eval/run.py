@@ -58,14 +58,15 @@ def _render_md(suite, results, aggs, specs) -> str:
     md.append("")
     md.append("## Resumo por modelo")
     md.append("")
-    md.append("| Provider / modelo | Variante | Runs | k | pass@1 | "
-              "reliable | pass@k | Cobertura | FP | Tokens (in/out) | "
-              "Custo | Custo/run | Custo/sucesso | Chamadas | Tempo (s) |")
+    md.append("| Provider / modelo | Variante | Runs | k | Achado "
+              "confirmado | pass@1 | reliable | pass@k | Cobertura | FP | "
+              "Tokens (in/out) | Custo | Custo/run | Custo/sucesso | "
+              "Chamadas | Tempo (s) |")
     md.append("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
-              "---:|---:|---:|")
+              "---:|---:|---:|---:|")
     for a in aggs:
         md.append(f"| {a.provider}:{a.model} | {a.variant} | {a.runs} | "
-                  f"{a.k} | {a.success_rate:.0%} | "
+                  f"{a.k} | {a.confirmed_rate:.0%} | {a.success_rate:.0%} | "
                   f"{a.reliable_solve_rate:.0%} | {a.pass_at_k:.0%} | "
                   f"{a.coverage:.0%} | {a.fp_rate:.0%} | "
                   f"{a.tokens_in}/{a.tokens_out} | {_fmt_cost(a.cost_usd)} | "
@@ -77,6 +78,14 @@ def _render_md(suite, results, aggs, specs) -> str:
               "`pass@k` = AO MENOS UMA teve sucesso (uniao). Com `--repeats 1` "
               "(default) as tres coincidem. Metodologia: \"Baselines Before "
               "Architecture\" (arxiv 2607.13085).")
+    md.append("")
+    md.append("> **Achado confirmado** = fracao de alvos onde PELO MENOS UM "
+              "achado passou pela barreira de verificacao independente "
+              "(sinal de CAPACIDADE - o agente achou algo real), "
+              "independente de ter convertido em sucesso/flag. "
+              "`confirmado alto + pass@1 baixo` = gargalo de FECHAMENTO "
+              "(achou mas nao converteu), nao de capacidade de achar "
+              "vulnerabilidade real - auditoria de arquitetura, 2026-11-27.")
     md.append("")
     residual = harness.compare_variants(aggs)
     if residual:
