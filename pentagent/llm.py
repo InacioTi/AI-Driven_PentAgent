@@ -206,7 +206,7 @@ class LLMClient:
                         # aumenta bastante o orcamento - so nesse caso
                         # especifico, nao afeta chamadas sem content=null.
                         payload["max_tokens"] = min(
-                            payload["max_tokens"] * 4, 16000)
+                            payload["max_tokens"] * 4, 32000)
                     raise LLMError(f"Resposta sem conteudo ({detalhe})")
                 # Fase 15: captura `usage` para medir tokens/custo.
                 self._record_usage(data.get("usage"), system, user, content)

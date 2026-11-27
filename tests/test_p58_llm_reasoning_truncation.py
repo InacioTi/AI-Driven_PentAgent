@@ -95,9 +95,9 @@ def test_content_null_escalacao_tem_teto(monkeypatch):
     monkeypatch.setattr(httpx, "post", fake_post)
     client = _client()
     with pytest.raises(LLMError):
-        client.chat("sistema", "usuario", max_tokens=5000)
-    # 3 tentativas (max_retries=2): 5000 -> 16000 (teto, nao 20000) -> 16000
-    assert [c["max_tokens"] for c in calls] == [5000, 16000, 16000]
+        client.chat("sistema", "usuario", max_tokens=9000)
+    # 3 tentativas (max_retries=2): 9000 -> 32000 (teto, nao 36000) -> 32000
+    assert [c["max_tokens"] for c in calls] == [9000, 32000, 32000]
 
 
 def test_content_null_finish_reason_nao_length_nao_escala_tokens(monkeypatch):
