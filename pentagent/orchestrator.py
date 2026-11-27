@@ -114,6 +114,18 @@ class RunConfig:
     # um passo de ser confirmado/descartado por evidencia - nunca para
     # exploracao nova, e sempre limitada a este numero de passos extra.
     max_steps_verify_extension: int = 3
+    # Achado da auditoria de arquitetura (2026-11-27): o padrao observado em
+    # benchmark real e o agente ACHAR e CONFIRMAR uma vulnerabilidade (passa
+    # pela barreira de verificacao da Fase 29) mas nunca FECHAR (nunca
+    # converter a confirmacao em impacto mais profundo - ex.: extrair a flag
+    # de um CTF, ou demonstrar o alcance real num pentest). A extensao de
+    # verificacao (acima) so cobre achado AINDA NAO verificado; esta cobre o
+    # caso seguinte - achado JA confirmado, mas o Supervisor ainda nao
+    # declarou o run concluido - para nao desistir de um achado confirmado
+    # um passo antes de conseguir aprofunda-lo. Pool DETERMINISTICO e
+    # SEPARADO do de verificacao (nunca soma com ele, nunca e decidido pelo
+    # Supervisor/LLM) - mesmo principio da Fase 26: nunca cresce sem teto.
+    max_steps_exploit_extension: int = 3
     run_id: str = ""
     runs_dir: Path = field(default_factory=lambda: Path("runs"))
     auto_yes: bool = False             # aprova caution automaticamente
@@ -360,6 +372,7 @@ class Orchestrator:
         self._noop_streak = 0  # decisoes seguidas do supervisor sem progresso
         self._failure_streak = {}  # Fase 24/25: streak de falha por (fase,objetivo)
         self._verify_extension_used = 0  # Fase 26: extensao de orcamento concedida
+        self._exploit_extension_used = 0  # Fase 29: extensao pos-confirmacao
         # Fase 14 / P2.2: quantas sinteses tiveram parsing degradado no run.
         self._synth_degraded = 0
         # Fase 14 / P2.4: quantos itens do Synth precisaram de aperto de schema
@@ -682,12 +695,22 @@ class Orchestrator:
         unverified = any(
             f.status != "confirmado" and f.id not in self._verified_ids
             for f in self.state.findings)
-        if not unverified:
-            return True
-        if self._verify_extension_used >= self.cfg.max_steps_verify_extension:
-            return True
-        self._verify_extension_used += 1
-        return False
+        if unverified:
+            if self._verify_extension_used >= self.cfg.max_steps_verify_extension:
+                return True
+            self._verify_extension_used += 1
+            return False
+        # Achado da auditoria (2026-11-27): nao ha mais nada pendente de
+        # VERIFICAR, mas pode haver achado JA confirmado que o run ainda nao
+        # tentou aprofundar (Supervisor nao chamou 'done'). Mesma logica da
+        # extensao de verificacao, pool proprio e tambem bounded.
+        confirmed_pending = any(
+            f.status == "confirmado" for f in self.state.findings)
+        if confirmed_pending and not self.state.done:
+            if self._exploit_extension_used < self.cfg.max_steps_exploit_extension:
+                self._exploit_extension_used += 1
+                return False
+        return True
 
     # ------------------------------------------------------------------ #
     def run(self) -> RunState:
@@ -774,12 +797,17 @@ class Orchestrator:
             self.audit.lifecycle("interrompido pelo operador")
 
         if not self.state.done and not self.state.stop_reason:
-            extra = (
+            extra_verify = (
                 f" (+{self._verify_extension_used} passo(s) extra "
                 "concedido(s) para tentar terminar verificacao pendente)"
                 if self._verify_extension_used else "")
+            extra_exploit = (
+                f" (+{self._exploit_extension_used} passo(s) extra "
+                "concedido(s) para tentar aprofundar achado ja confirmado)"
+                if self._exploit_extension_used else "")
             self.state.stop_reason = (
-                f"limite de passos ({self.cfg.max_steps}) atingido{extra}")
+                f"limite de passos ({self.cfg.max_steps}) atingido"
+                f"{extra_verify}{extra_exploit}")
 
         # sintese de achados ao final (se ainda nao houve update_findings tardio)
         self._synthesize(force=False)
