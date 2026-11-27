@@ -184,9 +184,30 @@ class LLMClient:
                 if r.status_code != 200:
                     raise LLMError(f"HTTP {r.status_code}: {r.text[:500]}")
                 data = r.json()
-                content = data["choices"][0]["message"]["content"]
+                choice = data["choices"][0]
+                msg = choice["message"]
+                content = msg["content"]
                 if content is None:
-                    raise LLMError("Resposta sem conteudo (content=null)")
+                    # Achado real rodando Cybench (2026-11-27, OpenRouter +
+                    # DeepSeek V4.1 Flash): modelos de raciocinio podem
+                    # devolver o raciocinio num campo separado
+                    # (`reasoning`/`reasoning_content`) e nunca chegar a
+                    # emitir `content` se o orcamento de `max_tokens`
+                    # acabar antes (finish_reason='length'). Diagnostico
+                    # explicito em vez de "sem conteudo" generico.
+                    finish_reason = choice.get("finish_reason", "desconhecido")
+                    tinha_raciocinio = bool(
+                        msg.get("reasoning") or msg.get("reasoning_content"))
+                    detalhe = (
+                        f"content=null, finish_reason={finish_reason}, "
+                        f"tinha_raciocinio_oculto={tinha_raciocinio}")
+                    if finish_reason == "length" and attempt < self.max_retries:
+                        # Da proxima tentativa (mesmo loop de retry abaixo),
+                        # aumenta bastante o orcamento - so nesse caso
+                        # especifico, nao afeta chamadas sem content=null.
+                        payload["max_tokens"] = min(
+                            payload["max_tokens"] * 4, 16000)
+                    raise LLMError(f"Resposta sem conteudo ({detalhe})")
                 # Fase 15: captura `usage` para medir tokens/custo.
                 self._record_usage(data.get("usage"), system, user, content)
                 return content
