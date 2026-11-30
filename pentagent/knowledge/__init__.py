@@ -278,6 +278,55 @@ class TargetGraph:
         return "\n".join(lines)
 
     # ------------------------------------------------------------------ #
+    def coverage_report(self) -> Dict[str, object]:
+        """Medida de QUALIDADE do reconhecimento, nao so quantidade (achado
+        da auditoria de arquitetura, 2026-11-27: "precisamos identificar
+        formas de medir a qualidade do reconhecimento, nao apenas sua
+        quantidade"). Contar achados/endpoints nao diz se o recon foi RASO
+        (achou um caminho protegido e nunca voltou nele) ou PROFUNDO (todo
+        lead interessante foi acompanhado ate uma decisao). Deterministico,
+        derivado inteiramente do que ja esta no grafo - nunca inventa dado,
+        nunca chama LLM, nunca conta "mais passos" como progresso por si so.
+
+        O sinal mais acionavel aqui e ``protected_endpoints_unexplored``:
+        endpoints que RETORNARAM 401/403 (um lead genuinamente interessante -
+        algo existe e esta protegido) mas que nenhum achado do grafo
+        referencia ainda. Um numero alto e um indicio concreto e objetivo de
+        recon raso, independente de quantos achados o run produziu no total.
+        """
+        endpoints = list(self.endpoints.values())
+        probed = [e for e in endpoints if e.get("status") is not None]
+        unprobed = [e for e in endpoints if e.get("status") is None]
+        protected = [e for e in probed
+                    if int(e.get("status") or 0) in (401, 403)]
+        # Casamento por CONTENCAO de texto (nao igualdade exata): o campo
+        # ``target`` de um achado e texto livre do Synth, nao garantidamente
+        # identico a URL canonica do endpoint no grafo.
+        vuln_targets = [str(v.get("target") or "") for v in self.vulns]
+
+        def _acompanhado(url: str) -> bool:
+            return any(url in t or (t and t in url) for t in vuln_targets if t)
+
+        protected_followed_up = [e for e in protected
+                                 if _acompanhado(e["url"])]
+        protected_unexplored = [e for e in protected
+                                if not _acompanhado(e["url"])]
+        methods = sorted({e.get("method") for e in endpoints if e.get("method")})
+        total_ports = sum(len(a.get("ports") or []) for a in self.assets.values())
+        return {
+            "assets": len(self.assets),
+            "endpoints": len(endpoints),
+            "endpoints_probed": len(probed),
+            "endpoints_unprobed": len(unprobed),
+            "protected_endpoints": len(protected),
+            "protected_endpoints_followed_up": len(protected_followed_up),
+            "protected_endpoints_unexplored": len(protected_unexplored),
+            "distinct_http_methods": methods,
+            "ports_per_asset": (round(total_ports / len(self.assets), 2)
+                               if self.assets else 0.0),
+        }
+
+    # ------------------------------------------------------------------ #
     def to_dict(self) -> dict:
         return {
             "assets": self.assets,

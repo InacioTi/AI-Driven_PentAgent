@@ -400,6 +400,34 @@ def generate_report(state: RunState, run_dir: Path,
         md.append(_chain)
 
     # ------------------------------------------------------------------ #
+    # Achado da auditoria de arquitetura (2026-11-27): medir a QUALIDADE do
+    # reconhecimento, nao so a quantidade de achados - o sinal mais acionavel
+    # e endpoints protegidos (401/403, um lead genuinamente interessante)
+    # que nenhum achado do grafo ainda acompanha.
+    cov = state.graph.coverage_report()
+    md.append("## Cobertura de Reconhecimento")
+    md.append("")
+    md.append(f"- Ativos mapeados: **{cov['assets']}** "
+             f"({cov['ports_per_asset']} porta(s)/servico(s) em media por ativo)")
+    md.append(f"- Endpoints descobertos: **{cov['endpoints']}** "
+             f"({cov['endpoints_probed']} com resposta HTTP registrada, "
+             f"{cov['endpoints_unprobed']} ainda sem probe)")
+    if cov["distinct_http_methods"]:
+        md.append("- Metodos HTTP exercitados: "
+                 + ", ".join(cov["distinct_http_methods"]))
+    md.append(f"- Endpoints protegidos (401/403): **{cov['protected_endpoints']}** "
+             f"- {cov['protected_endpoints_followed_up']} com achado "
+             f"associado, **{cov['protected_endpoints_unexplored']} sem "
+             f"nenhum acompanhamento registrado**")
+    if cov["protected_endpoints_unexplored"]:
+        md.append("")
+        md.append("_Endpoint protegido sem achado associado e um lead "
+                 "concreto ainda nao fechado - nao necessariamente um "
+                 "problema, mas vale revisao manual antes de considerar o "
+                 "reconhecimento completo._")
+    md.append("")
+
+    # ------------------------------------------------------------------ #
     # Fase 11: engenharia de deteccao (MITRE -> Sigma/SPL/KQL).
     from pentagent.reporting import detections  # import tardio (evita ciclo)
     md.append(detections.markdown_section(findings))

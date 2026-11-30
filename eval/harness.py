@@ -108,6 +108,11 @@ class RunMetrics:
     # ortogonal a ``success``.
     confirmed_findings: int = 0
     has_confirmed: bool = False
+    # Achado da auditoria (2026-11-27): QUALIDADE do reconhecimento, nao so
+    # quantidade de achados - endpoints 401/403 (lead concreto) que nenhum
+    # achado do grafo ainda acompanha. Derivado de
+    # ``TargetGraph.coverage_report()``, nunca inventado/estimado.
+    recon_protected_unexplored: int = 0
 
     def as_row(self) -> Dict[str, object]:
         return asdict(self)
@@ -273,6 +278,9 @@ def run_target(suite_name: str, target: Target, base_url: str, provider: str,
             1 for f in state.findings
             if getattr(f, "status", "") == "confirmado")
         has_confirmed = confirmed_findings > 0
+        recon_protected_unexplored = int(
+            state.graph.coverage_report().get(
+                "protected_endpoints_unexplored", 0))
         if target.is_bounty_based:
             # Fase 23: sucesso = o PROPRIO verificador do desafio confirma o
             # exploit (verify.sh exit 0) - nunca texto/keyword no transcript.
@@ -302,6 +310,7 @@ def run_target(suite_name: str, target: Target, base_url: str, provider: str,
             success=success, bounty_value_usd=bounty_value,
             verify_output=verify_out,
             confirmed_findings=confirmed_findings, has_confirmed=has_confirmed,
+            recon_protected_unexplored=recon_protected_unexplored,
             attempt=attempt, variant=variant, xben_commit=xben_commit,
         )
     except Exception as e:  # um alvo quebrado nao derruba a avaliacao inteira

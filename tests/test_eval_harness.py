@@ -61,6 +61,11 @@ def test_run_target_mock_cobertura_maxima(tmp_path):
     # pela verificacao independente), separado de sucesso/conversao.
     assert m.confirmed_findings == 4
     assert m.has_confirmed is True
+    # Achado da auditoria (2026-11-27): metrica de qualidade do recon
+    # (TargetGraph.coverage_report()). Contra o lab mock, todo achado
+    # confirmado tem endpoint protegido correspondente acompanhado, entao
+    # nao deve sobrar nenhum "lead" sem fechamento.
+    assert m.recon_protected_unexplored == 0
     assert (tmp_path / "runs" / m.run_id / "report.md").exists()
 
 
