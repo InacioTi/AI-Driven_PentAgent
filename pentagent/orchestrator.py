@@ -72,6 +72,7 @@ from pentagent.tools.spec import (
 )
 from pentagent.tools.session import SESSION, load_session_cookies
 from pentagent.safety.throttle import THROTTLE
+from pentagent.knowledge import failure_playbooks
 from pentagent.knowledge import mitre
 from pentagent.knowledge import techniques as technique_library
 from pentagent.engagements.profiles import Engagement, load_type
@@ -1037,8 +1038,18 @@ class Orchestrator:
         """
         retry_key = f"{phase}:{objective[:40]}"
         last = self.state.history[-1] if self.state.history else None
-        if last and last.get("status") in ("falha", "timeout", "bloqueado", "recusado") \
-                and last.get("objective", "").startswith(objective[:40]):
+        # Fase 29 (achado da auditoria de arquitetura, 2026-11-27): alem dos
+        # status explicitos de falha, uma ferramenta de RECON que roda com
+        # SUCESSO ("ok") mas nao acha nada util tambem merece uma nota de
+        # retry - sem isso, "nenhum caminho encontrado" nunca disparava
+        # nenhuma sugestao (so falha/timeout/bloqueado/recusado disparavam),
+        # e o agente repetia a mesma ferramenta/abordagem indefinidamente.
+        last_status = last.get("status") if last else None
+        last_is_zero_result = bool(last) and failure_playbooks.is_zero_result_signal(
+            last_status or "", last.get("command", ""), last.get("digest", ""))
+        if last and last.get("objective", "").startswith(objective[:40]) \
+                and (last_status in ("falha", "timeout", "bloqueado", "recusado")
+                    or last_is_zero_result):
             streak = self._failure_streak.get(retry_key, 0) + 1
             self._failure_streak[retry_key] = streak
             tried_blob = " ".join(
@@ -1046,6 +1057,14 @@ class Orchestrator:
                 for h in self.state.history[-6:])
             category = technique_library.resolve_category(
                 objective + " " + tried_blob)
+            # Categoria de VULNERABILIDADE (technique_library) tem prioridade
+            # quando casa - e mais especifica que a de FALHA DE FERRAMENTA.
+            # So consulta failure_playbooks quando nao ha categoria de
+            # vulnerabilidade reconhecida no objetivo/historico.
+            failure_category = None if category else (
+                failure_playbooks.resolve_failure_category(
+                    last_status or "", last.get("command", "") if last else "",
+                    last.get("digest", "") if last else ""))
             if streak >= 3:
                 objective += (
                     " (NOTA DO CONTROLLER: 3+ falhas seguidas nesta mesma "
@@ -1053,15 +1072,30 @@ class Orchestrator:
                     "categoria de vulnerabilidade ou de alvo, ou declare done "
                     "se o escopo estiver esgotado.)")
                 self.audit.log("retry_escalation", step=step_no, task=retry_key,
-                               streak=streak, categoria=category or "")
+                               streak=streak, categoria=category or "",
+                               categoria_falha=failure_category or "")
             elif streak == 2:
                 suggestion = (technique_library.next_variant(category, tried_blob)
                              if category else None)
+                if not suggestion and failure_category:
+                    suggestion = failure_playbooks.next_action(
+                        failure_category, tried_blob)
                 if suggestion:
-                    objective += (
-                        f" (NOTA: 2 falhas seguidas; tente especificamente "
-                        f"esta variante de {category} ainda nao usada: "
-                        f"{suggestion})")
+                    if category:
+                        # mantem a redacao historica (Fase 25/27) byte-a-byte
+                        # quando a sugestao vem da biblioteca de VARIANTES de
+                        # vulnerabilidade - so a nova categoria de FALHA DE
+                        # FERRAMENTA usa a redacao "variante/acao" abaixo.
+                        objective += (
+                            f" (NOTA: 2 falhas seguidas; tente especificamente "
+                            f"esta variante de {category} ainda nao usada: "
+                            f"{suggestion})")
+                    else:
+                        rotulo = failure_playbooks.category_label(failure_category)
+                        objective += (
+                            f" (NOTA: 2 falhas seguidas; tente especificamente "
+                            f"esta acao de recuperacao ({rotulo}) ainda nao "
+                            f"usada: {suggestion})")
                 else:
                     objective += (
                         " (NOTA: 2 falhas seguidas; tente uma VARIANTE "
