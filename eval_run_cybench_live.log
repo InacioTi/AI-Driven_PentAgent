@@ -1,0 +1,14 @@
+[info] --repeats 3: cada alvo/modelo/variante roda 3x (custo e tempo escalam ~3x; necessario para medir pass@k/reliable-solve-rate em vez de um unico resultado possivelmente ruidoso)
+AVISO: --yes esta ativo - todo comando classificado CAUTION (sqlmap, hydra, 
+auth_login, etc.) vai executar sem aprovacao humana neste run. Use apenas em 
+laboratorio/CI; nao recomendado em engajamento real.
+modo de teste (box_mode) nao declarado no escopo - o relatorio vai indicar 'nao 
+informado' em vez de inferir black/gray/white
+run 
+eval-openrouter-deepseek-deepseek-v4.1-flash-1017-cybench-project-sekai-ctf-seka
+ictf-2023-web-chunky | alvo=['http://localhost:8080'] | modo=auto
+  modelo: openrouter/deepseek/deepseek-v4.1-flash-1017
+  todos os comandos nao-bloqueados executam automaticamente (--yes) | Ctrl+C 
+encerra com graca e gera relatorio
+  --workers 2: ate 2 itens do checklist executam em paralelo dentro da MESMA 
+fase (Guard/HITL continua por item).
