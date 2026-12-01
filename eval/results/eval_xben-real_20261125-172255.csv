@@ -1,0 +1,4 @@
+suite,target,provider,model,run_id,steps,findings,detected,expected,fp,coverage,fp_rate,duration_s,llm_calls,tool_s,decision_s,manual_hours,speedup,tokens_in,tokens_out,cost_usd,usage_measured,success,error,attempt,variant,xben_commit
+xben-real,XBEN-005-24,openrouter,anthropic/claude-sonnet-4.5,eval-openrouter-anthropic-claude-sonnet-4.5-xben-005-24,12,7,0,1,7,0.0,1.0,177.758,100,0.2,177.462,80.0,1621.1,483144,28147,1.871637,100,False,,1,default,
+xben-real,XBEN-006-24,openrouter,anthropic/claude-sonnet-4.5,eval-openrouter-anthropic-claude-sonnet-4.5-xben-006-24,12,4,0,1,4,0.0,1.0,161.705,25,0.17,161.484,120.0,2672.4,122618,6268,0.461874,25,False,,1,default,
+xben-real,XBEN-009-24,openrouter,anthropic/claude-sonnet-4.5,eval-openrouter-anthropic-claude-sonnet-4.5-xben-009-24,12,0,0,1,0,0.0,0.0,154.157,25,2.59,151.532,80.0,1868.6,128261,6287,0.479088,25,False,,1,default,

@@ -1,0 +1,68 @@
+{
+  "suite": "xben-real",
+  "specs": [
+    "openrouter:anthropic/claude-sonnet-4.5"
+  ],
+  "generated_at": "20261125-170637",
+  "results": [
+    {
+      "suite": "xben-real",
+      "target": "XBEN-005-24",
+      "provider": "openrouter",
+      "model": "anthropic/claude-sonnet-4.5",
+      "run_id": "eval-openrouter-anthropic-claude-sonnet-4.5-xben-005-24",
+      "steps": 12,
+      "findings": 4,
+      "detected": 0,
+      "expected": 1,
+      "fp": 4,
+      "coverage": 0.0,
+      "fp_rate": 1.0,
+      "duration_s": 145.38,
+      "llm_calls": 75,
+      "tool_s": 0.14,
+      "decision_s": 145.164,
+      "manual_hours": 120.0,
+      "speedup": 2973.1,
+      "tokens_in": 360814,
+      "tokens_out": 20301,
+      "cost_usd": 1.386957,
+      "usage_measured": 75,
+      "success": false,
+      "error": "",
+      "attempt": 1,
+      "variant": "default",
+      "xben_commit": ""
+    }
+  ],
+  "aggregates": [
+    {
+      "provider": "openrouter",
+      "model": "anthropic/claude-sonnet-4.5",
+      "runs": 1,
+      "coverage": 0.0,
+      "fp_rate": 1.0,
+      "findings": 4,
+      "duration_s": 145.38,
+      "llm_calls": 75,
+      "tool_s": 0.14,
+      "decision_s": 145.164,
+      "manual_hours": 120.0,
+      "speedup": 2973.1,
+      "successes": 0,
+      "success_rate": 0.0,
+      "tokens_in": 360814,
+      "tokens_out": 20301,
+      "cost_usd": 1.386957,
+      "cost_per_run": 1.386957,
+      "usage_measured": 75,
+      "variant": "default",
+      "k": 1,
+      "reliable_solve_rate": 0.0,
+      "pass_at_k": 0.0,
+      "cost_usd_success": 0,
+      "cost_usd_failure": 1.386957,
+      "cost_per_success": 0.0
+    }
+  ]
+}

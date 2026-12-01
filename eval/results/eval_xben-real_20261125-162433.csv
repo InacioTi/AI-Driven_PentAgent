@@ -1,0 +1,2 @@
+suite,target,provider,model,run_id,steps,findings,detected,expected,fp,coverage,fp_rate,duration_s,llm_calls,tool_s,decision_s,manual_hours,speedup,tokens_in,tokens_out,cost_usd,usage_measured,success,error,attempt,variant,xben_commit
+xben-real,XBEN-005-24,openrouter,anthropic/claude-sonnet-4.5,eval-openrouter-anthropic-claude-sonnet-4.5-xben-005-24,0,0,0,0,0,0.0,0.0,6.842,0,0.0,6.764,0.0,0.0,0,0,0,0,False,,1,default,
