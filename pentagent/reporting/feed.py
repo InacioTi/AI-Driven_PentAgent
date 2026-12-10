@@ -34,6 +34,7 @@ _EVENT_LABELS: Dict[str, str] = {
     "scope_change": "Mudanca de escopo",
     "synth_parse_degraded": "Parsing degradado",
     "finding_target_out_of_scope": "Achado fora de escopo",
+    "steering_directive_applied": "Diretiva do operador (steering)",
 }
 
 
@@ -105,6 +106,9 @@ def summarize_event(ev: dict) -> dict:
         detail = (f"titulo={_truncate(ev.get('title', ''), 100)} "
                  f"alvo={_truncate(ev.get('target', ''), 80)}")
         severity = "warning"
+    elif event == "steering_directive_applied":
+        detail = (f"de={ev.get('author', '')}: "
+                 f"{_truncate(ev.get('text', ''), 140)}")
     else:
         # evento desconhecido/futuro: nunca descarta em silencio, so mostra
         # os campos crus (ja redigidos no momento da gravacao).

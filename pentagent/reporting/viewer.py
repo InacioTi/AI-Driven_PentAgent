@@ -313,6 +313,10 @@ def run_summary(run_id: str, runs_dir=None) -> Optional[dict]:
         # abaixo cobre o campo "what" (titulo do item/fase), que pode conter
         # texto arbitrario do checklist.
         "hitl_pending": _hitl.read_pending(run_path),
+        # Fase 66: historico de diretivas de steering ja mandadas (sem
+        # consumir/avancar nenhum offset - read_all e so leitura, igual ao
+        # hitl_pending acima). Vazio em runs que nunca usaram --steering-ui.
+        "steering_directives": _steer.read_all(run_path),
         "findings": {
             "total": len(findings),
             "by_severity": by_sev,
@@ -1145,6 +1149,42 @@ def render_run(summary: dict) -> str:
             "<code>--hitl-ui</code> - caso contrario a submissao devolve "
             "403 (nunca aprova silenciosamente).</p>")
         parts.append("</div>")
+
+    # steering ao vivo (Fase 66) ---------------------------------------- #
+    directives = summary.get("steering_directives") or []
+    page_nav.append(("#steering", "Steering"))
+    parts.append("<div class='card' id='steering'>")
+    parts.append("<h2>Diretivas ao operador (steering ao vivo)</h2>")
+    if not is_done:
+        parts.append(
+            f"<form method='POST' action='/api/run/{_esc(rid)}/steer'>"
+            "<input type='text' name='text' placeholder="
+            "'ex.: foca no endpoint /admin, ja confirmei SQLi em /login' "
+            "style='width:70%'> "
+            "<button class='btn' type='submit'>Mandar diretiva</button>"
+            "</form>")
+    parts.append(
+        "<p class='muted'>Vira contexto de PRIORIDADE para o Supervisor na "
+        "proxima escolha de tarefa - nunca aprova nem executa nada sozinha; "
+        "o Guard/Scope/HITL continua sendo a unica autoridade sobre o que "
+        "de fato roda. So tem efeito se o run foi iniciado com "
+        "<code>--steering-ui</code> E este viewer tambem subiu com "
+        "<code>--steering-ui</code> - caso contrario a submissao devolve "
+        "403.</p>"
+        "<p class='muted'>Nao digite credenciais reais aqui: a redacao "
+        "automatica cobre padroes estruturados (<code>--password</code>, "
+        "<code>chave=valor</code>, headers) mas NAO prosa livre.</p>")
+    if directives:
+        rows = "".join(
+            f"<tr><td>{_esc(d.get('author',''))}</td>"
+            f"<td>{_esc(d.get('text',''))}</td></tr>"
+            for d in directives)
+        parts.append("<table><tr><th>De</th><th>Diretiva</th></tr>"
+                     + rows + "</table>")
+    else:
+        parts.append("<p class='muted'>nenhuma diretiva mandada ainda "
+                     "neste run.</p>")
+    parts.append("</div>")
 
     # fases ---------------------------------------------------------------- #
     page_nav.append(("#fases", "Fases"))
