@@ -1431,6 +1431,24 @@ def render_run(summary: dict) -> str:
     parts.append(f"<p class='muted'>{_esc(c.get('basis',''))}</p>")
     parts.append("</div>")
 
+    # diff de superficie entre execucoes (Fase 71) ----------------------- #
+    page_nav.append(("#diff", "Comparar execucoes"))
+    parts.append("<div class='card' id='diff'>")
+    parts.append("<h2>Comparar com outra execucao</h2>")
+    parts.append(
+        f"<form method='GET' action='/run/{_esc(rid)}/diff'>"
+        "<input type='text' name='other' placeholder="
+        "'run_id da outra execucao (mesmo alvo)' style='width:60%'> "
+        "<button class='btn' type='submit'>Ver diff</button>"
+        "</form>"
+        "<p class='muted'>Mostra o que mudou entre esta execucao e outra "
+        "qualquer ja existente - novos ativos/endpoints/vulns, o que "
+        "sumiu e o que mudou de status (ex.: endpoint que era 403 e virou "
+        "200). Funciona com quaisquer dois runs em disco, nao precisa de "
+        "snapshot salvo antes (ver `pentagent snapshot` pra persistir "
+        "fora da runs-dir).</p>")
+    parts.append("</div>")
+
     page_nav.append((f"/run/{rid}/graph", "Grafo de ativos"))
     page_nav.append((f"/run/{rid}/killchain", "Grafo da kill-chain"))
     page_nav.append((f"/run/{rid}/feed", "Feed de raciocinio"))
@@ -1594,6 +1612,95 @@ def render_inbox(runs_dir=None, *, status: str = "", severity: str = "",
                    "esse filtro</td></tr>")
         + "</table>")
     return _page("Inbox de achados", body)
+
+
+def diff_view(run_id: str, other_run_id: str, runs_dir=None) -> Optional[dict]:
+    """Diff de superficie entre DUAS execucoes (Fase 71 - peca visual do
+    modo continuo/CTEM, construida sobre pentagent.knowledge.snapshot
+    (Fase 70)). Usa os grafos AO VIVO dos dois runs (state.json), sem
+    exigir snapshot persistido antes - qualquer duas execucoes que ja
+    existam em runs-dir podem ser comparadas direto pelo viewer. None se
+    QUALQUER um dos dois ids nao resolver (C3: nunca monta caminho com um
+    id que nao esteja na listagem conhecida)."""
+    from pentagent.knowledge import TargetGraph
+    from pentagent.knowledge.snapshot import diff_graphs
+
+    rid = resolve_run_id(run_id, runs_dir)
+    other_rid = resolve_run_id(other_run_id, runs_dir)
+    if rid is None or other_rid is None:
+        return None
+    base = _runs_dir(runs_dir)
+    state_a = _load_state(base / rid)
+    state_b = _load_state(base / other_rid)
+    graph_a = getattr(state_a, "graph", None) if state_a else None
+    graph_b = getattr(state_b, "graph", None) if state_b else None
+    d = diff_graphs(graph_a or TargetGraph(), graph_b or TargetGraph())
+    return {
+        "from_run_id": rid,
+        "to_run_id": other_rid,
+        "from_target": list(getattr(state_a, "targets", []) or []) if state_a else [],
+        "to_target": list(getattr(state_b, "targets", []) or []) if state_b else [],
+        "diff": d,
+    }
+
+
+def render_diff(view: Optional[dict]) -> str:
+    """HTML do diff entre duas execucoes (`GET /run/<id>/diff?other=<id>`)."""
+    if not view:
+        return _page("Nao encontrado",
+                     "<p>Um dos dois runs nao foi encontrado.</p>")
+    d = view["diff"]
+    from_id, to_id = view["from_run_id"], view["to_run_id"]
+    parts: List[str] = []
+    parts.append(f"<h1>Diff de superficie: <code>{_esc(from_id)}</code> "
+                 f"&rarr; <code>{_esc(to_id)}</code></h1>")
+    parts.append(
+        "<div class='card'>"
+        f"<p class='muted'>de: {_esc(', '.join(view['from_target']) or '-')} "
+        f"({_esc(from_id)})<br>"
+        f"para: {_esc(', '.join(view['to_target']) or '-')} "
+        f"({_esc(to_id)})</p>"
+        "<p class='muted'>Comparacao DETERMINISTICA (sem LLM) entre os "
+        "grafos de duas execucoes - o que e novo, o que sumiu e o que "
+        "mudou de estado. O diff so APONTA a mudanca; se ela e uma "
+        "regressao ou uma remediacao depende de revisao humana.</p>"
+        "</div>")
+
+    def _section(title: str, key: str, render_item=str) -> None:
+        sec = d.get(key, {})
+        parts.append(f"<div class='card'><h2>{_esc(title)}</h2>")
+        new_items = sec.get("new") or []
+        removed_items = sec.get("removed") or []
+        parts.append(f"<p>novos=<b>{len(new_items)}</b> "
+                     f"sumidos=<b>{len(removed_items)}</b>"
+                     + (f" mudaram=<b>{len(sec.get('changed') or [])}</b>"
+                        if "changed" in sec else "") + "</p>")
+        if new_items:
+            parts.append("<p class='pill' style='background:#1e4620'>"
+                         "+ " + "</p><p class='pill' style='background:#1e4620'>+ ".join(
+                             _esc(render_item(i)) for i in new_items) + "</p>")
+        if removed_items:
+            parts.append("<p class='pill' style='background:#4a1e1e'>"
+                         "- " + "</p><p class='pill' style='background:#4a1e1e'>- ".join(
+                             _esc(render_item(i)) for i in removed_items) + "</p>")
+        if sec.get("changed"):
+            rows = "".join(
+                f"<tr><td>{_esc(c['url'])}</td>"
+                f"<td>{_esc(c['old_status'])} &rarr; {_esc(c['new_status'])}</td>"
+                f"<td>{_esc(c['old_method'])} &rarr; {_esc(c['new_method'])}</td></tr>"
+                for c in sec["changed"])
+            parts.append("<table><tr><th>URL</th><th>Status</th>"
+                         "<th>Metodo</th></tr>" + rows + "</table>")
+        if not new_items and not removed_items and not sec.get("changed"):
+            parts.append("<p class='muted'>sem mudancas.</p>")
+        parts.append("</div>")
+
+    _section("Ativos", "assets")
+    _section("Endpoints", "endpoints")
+    _section("Vulnerabilidades", "vulns",
+             render_item=lambda v: f"{v.get('title')} @ {v.get('target')}")
+
+    return _page(f"Diff {from_id} -> {to_id}", "".join(parts))
 
 
 def render_feed(run_id: str, runs_dir=None, *, limit: int = 300) -> str:
@@ -2628,6 +2735,17 @@ class ViewerHandler(BaseHTTPRequestHandler):
                            "text/plain; charset=utf-8")
                 return
             self._send(200, render_graph(v).encode("utf-8"))
+            return
+
+        m_diff = re.fullmatch(r"/run/([^/]+)/diff", path)
+        if m_diff:
+            other = (query.get("other") or [""])[0]
+            v = diff_view(m_diff.group(1), other, self.runs_dir)
+            if v is None:
+                self._send(404, b"um dos dois runs nao foi encontrado",
+                           "text/plain; charset=utf-8")
+                return
+            self._send(200, render_diff(v).encode("utf-8"))
             return
 
         m_feed = re.fullmatch(r"/run/([^/]+)/feed", path)
