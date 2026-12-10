@@ -229,6 +229,13 @@ class Orchestrator:
         # Fase 10: callback de aprovacao HITL injectable (testes/pipeline).
         # Assinatura: approver(kind, key, what) -> bool. None = stdin padrao.
         self._approver = approver
+        # Fase 66: fila de steering ao vivo, injetavel (mesmo padrao de
+        # _approver). Assinatura: objeto com .poll() -> List[dict]. None =
+        # sem steering (comportamento legado, identico a antes da Fase 66).
+        # NUNCA e chamada para aprovar/executar nada - so soma texto ao
+        # prompt do Supervisor (ver _steering_note) - o Guard/Scope/HITL de
+        # baixo continua a UNICA autoridade sobre o que de fato executa.
+        self._steering = None
         run_id = cfg.run_id or (
             "run-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
             + "-" + uuid.uuid4().hex[:6]
@@ -1110,6 +1117,37 @@ class Orchestrator:
         return objective
 
     # ------------------------------------------------------------------ #
+    def _steering_note(self) -> str:
+        """Diretivas de steering pendentes (Fase 66) como texto PRO PROMPT
+        do Supervisor. Nunca executa nada sozinha - so soma contexto, igual
+        a _apply_retry_note/_skills_summary. O comando que o Supervisor
+        acabar escolhendo ainda passa pelo MESMO Guard/Scope/HITL de
+        sempre, entao uma diretiva pedindo algo fora de escopo e registrada
+        normalmente aqui mas simplesmente nao produz nenhuma acao quando o
+        Guard rejeitar o que o Supervisor propuser a partir dela."""
+        if self._steering is None:
+            return ""
+        try:
+            directives = self._steering.poll()
+        except Exception:
+            return ""
+        if not directives:
+            return ""
+        lines = ["DIRETIVA DO OPERADOR (prioridade alta para a PROXIMA "
+                "escolha de tarefa - NAO expande escopo nem aprova nada "
+                "sozinha; o Guard/HITL continua validando normalmente "
+                "qualquer comando que resultar disso):"]
+        for d in directives:
+            text = str(d.get("text", "")).strip()
+            if not text:
+                continue
+            lines.append(f"  - {text}")
+            self.audit.log(
+                "steering_directive_applied", text=text,
+                author=str(d.get("author", "")),
+                directive_id=str(d.get("id", "")))
+        return "\n".join(lines) if len(lines) > 1 else ""
+
     def _step(self) -> None:
         step_no = self.state.steps_done + 1
         projection = self.state.project()
@@ -1121,6 +1159,9 @@ class Orchestrator:
 
         # ---------------- SUPERVISOR ---------------- #
         sup_prompt = projection + "\n\n" + catalog_text()
+        _steer_note = self._steering_note()
+        if _steer_note:
+            sup_prompt += "\n\n" + _steer_note
         # Skills (modo on): o Supervisor recebe apenas o RESUMO do catalogo
         # (id/categoria/fases/ferramentas) - nunca o corpo - e pode pedir apoio
         # metodologico. O controller valida o pedido contra o Registry

@@ -148,6 +148,7 @@ from typing import Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from pentagent.reporting import hitl_bridge as _hitl
+from pentagent.reporting import steering_bridge as _steer
 from pentagent.knowledge import mitre as _mitre
 from pentagent.knowledge import techniques as _techniques
 from pentagent.reporting import timing as _timing
@@ -2249,6 +2250,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
     sessions: Dict[str, float] = {}
     hitl_enabled = False
     launch_enabled = False
+    steering_enabled = False
     server_version = "PentAgentViewer/1.0"
 
     # -- infra ---------------------------------------------------------- #
@@ -2621,6 +2623,9 @@ class ViewerHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
+        if self._handle_steer(path, query):
+            return
+
         m = re.fullmatch(r"/api/run/([^/]+)/approve", path)
         if not m:
             self._readonly()
@@ -2656,6 +2661,46 @@ class ViewerHandler(BaseHTTPRequestHandler):
         run_path = _runs_dir(self.runs_dir) / rid
         _hitl.write_decision(run_path, kind, key, approved)
         self._redirect(f"/run/{rid}")
+        return
+
+    def _handle_steer(self, path: str, query: dict) -> bool:
+        """Fase 66: POST /api/run/<id>/steer - unica escrita nova desta
+        fase. Grava uma diretiva de TEXTO na fila (steering_bridge) - nunca
+        aprova/executa nada, nunca toca hitl_decision.json nem o escopo do
+        run. Devolve True se a rota bateu (independente do resultado), pra
+        do_POST saber que nao precisa cair no 405 generico."""
+        m = re.fullmatch(r"/api/run/([^/]+)/steer", path)
+        if not m:
+            return False
+        if not self._authorized(query):
+            self._send(401, b"unauthorized", "text/plain; charset=utf-8")
+            return True
+        if not self.steering_enabled:
+            self._send(403, b"steering via viewer desabilitado neste "
+                       b"viewer (suba com --steering-ui)",
+                       "text/plain; charset=utf-8")
+            return True
+        rid = resolve_run_id(m.group(1), self.runs_dir)
+        if rid is None:
+            self._send(404, b"run nao encontrado",
+                       "text/plain; charset=utf-8")
+            return True
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        raw = self.rfile.read(length) if length > 0 else b""
+        form = parse_qs(raw.decode("utf-8", "replace"))
+        text = (form.get("text") or [""])[0].strip()
+        run_path = _runs_dir(self.runs_dir) / rid
+        try:
+            _steer.append_directive(run_path, text, author=self.username)
+        except ValueError as e:
+            self._send(400, str(e).encode("utf-8"),
+                       "text/plain; charset=utf-8")
+            return True
+        self._redirect(f"/run/{rid}")
+        return True
 
     do_PUT = do_DELETE = do_PATCH = _readonly
 
@@ -2663,7 +2708,8 @@ class ViewerHandler(BaseHTTPRequestHandler):
 def build_server(runs_dir=None, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
                  username: str = "", password: str = "",
                  hitl_enabled: bool = False,
-                 launch_enabled: bool = False
+                 launch_enabled: bool = False,
+                 steering_enabled: bool = False,
                  ) -> Tuple[ThreadingHTTPServer, str]:
     """Cria o servidor HTTP local. Retorna (server, host).
 
@@ -2702,6 +2748,7 @@ def build_server(runs_dir=None, host: str = DEFAULT_HOST, port: int = DEFAULT_PO
         "sessions": {},
         "hitl_enabled": hitl_enabled,
         "launch_enabled": bool(launch_enabled),
+        "steering_enabled": bool(steering_enabled),
     })
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
@@ -2710,17 +2757,20 @@ def build_server(runs_dir=None, host: str = DEFAULT_HOST, port: int = DEFAULT_PO
 
 def serve(runs_dir=None, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
           username: str = "", password: str = "", hitl_enabled: bool = False,
-          launch_enabled: bool = False) -> int:
+          launch_enabled: bool = False, steering_enabled: bool = False) -> int:
     """Sobe o viewer (bloqueante). Retorna 0 ao encerrar."""
     server, bound = build_server(runs_dir=runs_dir, host=host, port=port,
                                  username=username, password=password,
                                  hitl_enabled=hitl_enabled,
-                                 launch_enabled=launch_enabled)
+                                 launch_enabled=launch_enabled,
+                                 steering_enabled=steering_enabled)
     modo = " [read-only]"
     if launch_enabled:
         modo = " [LAUNCH-UI habilitado - inicia runs novos via web]"
     elif hitl_enabled:
         modo = " [HITL-UI habilitado]"
+    if steering_enabled:
+        modo += " [STEERING-UI habilitado]"
     print(f"PentAgent viewer em http://{bound}:{port}  "
           f"[runs-dir={_runs_dir(runs_dir)}]{modo}")
     if not is_loopback(host):

@@ -273,6 +273,13 @@ def cmd_run(args) -> int:
             f"  [dim]HITL via viewer habilitado - suba o viewer com "
             f"--hitl-ui (mesma runs-dir) e abra /run/{orch.cfg.run_id} para "
             f"aprovar/negar os portoes[/dim]")
+    if getattr(args, "steering_ui", False):
+        from pentagent.reporting.steering_bridge import SteeringQueue
+        orch._steering = SteeringQueue(orch.run_dir)
+        console.print(
+            f"  [dim]steering via viewer habilitado - suba o viewer com "
+            f"--steering-ui (mesma runs-dir) e abra /run/{orch.cfg.run_id} "
+            f"para mandar diretivas (nunca aprova/executa nada sozinha)[/dim]")
     state = orch.run()
     out = generate_report(state, orch.run_dir, orch.audit,
                           reporter_client=orch.clients.get("reporter"))
@@ -1123,15 +1130,19 @@ def cmd_viewer(args) -> int:
                       "explicita, mesmo em bind loopback (fail-closed)")
         return 2
     if not args.json:
-        modo = "launch-ui" if launch_enabled else (
-            "hitl-ui" if getattr(args, "hitl_ui", False) else "read-only")
-        console.print(f"[dim]viewer {modo}; runs-dir="
+        modo_partes = [p for p in (
+            "launch-ui" if launch_enabled else "",
+            "hitl-ui" if getattr(args, "hitl_ui", False) and not launch_enabled else "",
+            "steering-ui" if getattr(args, "steering_ui", False) else "",
+        ) if p] or ["read-only"]
+        console.print(f"[dim]viewer {'+'.join(modo_partes)}; runs-dir="
                       f"{args.runs_dir or (PROJECT_ROOT / 'runs')}[/dim]")
     try:
         return serve(runs_dir=runs_dir, host=args.host, port=args.port,
                      username=args.username or "", password=args.password or "",
                      hitl_enabled=bool(getattr(args, "hitl_ui", False)),
-                     launch_enabled=launch_enabled)
+                     launch_enabled=launch_enabled,
+                     steering_enabled=bool(getattr(args, "steering_ui", False)))
     except ViewerError as e:
         console.print(f"[red]viewer:[/red] {e}")
         return 2
@@ -1812,6 +1823,16 @@ def build_parser() -> argparse.ArgumentParser:
                         "apontando para a MESMA runs-dir; sem isso, o run "
                         "fica bloqueado esperando uma decisao que nunca "
                         "chega (Ctrl+C encerra com graca)")
+    r.add_argument("--steering-ui", action="store_true",
+                   help="Fase 66: habilita a fila de steering ao vivo "
+                        "(o Supervisor passa a ler diretivas mandadas pelo "
+                        "viewer web, POST /api/run/<id>/steer, a cada "
+                        "passo). SO soma texto de prioridade ao prompt - "
+                        "nunca aprova/executa nada sozinha, o Guard/Scope/"
+                        "HITL continua sendo a UNICA autoridade sobre o "
+                        "que de fato roda. Requer subir o viewer "
+                        "separadamente com 'pentagent viewer --steering-ui' "
+                        "apontando para a MESMA runs-dir")
     r.add_argument("--timeout", type=float, default=90,
                    help="timeout por comando em segundos")
     r.add_argument("--focus-phase", default="", choices=["", "recon", "enumerate",
@@ -2055,6 +2076,15 @@ def build_parser() -> argparse.ArgumentParser:
                          "Leia o checklist de exposicao segura no README "
                          "antes de usar (motivado pelo caso ARTEX - FBI "
                          "FLASH-20261113-001)")
+    vw.add_argument("--steering-ui", action="store_true",
+                    help="Fase 66: habilita POST /api/run/<id>/steer - "
+                         "o operador manda diretivas de texto pelo "
+                         "navegador para o run em andamento. So tem efeito "
+                         "junto com 'pentagent run --steering-ui' (mesma "
+                         "runs-dir); a diretiva NUNCA aprova/executa nada "
+                         "sozinha, so vira contexto de prioridade para o "
+                         "Supervisor - o Guard/Scope/HITL de baixo continua "
+                         "a unica autoridade. Default: desligado")
 
     ci = sub.add_parser("ci",
                         help="escopo de CI/CD derivado do diff "
