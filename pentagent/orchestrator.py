@@ -236,6 +236,16 @@ class Orchestrator:
         # prompt do Supervisor (ver _steering_note) - o Guard/Scope/HITL de
         # baixo continua a UNICA autoridade sobre o que de fato executa.
         self._steering = None
+        # Fase 69: fila de ingestao externa ao vivo (proxy/extensao),
+        # injetavel (mesmo padrao de _steering). Assinatura: objeto com
+        # .poll() -> List[dict] com url/method/status. Ao contrario do
+        # steering (que so soma TEXTO ao prompt), uma captura aceita aqui
+        # MUTA o grafo (TargetGraph.ingest) - mas so DEPOIS de passar pelo
+        # MESMO Scope/denylist usado por qualquer comando nativo (ver
+        # _apply_external_ingest/pentagent.knowledge.external_ingest). Uma
+        # captura fora de escopo e sempre auditada, nunca aceita em
+        # silencio.
+        self._external_ingest = None
         run_id = cfg.run_id or (
             "run-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
             + "-" + uuid.uuid4().hex[:6]
@@ -1148,6 +1158,47 @@ class Orchestrator:
                 directive_id=str(d.get("id", "")))
         return "\n".join(lines) if len(lines) > 1 else ""
 
+    # ------------------------------------------------------------------ #
+    def _apply_external_ingest(self) -> None:
+        """Consome capturas HTTP externas pendentes (Fase 69 - fundacao de
+        proxy/extensao) e tenta promove-las pro TargetGraph. AO CONTRARIO
+        de _steering_note (que so soma texto ao prompt), isto MUTA o grafo
+        diretamente - mas cada captura passa primeiro pelo MESMO
+        Scope/denylist de qualquer comando nativo
+        (pentagent.knowledge.external_ingest.ingest_external_http). Toda
+        captura e auditada, aceita ou nao - nunca descartada em silencio."""
+        if self._external_ingest is None:
+            return
+        try:
+            captures = self._external_ingest.poll()
+        except Exception:
+            return
+        if not captures:
+            return
+        from pentagent.knowledge.external_ingest import ingest_external_http
+        for c in captures:
+            url = str(c.get("url", "")).strip()
+            if not url:
+                continue
+            result = ingest_external_http(
+                self.state.graph, self.scope, url,
+                status=c.get("status"),
+                method=str(c.get("method") or "GET"),
+                source=str(c.get("author") or "captura-externa"))
+            if result.get("accepted"):
+                self.audit.log("external_ingest_accepted", url=url,
+                               host=result.get("host", ""),
+                               endpoints=result.get("endpoints", 0),
+                               author=str(c.get("author", "")),
+                               capture_id=str(c.get("id", "")))
+            else:
+                self.audit.log("external_ingest_rejected", url=url,
+                               reason=result.get("reason", ""),
+                               host=result.get("host", ""),
+                               author=str(c.get("author", "")),
+                               capture_id=str(c.get("id", "")),
+                               severity="warning")
+
     def _step(self) -> None:
         step_no = self.state.steps_done + 1
         projection = self.state.project()
@@ -1159,6 +1210,7 @@ class Orchestrator:
 
         # ---------------- SUPERVISOR ---------------- #
         sup_prompt = projection + "\n\n" + catalog_text()
+        self._apply_external_ingest()
         _steer_note = self._steering_note()
         if _steer_note:
             sup_prompt += "\n\n" + _steer_note

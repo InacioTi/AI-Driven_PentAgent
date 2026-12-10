@@ -149,6 +149,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from pentagent.reporting import hitl_bridge as _hitl
 from pentagent.reporting import steering_bridge as _steer
+from pentagent.reporting import ingest_bridge as _ingest
 from pentagent.knowledge import mitre as _mitre
 from pentagent.knowledge import techniques as _techniques
 from pentagent.reporting import timing as _timing
@@ -329,6 +330,11 @@ def run_summary(run_id: str, runs_dir=None) -> Optional[dict]:
         # consumir/avancar nenhum offset - read_all e so leitura, igual ao
         # hitl_pending acima). Vazio em runs que nunca usaram --steering-ui.
         "steering_directives": _steer.read_all(run_path),
+        # Fase 69: historico de capturas externas ja mandadas (so leitura,
+        # mesmo espirito de steering_directives acima) - o que de fato
+        # entrou no grafo (aceita) ou nao (fora de escopo) e decidido pelo
+        # Orchestrator a cada passo (_apply_external_ingest), nunca aqui.
+        "external_ingest_captures": _ingest.read_all(run_path),
         "findings": {
             "total": len(findings),
             "by_severity": by_sev,
@@ -1238,6 +1244,46 @@ def render_run(summary: dict) -> str:
                      + rows + "</table>")
     else:
         parts.append("<p class='muted'>nenhuma diretiva mandada ainda "
+                     "neste run.</p>")
+    parts.append("</div>")
+
+    # ingestao externa ao vivo (Fase 69 - fundacao de proxy/extensao) ---- #
+    captures = summary.get("external_ingest_captures") or []
+    page_nav.append(("#ingest", "Ingestao externa"))
+    parts.append("<div class='card' id='ingest'>")
+    parts.append("<h2>Ingestao externa (proxy/extensao)</h2>")
+    if not is_done:
+        parts.append(
+            f"<form method='POST' action='/api/run/{_esc(rid)}/ingest'>"
+            "<input type='text' name='url' placeholder="
+            "'URL capturada, ex.: https://alvo.local/admin' style='width:50%'> "
+            "<input type='text' name='method' placeholder='GET' "
+            "style='width:8%'> "
+            "<input type='text' name='status' placeholder='status (opcional)' "
+            "style='width:15%'> "
+            "<button class='btn' type='submit'>Enviar captura</button>"
+            "</form>")
+    parts.append(
+        "<p class='muted'>Fundacao pra alimentar o grafo com trafego "
+        "capturado fora do loop do agente (proxy local, extensao de "
+        "browser - a extensao em si fica pra uma fase futura). Cada "
+        "captura passa pelo MESMO Scope/denylist de qualquer comando "
+        "nativo ANTES de entrar no grafo - uma URL fora de escopo e "
+        "registrada em auditoria, nunca aceita em silencio. So tem efeito "
+        "se o run foi iniciado com <code>--ingest-ui</code> E este viewer "
+        "tambem subiu com <code>--ingest-ui</code> - caso contrario a "
+        "submissao devolve 403.</p>")
+    if captures:
+        rows = "".join(
+            f"<tr><td>{_esc(c.get('method',''))}</td>"
+            f"<td>{_esc(c.get('url',''))}</td>"
+            f"<td>{_esc(c.get('status',''))}</td>"
+            f"<td>{_esc(c.get('author',''))}</td></tr>"
+            for c in captures)
+        parts.append("<table><tr><th>Metodo</th><th>URL</th><th>Status</th>"
+                     "<th>De</th></tr>" + rows + "</table>")
+    else:
+        parts.append("<p class='muted'>nenhuma captura mandada ainda "
                      "neste run.</p>")
     parts.append("</div>")
 
@@ -2363,6 +2409,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
     hitl_enabled = False
     launch_enabled = False
     steering_enabled = False
+    ingest_enabled = False
     server_version = "PentAgentViewer/1.0"
 
     # -- infra ---------------------------------------------------------- #
@@ -2738,6 +2785,9 @@ class ViewerHandler(BaseHTTPRequestHandler):
         if self._handle_steer(path, query):
             return
 
+        if self._handle_ingest(path, query):
+            return
+
         m = re.fullmatch(r"/api/run/([^/]+)/approve", path)
         if not m:
             self._readonly()
@@ -2814,6 +2864,50 @@ class ViewerHandler(BaseHTTPRequestHandler):
         self._redirect(f"/run/{rid}")
         return True
 
+    def _handle_ingest(self, path: str, query: dict) -> bool:
+        """Fase 69: POST /api/run/<id>/ingest - fundacao de ingestao ao
+        vivo (proxy/extensao). Grava uma captura HTTP (url/metodo/status)
+        na fila (ingest_bridge) - NAO muta o grafo aqui diretamente (quem
+        faz isso, com Scope ja validado, e o Orchestrator a cada passo via
+        _apply_external_ingest). Devolve True se a rota bateu, igual ao
+        padrao de _handle_steer."""
+        m = re.fullmatch(r"/api/run/([^/]+)/ingest", path)
+        if not m:
+            return False
+        if not self._authorized(query):
+            self._send(401, b"unauthorized", "text/plain; charset=utf-8")
+            return True
+        if not self.ingest_enabled:
+            self._send(403, b"ingestao externa via viewer desabilitada "
+                       b"neste viewer (suba com --ingest-ui)",
+                       "text/plain; charset=utf-8")
+            return True
+        rid = resolve_run_id(m.group(1), self.runs_dir)
+        if rid is None:
+            self._send(404, b"run nao encontrado",
+                       "text/plain; charset=utf-8")
+            return True
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        raw = self.rfile.read(length) if length > 0 else b""
+        form = parse_qs(raw.decode("utf-8", "replace"))
+        url = (form.get("url") or [""])[0].strip()
+        method = (form.get("method") or ["GET"])[0].strip() or "GET"
+        status_raw = (form.get("status") or [""])[0].strip()
+        status = int(status_raw) if status_raw.isdigit() else None
+        run_path = _runs_dir(self.runs_dir) / rid
+        try:
+            _ingest.append_capture(run_path, url, method=method,
+                                   status=status, author=self.username)
+        except ValueError as e:
+            self._send(400, str(e).encode("utf-8"),
+                       "text/plain; charset=utf-8")
+            return True
+        self._redirect(f"/run/{rid}")
+        return True
+
     do_PUT = do_DELETE = do_PATCH = _readonly
 
 
@@ -2822,6 +2916,7 @@ def build_server(runs_dir=None, host: str = DEFAULT_HOST, port: int = DEFAULT_PO
                  hitl_enabled: bool = False,
                  launch_enabled: bool = False,
                  steering_enabled: bool = False,
+                 ingest_enabled: bool = False,
                  ) -> Tuple[ThreadingHTTPServer, str]:
     """Cria o servidor HTTP local. Retorna (server, host).
 
@@ -2861,6 +2956,7 @@ def build_server(runs_dir=None, host: str = DEFAULT_HOST, port: int = DEFAULT_PO
         "hitl_enabled": hitl_enabled,
         "launch_enabled": bool(launch_enabled),
         "steering_enabled": bool(steering_enabled),
+        "ingest_enabled": bool(ingest_enabled),
     })
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
@@ -2869,13 +2965,15 @@ def build_server(runs_dir=None, host: str = DEFAULT_HOST, port: int = DEFAULT_PO
 
 def serve(runs_dir=None, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
           username: str = "", password: str = "", hitl_enabled: bool = False,
-          launch_enabled: bool = False, steering_enabled: bool = False) -> int:
+          launch_enabled: bool = False, steering_enabled: bool = False,
+          ingest_enabled: bool = False) -> int:
     """Sobe o viewer (bloqueante). Retorna 0 ao encerrar."""
     server, bound = build_server(runs_dir=runs_dir, host=host, port=port,
                                  username=username, password=password,
                                  hitl_enabled=hitl_enabled,
                                  launch_enabled=launch_enabled,
-                                 steering_enabled=steering_enabled)
+                                 steering_enabled=steering_enabled,
+                                 ingest_enabled=ingest_enabled)
     modo = " [read-only]"
     if launch_enabled:
         modo = " [LAUNCH-UI habilitado - inicia runs novos via web]"
@@ -2883,6 +2981,8 @@ def serve(runs_dir=None, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
         modo = " [HITL-UI habilitado]"
     if steering_enabled:
         modo += " [STEERING-UI habilitado]"
+    if ingest_enabled:
+        modo += " [INGEST-UI habilitado]"
     print(f"PentAgent viewer em http://{bound}:{port}  "
           f"[runs-dir={_runs_dir(runs_dir)}]{modo}")
     if not is_loopback(host):

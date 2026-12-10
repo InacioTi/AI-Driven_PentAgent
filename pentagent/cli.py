@@ -309,6 +309,14 @@ def cmd_run(args) -> int:
             f"  [dim]steering via viewer habilitado - suba o viewer com "
             f"--steering-ui (mesma runs-dir) e abra /run/{orch.cfg.run_id} "
             f"para mandar diretivas (nunca aprova/executa nada sozinha)[/dim]")
+    if getattr(args, "ingest_ui", False):
+        from pentagent.reporting.ingest_bridge import ExternalIngestQueue
+        orch._external_ingest = ExternalIngestQueue(orch.run_dir)
+        console.print(
+            f"  [dim]ingestao externa via viewer habilitada - suba o "
+            f"viewer com --ingest-ui (mesma runs-dir) e abra "
+            f"/run/{orch.cfg.run_id} para mandar capturas HTTP (cada uma "
+            f"passa pelo MESMO Scope antes de entrar no grafo)[/dim]")
     state = orch.run()
     out = generate_report(state, orch.run_dir, orch.audit,
                           reporter_client=orch.clients.get("reporter"))
@@ -1163,6 +1171,7 @@ def cmd_viewer(args) -> int:
             "launch-ui" if launch_enabled else "",
             "hitl-ui" if getattr(args, "hitl_ui", False) and not launch_enabled else "",
             "steering-ui" if getattr(args, "steering_ui", False) else "",
+            "ingest-ui" if getattr(args, "ingest_ui", False) else "",
         ) if p] or ["read-only"]
         console.print(f"[dim]viewer {'+'.join(modo_partes)}; runs-dir="
                       f"{args.runs_dir or (PROJECT_ROOT / 'runs')}[/dim]")
@@ -1171,7 +1180,8 @@ def cmd_viewer(args) -> int:
                      username=args.username or "", password=args.password or "",
                      hitl_enabled=bool(getattr(args, "hitl_ui", False)),
                      launch_enabled=launch_enabled,
-                     steering_enabled=bool(getattr(args, "steering_ui", False)))
+                     steering_enabled=bool(getattr(args, "steering_ui", False)),
+                     ingest_enabled=bool(getattr(args, "ingest_ui", False)))
     except ViewerError as e:
         console.print(f"[red]viewer:[/red] {e}")
         return 2
@@ -1862,6 +1872,18 @@ def build_parser() -> argparse.ArgumentParser:
                         "que de fato roda. Requer subir o viewer "
                         "separadamente com 'pentagent viewer --steering-ui' "
                         "apontando para a MESMA runs-dir")
+    r.add_argument("--ingest-ui", action="store_true",
+                   help="Fase 69: habilita a fila de ingestao externa ao "
+                        "vivo (fundacao de proxy/extensao) - o Orchestrator "
+                        "passa a ler capturas HTTP mandadas pelo viewer "
+                        "web (POST /api/run/<id>/ingest) a cada passo e "
+                        "tenta promove-las pro TargetGraph. Cada captura "
+                        "passa pelo MESMO Scope/denylist de qualquer "
+                        "comando nativo ANTES de entrar no grafo - uma "
+                        "captura fora de escopo e sempre auditada, nunca "
+                        "aceita em silencio. Requer subir o viewer "
+                        "separadamente com 'pentagent viewer --ingest-ui' "
+                        "apontando para a MESMA runs-dir")
     r.add_argument("--timeout", type=float, default=90,
                    help="timeout por comando em segundos")
     r.add_argument("--focus-phase", default="", choices=["", "recon", "enumerate",
@@ -2114,6 +2136,16 @@ def build_parser() -> argparse.ArgumentParser:
                          "sozinha, so vira contexto de prioridade para o "
                          "Supervisor - o Guard/Scope/HITL de baixo continua "
                          "a unica autoridade. Default: desligado")
+    vw.add_argument("--ingest-ui", action="store_true",
+                    help="Fase 69: habilita POST /api/run/<id>/ingest - "
+                         "o operador (ou, numa fase futura, uma extensao "
+                         "de browser/proxy) manda capturas HTTP pelo "
+                         "navegador para o run em andamento. So tem efeito "
+                         "junto com 'pentagent run --ingest-ui' (mesma "
+                         "runs-dir); cada captura passa pelo MESMO Scope "
+                         "antes de entrar no grafo - uma fora de escopo e "
+                         "auditada, nunca aceita em silencio. Default: "
+                         "desligado")
 
     ci = sub.add_parser("ci",
                         help="escopo de CI/CD derivado do diff "
