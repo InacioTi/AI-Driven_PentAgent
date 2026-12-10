@@ -1466,6 +1466,73 @@ _VERDICT_LABEL = {
 }
 
 
+def render_timeline(host: str, runs_dir=None) -> str:
+    """Pagina `/timeline/<host>` - visao longitudinal de UM ativo ao longo
+    de multiplos engajamentos (Fase 72), combinando marcos de execucao,
+    achados correlacionados (Fase 34) e diff de superficie entre
+    execucoes consecutivas (Fase 70/71) numa UNICA linha do tempo."""
+    from pentagent.reporting.timeline import build_timeline
+
+    events = build_timeline(host, runs_dir)
+    if not events:
+        return _page(
+            "Timeline nao encontrada",
+            f"<p>Sem timeline para o host <code>{_esc(host)}</code> "
+            "(precisa de pelo menos um run conhecido nesse host).</p>")
+
+    _VERD_LABEL = {
+        "novo": "novo", "persistente": "persistente",
+        "regressao": "REGRESSAO", "ultima_observacao_diverge": "divergente",
+    }
+    parts = [f"<h1>Timeline de exposicao - <code>{_esc(host)}</code></h1>",
+            "<div class='card'><p class='muted'>Linha do tempo "
+            "cronologica combinando execucoes, achados correlacionados "
+            "(mesmo evento visto em varias campanhas) e o que mudou na "
+            "superficie (ativos/endpoints/vulns) entre execucoes "
+            "consecutivas. Nao julga se uma mudanca e boa ou ruim, so "
+            "mostra a evolucao.</p></div>"]
+    for e in events:
+        ts = _esc(e.get("ts") or "-")
+        if e["type"] == "run":
+            parts.append(
+                "<div class='card'>"
+                f"<p><span class='badge badge-done'>execucao</span> {ts} - "
+                f"<a href='/run/{_esc(e['run_id'])}'>{_esc(e['run_id'])}</a>"
+                + (f" ({_esc(e['engagement'])})" if e.get("engagement") else "")
+                + "</p></div>")
+        elif e["type"] == "finding":
+            verdict = e.get("lineage_verdict", "")
+            badge_cls = "badge-live" if verdict == "regressao" else "badge-done"
+            parts.append(
+                "<div class='card'>"
+                f"<p><span class='sev sev-{_esc(str(e.get('severity','')).lower())}'>"
+                f"{_esc(e.get('severity'))}</span> {ts} - "
+                f"{_esc(e.get('title'))} "
+                f"<span class='pill'>{_esc(e.get('category') or 'sem categoria')}</span> "
+                f"<span class='badge {badge_cls}'>"
+                f"{_esc(_VERD_LABEL.get(verdict, verdict))}</span> - "
+                f"status={_esc(e.get('status'))} "
+                f"(<a href='/run/{_esc(e['run_id'])}#achados'>{_esc(e['run_id'])}</a>)"
+                "</p></div>")
+        elif e["type"] == "surface_diff":
+            d = e["diff"]
+            n_new = (len(d["assets"]["new"]) + len(d["endpoints"]["new"])
+                     + len(d["vulns"]["new"]))
+            n_removed = (len(d["assets"]["removed"]) + len(d["endpoints"]["removed"])
+                        + len(d["vulns"]["removed"]))
+            n_changed = len(d["endpoints"]["changed"])
+            parts.append(
+                "<div class='card'>"
+                f"<p><span class='badge badge-live'>diff de superficie</span> "
+                f"{ts} - "
+                f"<a href='/run/{_esc(e['from_run_id'])}/diff?other="
+                f"{_esc(e['to_run_id'])}'>{_esc(e['from_run_id'])} &rarr; "
+                f"{_esc(e['to_run_id'])}</a>: "
+                f"+{n_new} novo(s), -{n_removed} sumido(s), "
+                f"~{n_changed} mudou(mudaram) de status</p></div>")
+    return _page(f"Timeline - {host}", "".join(parts))
+
+
 def render_history_index(runs_dir=None) -> str:
     """Pagina `/history` - hosts com mais de um run conhecido, cada um com
     a contagem de linhagens correlacionadas e quantas sao REGRESSAO (Fase
@@ -1481,7 +1548,8 @@ def render_history_index(runs_dir=None) -> str:
                     "regressao(oes)</span>" if regressoes else "-")
         rows.append(
             f"<tr><td><a href='/history/{_esc(host)}'>{_esc(host)}</a></td>"
-            f"<td>{_esc(len(lineages))}</td><td>{reg_cell}</td></tr>")
+            f"<td>{_esc(len(lineages))}</td><td>{reg_cell}</td>"
+            f"<td><a href='/timeline/{_esc(host)}'>ver timeline</a></td></tr>")
     body = (
         "<div class='card'><h1>Historico por alvo</h1>"
         "<p class='muted'>Correlaciona achados do MESMO host entre todos "
@@ -1490,8 +1558,9 @@ def render_history_index(runs_dir=None) -> str:
         "retest</code>, pra reteste formal de um laudo especifico). So "
         "aparecem aqui hosts alimentados por mais de um run - um unico "
         "run ainda nao tem historico pra correlacionar.</p></div>"
-        "<table><tr><th>Host</th><th>Linhagens</th><th>Regressoes</th></tr>"
-        + ("".join(rows) or "<tr><td colspan=3 class='muted'>nenhum host "
+        "<table><tr><th>Host</th><th>Linhagens</th><th>Regressoes</th>"
+        "<th>Timeline</th></tr>"
+        + ("".join(rows) or "<tr><td colspan=4 class='muted'>nenhum host "
                             "com historico ainda</td></tr>")
         + "</table>")
     return _page("Historico por alvo", body)
@@ -1509,7 +1578,9 @@ def render_history(host: str, runs_dir=None) -> str:
             f"<p>Sem historico correlacionavel para o host "
             f"<code>{_esc(host)}</code> (precisa de pelo menos dois runs "
             "distintos com achados nesse host).</p>")
-    parts = [f"<h1>Historico - <code>{_esc(host)}</code></h1>"]
+    parts = [f"<h1>Historico - <code>{_esc(host)}</code></h1>"
+            f"<p><a href='/timeline/{_esc(host)}'>ver timeline de "
+            "exposicao deste ativo</a></p>"]
     for lin in lineages:
         badge_cls = ("badge-live" if lin.verdict == _history.REGRESSAO
                     else "badge-done")
@@ -2645,6 +2716,12 @@ class ViewerHandler(BaseHTTPRequestHandler):
         if m_hist:
             host = unquote(m_hist.group(1))
             self._send(200, render_history(host, self.runs_dir).encode("utf-8"))
+            return
+
+        m_tl = re.fullmatch(r"/timeline/([^/]+)", path)
+        if m_tl:
+            host = unquote(m_tl.group(1))
+            self._send(200, render_timeline(host, self.runs_dir).encode("utf-8"))
             return
 
         if path == "/dashboard":
