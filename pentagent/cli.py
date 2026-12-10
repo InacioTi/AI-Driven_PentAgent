@@ -173,6 +173,26 @@ def cmd_profiles(args) -> int:
     return 0
 
 
+def _confirm_estimate_or_abort(args, pentest_type: str) -> bool:
+    """Mostra a estimativa de custo/tempo historica (Fase 68) e, SO quando
+    interativo (stdin e um TTY de verdade) e sem --yes, pergunta antes de
+    comecar. Devolve False so quando o operador responder negativamente -
+    nunca bloqueia/trava um run nao-interativo ou automatizado (sem TTY)
+    so por falta de --yes, porque nao ha ninguem ali pra responder."""
+    from pentagent.estimate import format_estimate, historical_stats
+    stats = historical_stats(args.provider, args.model,
+                             pentest_type=pentest_type or None)
+    console.print(f"  [cyan]estimativa:[/cyan] "
+                  f"{format_estimate(stats, max_steps=args.max_steps)}")
+    if args.yes or not sys.stdin.isatty():
+        return True
+    try:
+        resp = input("  prosseguir com o run? [S/n] ").strip().lower()
+    except EOFError:
+        resp = "s"
+    return resp not in ("n", "nao", "no")
+
+
 def cmd_run(args) -> int:
     _load_env()
     _print_banner()
@@ -234,6 +254,15 @@ def cmd_run(args) -> int:
         standard = eng.standard
         console.print(f"  [cyan]tipo de pentest:[/cyan] {eng.summary()}")
         console.print(f"  [dim]validacao humana (HITL): {args.hitl_steps}[/dim]")
+
+    # Fase 68: estimativa de custo/tempo baseada no historico real do
+    # harness de benchmark (eval/results/*.json) para o MESMO provider+model
+    # - nunca inventa numero, so agrega o que ja foi medido antes. Sem
+    # historico, avisa e segue (nao bloqueia o run por falta de dado).
+    if not _confirm_estimate_or_abort(args, pentest_type):
+        console.print("[yellow]run cancelado pelo operador antes de "
+                      "comecar.[/yellow]")
+        return 0
 
     cfg = RunConfig(
         targets=targets, scope_entries=scope, provider=args.provider,

@@ -289,6 +289,18 @@ def run_summary(run_id: str, runs_dir=None) -> Optional[dict]:
         "assets": {}, "endpoints": {}, "credentials": [], "vulns": [],
         "edges": [],
     }
+    # Fase 68: cobertura de recon (ver pentagent/knowledge/__init__.py -
+    # coverage_report, achado da auditoria de arquitetura 2026-11-27) - ate
+    # aqui so aparecia no relatorio final (pentagent/reporting/report.py),
+    # nunca ENQUANTO o run estava rodando. Deterministico, derivado do
+    # grafo, nunca inventado aqui.
+    coverage = (graph.coverage_report() if graph is not None else {
+        "assets": 0, "endpoints": 0, "endpoints_probed": 0,
+        "endpoints_unprobed": 0, "protected_endpoints": 0,
+        "protected_endpoints_followed_up": 0,
+        "protected_endpoints_unexplored": 0, "distinct_http_methods": [],
+        "ports_per_asset": 0.0,
+    })
 
     summary = {
         "run_id": rid,
@@ -321,6 +333,24 @@ def run_summary(run_id: str, runs_dir=None) -> Optional[dict]:
             "total": len(findings),
             "by_severity": by_sev,
             "by_confidence": _confidence.bands_summary(findings),
+            # Fase 68: metrica dupla achado-confirmado vs achado-convertido.
+            # "confirmado" e a DECLARACAO do Synth (status=="confirmado",
+            # ver pentagent/memory.py) - pode ser so alegacao, sem evidencia
+            # independente. "convertido" (banda de confianca "alta", ver
+            # pentagent/safety/confidence.py) exige captura reproduzivel E
+            # promocao pelos dois sinais independentes - so esse realmente
+            # "converteu" de candidato pra algo confiavel o bastante pra
+            # reportar com autoridade. O gap entre os dois numeros e o sinal
+            # mais acionavel: achados que o modelo ALEGA confirmar mas que a
+            # verificacao independente ainda nao promoveu.
+            "conversion": {
+                "confirmados_pelo_synth": sum(
+                    1 for f in findings
+                    if str(getattr(f, "status", "") or "") == "confirmado"),
+                "convertidos_alta_confianca": sum(
+                    1 for f in findings
+                    if _confidence.score_finding(f).band == "alta"),
+            },
             "items": [
                 {
                     "id": getattr(f, "id", ""),
@@ -375,6 +405,7 @@ def run_summary(run_id: str, runs_dir=None) -> Optional[dict]:
             "manual_hours": eff["manual_hours"],
         },
         "events": len(events),
+        "coverage": coverage,
     }
     # C1: redacao P1.1 em TODO o payload derivado antes de sair para a UI.
     return redact_obj(summary)
@@ -1129,6 +1160,30 @@ def render_run(summary: dict) -> str:
         "acompanhe os eventos deste run em ordem cronologica</p>"
         "</div>")
 
+    # cobertura de reconhecimento ao vivo (Fase 68) ---------------------- #
+    cov = summary.get("coverage") or {}
+    page_nav.append(("#cobertura", "Cobertura"))
+    parts.append("<div class='card' id='cobertura'>")
+    parts.append("<h2>Cobertura de reconhecimento</h2>")
+    parts.append(
+        f"<p>ativos=<b>{_esc(cov.get('assets', 0))}</b> "
+        f"({_esc(cov.get('ports_per_asset', 0))} porta(s)/servico(s) em "
+        f"media) | endpoints=<b>{_esc(cov.get('endpoints', 0))}</b> "
+        f"({_esc(cov.get('endpoints_probed', 0))} com resposta, "
+        f"{_esc(cov.get('endpoints_unprobed', 0))} sem probe ainda)</p>"
+        f"<p>endpoints protegidos (401/403)=<b>"
+        f"{_esc(cov.get('protected_endpoints', 0))}</b> - "
+        f"{_esc(cov.get('protected_endpoints_followed_up', 0))} com achado "
+        f"associado, <b>{_esc(cov.get('protected_endpoints_unexplored', 0))}"
+        " sem nenhum acompanhamento registrado</b></p>")
+    if cov.get("protected_endpoints_unexplored"):
+        parts.append(
+            "<p class='muted'>Lead concreto ainda nao fechado - endpoint "
+            "protegido sem achado associado. Nao necessariamente um "
+            "problema, mas vale revisao (ou uma diretiva de steering "
+            "pedindo pra investigar).</p>")
+    parts.append("</div>")
+
     # HITL via viewer (Fase 23-B) -------------------------------------- #
     pending = summary.get("hitl_pending")
     if pending:
@@ -1211,6 +1266,23 @@ def render_run(summary: dict) -> str:
                  + "".join(f"<span class='pill'>{_esc(k)}={_esc(v)}</span>"
                            for k, v in (f.get("by_confidence") or {}).items())
                  + "</p>")
+    # Fase 68: metrica dupla confirmado (declarado pelo Synth) vs convertido
+    # (promovido a confianca alta pela verificacao independente) - o gap e
+    # o sinal de quanto do que o modelo "confirma" ainda nao foi de fato
+    # verificado de forma independente.
+    _conv = f.get("conversion") or {}
+    _confirmados = _conv.get("confirmados_pelo_synth", 0)
+    _convertidos = _conv.get("convertidos_alta_confianca", 0)
+    parts.append(
+        f"<p class='pill'>confirmados pelo Synth=<b>{_esc(_confirmados)}</b>"
+        f"</p> <p class='pill'>convertidos (confianca alta)="
+        f"<b>{_esc(_convertidos)}</b></p>")
+    if _confirmados > _convertidos:
+        parts.append(
+            f"<p class='muted'>{_esc(_confirmados - _convertidos)} achado(s) "
+            "confirmado(s) pelo Synth ainda NAO foram promovidos a confianca "
+            "alta pela verificacao independente - alegacao, nao prova "
+            "(ver pentagent/safety/confidence.py).</p>")
     items = f.get("items") or []
     rows = "".join(
         f"<tr><td>{_esc(i.get('id'))}</td><td>{_esc(i.get('title'))}</td>"
