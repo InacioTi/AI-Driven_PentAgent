@@ -1,0 +1,10 @@
+name: quick-web
+description: >-
+  Triagem rapida de um alvo web - poucos passos, sem workers, HITL por fase
+  (nao assume --yes). Pensado pra uma primeira olhada, nao pra laudo final.
+args:
+  type: web
+  max_steps: 15
+  hitl_steps: phase
+  mode: interactive
+  noise_profile: balanced

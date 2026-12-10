@@ -1,0 +1,12 @@
+name: engajamento-completo
+description: >-
+  Engajamento real de pentest web: orcamento de passos maior, extensao de
+  verificacao/exploracao generosa, HITL por item (aprovacao mais granular)
+  e governor de ruido conservador (nao martela o alvo).
+args:
+  type: web
+  max_steps: 60
+  max_steps_verify_extension: 6
+  hitl_steps: item
+  mode: interactive
+  noise_profile: quiet

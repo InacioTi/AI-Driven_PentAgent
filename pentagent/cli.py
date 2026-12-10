@@ -144,6 +144,35 @@ def _print_banner() -> None:
 
 
 # --------------------------------------------------------------------------- #
+def cmd_profiles(args) -> int:
+    from pentagent.cli_profiles import (PROFILES_DIR, describe_profile,
+                                        list_profiles, resolve_profile_path)
+    name = (getattr(args, "name", "") or "").strip()
+    if name:
+        try:
+            p = resolve_profile_path(name)
+        except FileNotFoundError as e:
+            console.print(f"[red]{e}[/red]")
+            return 2
+        console.print(p.read_text(encoding="utf-8"))
+        return 0
+    profiles = list_profiles()
+    if not profiles:
+        console.print(f"[dim]nenhum perfil em {PROFILES_DIR} ainda[/dim]")
+        return 0
+    table = Table(title="Perfis de CLI disponiveis (profiles/*.yaml)")
+    table.add_column("nome")
+    table.add_column("descricao")
+    for pname, ppath in profiles.items():
+        label = describe_profile(ppath)
+        desc = label.split(": ", 1)[1] if ": " in label else ""
+        table.add_column
+        table.add_row(pname, desc)
+    console.print(table)
+    console.print("[dim]uso: pentagent run --profile <nome> --target ...[/dim]")
+    return 0
+
+
 def cmd_run(args) -> int:
     _load_env()
     _print_banner()
@@ -1679,8 +1708,23 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     r = sub.add_parser("run", help="executa um pentest agente")
-    r.add_argument("--target", action="append", required=True,
-                   help="alvo autorizado (host, host:porta ou URL); repetivel")
+    r.add_argument("--profile", default="",
+                   help="Fase 65: aplica um preset nomeado de "
+                        "profiles/<nome>.yaml (ou um caminho direto) como "
+                        "DEFAULT das flags abaixo - qualquer flag passada "
+                        "explicitamente nesta linha de comando continua "
+                        "vencendo o perfil. Use 'pentagent profiles' para "
+                        "listar os perfis disponiveis")
+    r.add_argument("--spec", default="",
+                   help="Fase 65: mesmo mecanismo do --profile, mas para um "
+                        "arquivo de engajamento especifico e versionavel "
+                        "(nao um preset reutilizavel). Quando os dois sao "
+                        "passados, --spec vence sobre --profile nos campos "
+                        "em comum")
+    r.add_argument("--target", action="append", default=[],
+                   help="alvo autorizado (host, host:porta ou URL); "
+                        "repetivel. Obrigatorio (via flag, --profile ou "
+                        "--spec) - nunca inferido")
     r.add_argument("--scope", default="",
                    help="allowlist adicional separada por virgula (IP, CIDR, dominio)")
     r.add_argument("--provider", default="ollama",
@@ -2156,11 +2200,33 @@ def build_parser() -> argparse.ArgumentParser:
                      help="arquivo de config MCP (default: config/mcp.yaml)")
     msl.add_argument("--json", action="store_true", help="saida JSON")
 
+    pf = sub.add_parser("profiles", help="lista perfis de CLI disponiveis "
+                        "(profiles/*.yaml - Fase 65)")
+    pf.add_argument("--name", default="",
+                    help="mostra o conteudo bruto de um perfil especifico")
+
+    # Fase 65: guarda a _SubParsersAction para main() localizar o subparser
+    # `run` por nome (sub.choices["run"]) e aplicar --profile/--spec como
+    # novos defaults ANTES do parse final, sem reconstruir o parser inteiro.
+    p._pentagent_subparsers = sub  # type: ignore[attr-defined]
     return p
 
 
 def main(argv=None) -> int:
-    args = build_parser().parse_args(argv)
+    argv = sys.argv[1:] if argv is None else list(argv)
+    parser = build_parser()
+    # Fase 65: --profile/--spec so existem no subparser `run`, mas sao
+    # resolvidos ANTES do parse final (parse_known_args nunca falha por
+    # flag desconhecida, entao isso e seguro pra qualquer outro subcomando).
+    if argv and argv[0] == "run":
+        from pentagent.cli_profiles import apply_profile_and_spec
+        try:
+            run_subparser = parser._pentagent_subparsers.choices["run"]  # type: ignore[attr-defined]
+            apply_profile_and_spec(run_subparser, argv)
+        except (FileNotFoundError, ValueError) as e:
+            console.print(f"[red]perfil/spec invalido:[/red] {e}")
+            return 2
+    args = parser.parse_args(argv)
     return {
         "run": cmd_run, "report": cmd_report, "lab": cmd_lab, "demo": cmd_demo,
         "mcp": cmd_mcp, "release": cmd_release, "types": cmd_types, "scope": cmd_scope,
@@ -2169,6 +2235,7 @@ def main(argv=None) -> int:
         "skills": cmd_skills,
         "mcp-servers": cmd_mcp_servers,
         "replay": cmd_replay,
+        "profiles": cmd_profiles,
     }[args.cmd](args)
 
 
