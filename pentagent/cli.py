@@ -173,6 +173,92 @@ def cmd_profiles(args) -> int:
     return 0
 
 
+def cmd_snapshot(args) -> int:
+    """Fase 70: snapshot versionado + diff de TargetGraph entre execucoes
+    (modo continuo/CTEM, parte 1 - so o mecanismo, sem agendamento real
+    ainda - decisao explicita do operador). Tres acoes:
+      - save: le o grafo de um run ja existente (runs-dir/<run-id>/state.json)
+        e grava um snapshot persistente pro alvo informado;
+      - list: lista os run_id com snapshot salvo pra um alvo;
+      - diff: compara dois snapshots ja salvos (--from-run/--to-run) e
+        imprime o que e novo/sumiu/mudou.
+    """
+    from pentagent.knowledge.snapshot import (diff_snapshots, list_snapshots,
+                                              load_snapshot, save_snapshot)
+    snapshots_dir = Path(args.snapshots_dir or (PROJECT_ROOT / "snapshots"))
+
+    if args.action == "save":
+        if not args.run_id or not args.target:
+            console.print("[red]snapshot save exige --run-id e --target[/red]")
+            return 2
+        runs_dir = Path(args.runs_dir or (PROJECT_ROOT / "runs"))
+        state_path = runs_dir / args.run_id / "state.json"
+        if not state_path.exists():
+            console.print(f"[red]run nao encontrado:[/red] {state_path}")
+            return 2
+        state = RunState.load(state_path)
+        path = save_snapshot(args.target, args.run_id, state.graph, snapshots_dir)
+        console.print(f"[green]snapshot salvo:[/green] {path}")
+        return 0
+
+    if args.action == "list":
+        if not args.target:
+            console.print("[red]snapshot list exige --target[/red]")
+            return 2
+        run_ids = list_snapshots(args.target, snapshots_dir)
+        if not run_ids:
+            console.print(f"[dim]nenhum snapshot salvo ainda para "
+                          f"'{args.target}'[/dim]")
+            return 0
+        for rid in run_ids:
+            console.print(f"  {rid}")
+        return 0
+
+    if args.action == "diff":
+        if not args.target or not args.from_run or not args.to_run:
+            console.print("[red]snapshot diff exige --target, --from-run "
+                          "e --to-run[/red]")
+            return 2
+        try:
+            old_snap = load_snapshot(args.target, args.from_run, snapshots_dir)
+            new_snap = load_snapshot(args.target, args.to_run, snapshots_dir)
+        except (OSError, ValueError) as e:
+            console.print(f"[red]snapshot nao encontrado:[/red] {e}")
+            return 2
+        d = diff_snapshots(old_snap, new_snap)
+        if args.json:
+            console.print(json.dumps(d, ensure_ascii=False, indent=2))
+            return 0
+        console.print(f"[bold]diff {args.from_run} -> {args.to_run}[/bold] "
+                      f"(alvo={args.target})")
+        console.print(f"  assets: +{len(d['assets']['new'])} "
+                      f"-{len(d['assets']['removed'])}")
+        for a in d["assets"]["new"]:
+            console.print(f"    [green]+ {a}[/green]")
+        for a in d["assets"]["removed"]:
+            console.print(f"    [red]- {a}[/red]")
+        console.print(f"  endpoints: +{len(d['endpoints']['new'])} "
+                      f"-{len(d['endpoints']['removed'])} "
+                      f"~{len(d['endpoints']['changed'])}")
+        for e in d["endpoints"]["new"]:
+            console.print(f"    [green]+ {e}[/green]")
+        for e in d["endpoints"]["removed"]:
+            console.print(f"    [red]- {e}[/red]")
+        for c in d["endpoints"]["changed"]:
+            console.print(f"    [yellow]~ {c['url']}: "
+                          f"{c['old_status']} -> {c['new_status']}[/yellow]")
+        console.print(f"  vulns: +{len(d['vulns']['new'])} "
+                      f"-{len(d['vulns']['removed'])}")
+        for v in d["vulns"]["new"]:
+            console.print(f"    [green]+ {v.get('title')} @ {v.get('target')}[/green]")
+        for v in d["vulns"]["removed"]:
+            console.print(f"    [red]- {v.get('title')} @ {v.get('target')}[/red]")
+        return 0
+
+    console.print(f"[red]acao desconhecida:[/red] {args.action}")
+    return 2
+
+
 def _confirm_estimate_or_abort(args, pentest_type: str) -> bool:
     """Mostra a estimativa de custo/tempo historica (Fase 68) e, SO quando
     interativo (stdin e um TTY de verdade) e sem --yes, pergunta antes de
@@ -2296,6 +2382,21 @@ def build_parser() -> argparse.ArgumentParser:
     pf.add_argument("--name", default="",
                     help="mostra o conteudo bruto de um perfil especifico")
 
+    sn = sub.add_parser("snapshot", help="Fase 70: snapshot versionado + "
+                        "diff de TargetGraph entre execucoes (modo "
+                        "continuo/CTEM, parte 1)")
+    sn.add_argument("action", choices=["save", "list", "diff"])
+    sn.add_argument("--target", default="", help="nome/slug do alvo "
+                    "(a mesma string identifica o alvo entre execucoes)")
+    sn.add_argument("--run-id", default="", help="run_id a salvar (acao save)")
+    sn.add_argument("--from-run", default="", help="run_id mais antigo (acao diff)")
+    sn.add_argument("--to-run", default="", help="run_id mais novo (acao diff)")
+    sn.add_argument("--runs-dir", default="", help="de onde ler o run "
+                    "(acao save) - default: <projeto>/runs")
+    sn.add_argument("--snapshots-dir", default="", help="onde ficam os "
+                    "snapshots persistidos - default: <projeto>/snapshots")
+    sn.add_argument("--json", action="store_true", help="diff em JSON")
+
     # Fase 65: guarda a _SubParsersAction para main() localizar o subparser
     # `run` por nome (sub.choices["run"]) e aplicar --profile/--spec como
     # novos defaults ANTES do parse final, sem reconstruir o parser inteiro.
@@ -2327,6 +2428,7 @@ def main(argv=None) -> int:
         "mcp-servers": cmd_mcp_servers,
         "replay": cmd_replay,
         "profiles": cmd_profiles,
+        "snapshot": cmd_snapshot,
     }[args.cmd](args)
 
 
